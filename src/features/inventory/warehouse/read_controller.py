@@ -4,6 +4,7 @@ from __future__ import annotations
 from src.observability.stage_timings import StageTimings, timed_call
 
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
+from src.ui.common.enum_text import ui_enum_text
 from collections.abc import Callable
 from threading import Event
 from typing import Any
@@ -38,12 +39,13 @@ class WarehouseReadController(QObject):
 
     def __init__(self, parent: QObject | None = None, *,
                  reader: Callable[[WarehouseReadRequest], dict[str, Any]] = read_warehouse_request,
-                 quality_reader=read_warehouse_quality, text_catalog=None) -> None:
+                 quality_reader=read_warehouse_quality, text_catalog=None, staging=None) -> None:
         super().__init__(parent)
         self.text_catalog = resolve_text_catalog(text_catalog)
         self._lane = PageTaskLane(self)
         self._reader = reader
         self._quality_reader = quality_reader
+        self._staging = staging
         self._quality_lane = PageTaskLane(self)
         self._quality_cancel = Event()
         self.state_save_lane = PageCommitLane(self)
@@ -121,10 +123,11 @@ class WarehouseReadController(QObject):
             account_id=request.account_id, context_generation=request.generation, snapshot_id=snapshot_id), foreground=False)
         timings.mark("quality_queued")
         reader = self._quality_reader
+        staging = self._staging
         def read():
             timings.since("quality_queued", "quality.queue")
             try:
-                options = {"timings": timings} if reader is read_warehouse_quality else {}
+                options = {"timings": timings, "staging": staging} if reader is read_warehouse_quality else {}
                 return timed_call(timings, "quality.total", reader, request, snapshot_id, token.is_set, **options)
             finally:
                 timings.mark("quality_ready")
@@ -147,7 +150,7 @@ class WarehouseReadController(QObject):
         if self.quality_timings is not None:
             self.quality_timings.finish("quality_failed", outcome="failed")
         self.score_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.quality_failed.score_label'))
-        self.score_label.setToolTip(message)
+        self.score_label.setToolTip(plain_tooltip(ui_enum_text(self.text_catalog, message)))
 
     def cancel(self) -> None:
         """账号变更先失效结果；物理读取由原通道持有至结束。"""

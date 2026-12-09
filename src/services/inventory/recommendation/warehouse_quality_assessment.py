@@ -1,9 +1,7 @@
 # 首次评级建议只冻结库存、批量评分和统计蓝图需求，不执行装备分配或游戏写入。
 from src.observability.stage_timings import timed_call
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from concurrent.futures import CancelledError
-import shutil
 import time
 from copy import deepcopy
 from collections import Counter, defaultdict
@@ -13,6 +11,7 @@ from src.domain.equipment.warehouse.intelligent_rules import policy_from_rules, 
 from src.domain.equipment.warehouse.warehouse_recommendation import WarehouseFact, shape_demands, future_profiles
 from src.domain.equipment.warehouse.warehouse_grade_advice import advise_drive_grade
 from src.domain.equipment.properties.stat_catalog import StatCatalog
+from src.integrations.static_catalog.warehouse_staging import warehouse_staging
 from src.models.equipment import Drive, Tape
 from src.optimizer.scoring import ScoringEngine
 from src.solver.blueprint_utils import dedupe_blueprints_by_piece_signature
@@ -97,7 +96,8 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
     return quality
 
 
-def generate_first_rules(*, database, static_database, config_dir, config, matching, check_context, cancel_check):
+def generate_first_rules(*, database, static_database, config_dir, config, matching, check_context, cancel_check,
+                         staging=None):
     database, static_database, config_dir = map(Path,(database,static_database,config_dir))
     files = (static_database, static_database.with_name('manifest.json'), config_dir/'stats.json')
     template = configured_workshop_weight_template_file()
@@ -105,20 +105,17 @@ def generate_first_rules(*, database, static_database, config_dir, config, match
         files += (template,)
     identity, version = recommendation_account_identity(database), file_identity(files)
     check_context()
-    with TemporaryDirectory(prefix='nte-warehouse-grade-') as temporary:
-        root = Path(temporary)
-        (root/'data').mkdir();(root/'config').mkdir()
-        for source in files[:2]:
-            shutil.copy2(source,root/'data'/source.name)
-        shutil.copy2(files[2],root/'config/stats.json')
-        frozen = freeze_warehouse_calculation_inputs(database, root/'data'/static_database.name,
-            root/'config', cancel_check=cancel_check)
+    with warehouse_staging(config_dir, staging).freeze(
+        static_database, files[2], cancel_check=cancel_check, phase="first_grade",
+    ) as workspace:
+        frozen = freeze_warehouse_calculation_inputs(database, workspace.static,
+            workspace.config, cancel_check=cancel_check)
         if frozen.account_identity != identity:
             raise ValueError('冻结期间账号输入变化，请重新生成规则')
-        initial=generate_warehouse_rules(root/'data'/static_database.name,config['preserve_rules'])
-        quality=assess_quality(frozen,root/'data'/static_database.name,root/'config',matching,cancel_check,
+        initial=generate_warehouse_rules(workspace.static,config['preserve_rules'])
+        quality=assess_quality(frozen,workspace.static,workspace.config,matching,cancel_check,
                                preserve_rules=merge_generated(config['preserve_rules'],initial['rules']),advise_grade=True)
-        result=generate_warehouse_rules(root/'data'/static_database.name,config['preserve_rules'],
+        result=generate_warehouse_rules(workspace.static,config['preserve_rules'],
                                        grade_choice=quality['recommended_drive_grade'])
     check_context()
     if cancel_check():

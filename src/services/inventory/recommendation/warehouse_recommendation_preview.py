@@ -7,13 +7,12 @@ from copy import deepcopy
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from pathlib import Path
-import shutil
-from tempfile import TemporaryDirectory
 
 from src.domain.equipment.eligibility.management_settings import MatchingScope, normalize_warehouse_config
 from src.domain.equipment.warehouse.warehouse_decisions import DecisionStatus, decision_row
 from src.domain.equipment.warehouse.intelligent_rules import RULE_SCHEME_VERSION
 from src.domain.equipment.warehouse.warehouse_targets import recommendation_targets
+from src.integrations.static_catalog.warehouse_staging import warehouse_staging
 from src.services.inventory.management.management_settings import ManagementSettingsService
 from src.services.inventory.recommendation.warehouse_predecessors import evaluate_predecessors
 from src.services.inventory.management.warehouse_conflicts import freeze_conflict_details
@@ -97,7 +96,7 @@ def preview_targets(result):
 @timed("preview.total")
 def build_preview(
     *, database, static_database, asset_root, config_dir, config, matching, options=None,
-    check_context, cancel_check, user_targets=None, progress=lambda message: None, timings=None
+    check_context, cancel_check, user_targets=None, progress=lambda message: None, timings=None, staging=None
 ):
     database, static_database, config_dir = map(Path, (database, static_database, config_dir))
     files = (static_database, static_database.with_name("manifest.json"), config_dir / "stats.json")
@@ -123,32 +122,23 @@ def build_preview(
         raise ValueError('推荐已改为全角色参与，请重新生成智能规则并保存后再计算。人工规则会保留。')
     if config != stored_config or matching != stored_matching:
         raise ValueError('规则有未保存修改，请先保存后再计算建议。')
-    with TemporaryDirectory(prefix="nte-warehouse-") as folder:
-        root = Path(folder)
-        (root / "data").mkdir()
-        (root / "config").mkdir()
-        for path in files[:2]:
-            timed_call(timings, "input.static_copy", shutil.copy2, path, root / "data" / path.name)
-            if timings is not None:
-                try:
-                    timings.note("input.static_copy", copied_bytes=(root / "data" / path.name).stat().st_size)
-                except OSError:
-                    pass  # 统计缺失不改变既有输入校验或取消策略。
-        timed_call(timings, "input.config_copy", shutil.copy2, files[2], root / "config" / "stats.json")
+    with warehouse_staging(config_dir, staging).freeze(
+        static_database, files[2], cancel_check=cancel_check, timings=timings,
+    ) as workspace:
         frozen = timed_call(timings, "input.freeze", freeze_warehouse_calculation_inputs,
-            database, root / "data" / static_database.name, root / "config", include_profiles=bool(intelligent),
+            database, workspace.static, workspace.config, include_profiles=bool(intelligent),
             cancel_check=cancel_check, timings=timings)
         if frozen.account_identity != identity:
             raise ValueError("冻结期间账号数据变化，请重新生成建议")
         data = frozen.values()
         if data['config'] != stored_config or data['matching'] != stored_matching:
             raise ValueError("冻结期间管理设置变化，请重新生成预览")
-        batch = evaluate_predecessors(frozen, root / "data" / static_database.name, root / "config", config,
+        batch = evaluate_predecessors(frozen, workspace.static, workspace.config, config,
                                       user_targets=user_targets, cancel_check=cancel_check, timings=timings)
         remaining = any(value.status == DecisionStatus.UNDECIDED for value in batch.decisions.values())
         if intelligent and remaining:
-            result = run_warehouse_trial(inputs=frozen, static_database=root / "data" / static_database.name,
-                config_dir=root / "config", matching_settings=deepcopy(matching),
+            result = run_warehouse_trial(inputs=frozen, static_database=workspace.static,
+                config_dir=workspace.config, matching_settings=deepcopy(matching),
                 preserve_rules=tuple(rule for rule in config['preserve_rules'] if rule.get('intelligent') or rule.get('smart_kind')),
                 cancel_check=cancel_check, asset_root=asset_root, predecessors=batch.decisions,
                 prepared_scorer=batch.scorer, progress=progress, timings=timings)

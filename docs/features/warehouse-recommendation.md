@@ -126,6 +126,9 @@
 
 `src/domain/equipment/warehouse/warehouse_recommendation.py` 消费冻结纯值并给出建议；
 `src/services/inventory/recommendation/warehouse_calculation_inputs.py` 从账号一致读事务冻结专用业务请求；
+自动评分、生成预览和首次评级共用应用管理的本机暂存区，只暂存发行静态库、清单和本次属性配置，
+不复制账号库、不使用或修改系统 `TEMP/TMP`。任务独占副本沿正式只读校验链读取，先释放文件句柄再清理；
+暂存不可用仅影响依赖该输入的计算，库存仍显示原有完整快照。
 `src/services/inventory/recommendation/warehouse_recommendation.py` 只消费该请求并编排公共评分、蓝图和分配内核，不重新打开账号；
 `tools/warehouse_recommendation_trial.py` 读取离线账号中已保存的同一规则方案，冻结静态输入、检查来源未变并导出结果；
 `tools/warehouse_recommendation_report.py` 生成可筛选的本地报告。推荐本身不连接游戏；仓库 UI 直接投影本轮有效目标。

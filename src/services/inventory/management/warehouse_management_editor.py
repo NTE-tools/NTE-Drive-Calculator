@@ -35,7 +35,7 @@ def load_warehouse_editor(request, cancel):
     return config, matching, data, choices
 
 
-def generate_editor_rules(request, config, matching, cancel, check):
+def generate_editor_rules(request, config, matching, cancel, check, *, staging=None):
     context = OperationContext.create(
         "warehouse", account_id=request.account_id, context_generation=request.generation
     )
@@ -55,6 +55,7 @@ def generate_editor_rules(request, config, matching, cancel, check):
                 matching=matching,
                 check_context=check,
                 cancel_check=cancel.is_set,
+                staging=staging,
             )
         else:
             stage = "regenerate"
@@ -77,7 +78,9 @@ def _rule_error_chain(error):
     chain, seen = [], set()
     while error is not None and id(error) not in seen and len(chain) < 6:
         seen.add(id(error))
-        entry = safe_exception(error)
+        # 暂存目录或迁移路径可能出现在底层 Win32 异常中，不转发其正文。
+        entry = ({"error_type": type(error).__name__}
+                 if isinstance(error, OSError) and error.filename is not None else safe_exception(error))
         for name in ("code", "winerror", "errno", "sqlite_errorcode", "sqlite_errorname"):
             value = getattr(error, name, None)
             if isinstance(value, (str, int)):

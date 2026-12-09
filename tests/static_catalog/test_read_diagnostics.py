@@ -100,3 +100,13 @@ def test_exception_chain_is_bounded_and_redacts_secrets(monkeypatch):
     chain = logged.call_args.kwargs['error_chain']
     assert len(chain) == 1
     assert 'private-fixture-value' not in repr(chain)
+
+
+def test_win32_path_error_keeps_code_without_local_path(monkeypatch):
+    logged = Mock()
+    monkeypatch.setattr(diagnostics, 'log_event', logged)
+    error = OSError(22, 'fixture path failure', r'X:\private-test\game_static.sqlite3', 1)
+    diagnostics.report_static_read_failure('game_static.sqlite3', 'pin_open', error)
+    assert logged.call_args.kwargs['error_chain'] == [
+        {'error_type': 'OSError', 'winerror': 1, 'errno': 22},
+    ]

@@ -25,10 +25,11 @@ from src.services.inventory.recommendation.warehouse_recommendation_preview impo
 class WarehouseManagementController(QObject):
     progress = Signal(object, str)
 
-    def __init__(self, context, catalog, parent=None, *, capture, project, settings_changed):
+    def __init__(self, context, catalog, parent=None, *, capture, project, settings_changed, staging=None):
         super().__init__(parent)
         self.context, self.catalog = context, catalog
         self.capture, self.project, self.settings_changed = capture, project, settings_changed
+        self._staging = staging
         self.dialog = None
         self.conflict_dialog = None
         self._focus_rules = ()
@@ -157,7 +158,7 @@ class WarehouseManagementController(QObject):
             if self._timings is not None:
                 self._timings.finish("request_failed", outcome="failed")
             self.dialog.set_busy(False)
-            self.dialog.show_error(reason)
+            self.dialog.show_error(ui_enum_text(self.catalog, reason))
 
     def generate_rules(self):
         if not self._current() or self._commit.is_running():
@@ -178,6 +179,7 @@ class WarehouseManagementController(QObject):
                 matching,
                 cancel,
                 partial(self._check_operation, request, cancel),
+                staging=self._staging,
             ),
             ready,
         )
@@ -222,6 +224,7 @@ class WarehouseManagementController(QObject):
                 user_targets=dict(frozen.manual_targets),
                 check_context=partial(self._check_identity, request),
                 cancel_check=cancel.is_set, timings=timings,
+                staging=self._staging,
             )
 
             def ready(value):

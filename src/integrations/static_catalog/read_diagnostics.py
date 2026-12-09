@@ -13,7 +13,9 @@ def report_static_read_failure(path, stage, error):
         current = error
         while current is not None and id(current) not in seen and len(chain) < 6:
             seen.add(id(current))
-            entry = safe_exception(current)
+            # Windows 异常正文可能包含经二次转义的本机路径；路径型异常只留类型、错误码和位置。
+            entry = ({"error_type": type(current).__name__}
+                     if isinstance(current, OSError) and current.filename is not None else safe_exception(current))
             for name in ('code', 'winerror', 'errno', 'sqlite_errorcode', 'sqlite_errorname'):
                 value = getattr(current, name, None)
                 if isinstance(value, (str, int)):

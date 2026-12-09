@@ -6,6 +6,7 @@ from src.ui.startup.process_privileges import ensure_process_privileges
 from src.ui.composition.axis_allocation_composition import build_axis_allocation_selection_service, build_team_report_matching_service
 from src.ui.composition.team_composition import build_team_controller
 from pathlib import Path
+import os
 from src.domain.equipment.loadouts.loadout_management import LoadoutAccount
 from src.services.equipment.loadouts.loadout_management import LoadoutManagementService
 from src.features.inventory.equipment.management.persistence_controller import EquipmentPersistenceController, wait_for_equipment_persistence
@@ -37,6 +38,7 @@ from src.features.accounts.manager import populate_account_combo, show_account_m
 from src.features.settings.page import refresh_account_scoped_settings
 from src.features.settings.updates.controller import CalcUpdateController
 from src.integrations.runtime.global_hotkeys import GlobalHotkeyManager
+from src.integrations.static_catalog.warehouse_staging import WarehouseStaging
 from src.services.components.loader_service import ModPluginLoadingService
 from src.ui.composition.work_mode_composition import (
     initialize_mode_policy,
@@ -107,6 +109,10 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         from src.ui.role_suit_matching.controller import RoleSuitMatchingController
         self.role_suit_matching = RoleSuitMatchingController(
             self.app_context, self.text_catalog, self)
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        self._warehouse_staging = WarehouseStaging.for_application(
+            self.app_context.paths.data_root, Path(local_appdata) if local_appdata else None,
+        )
         from src.features.inventory.warehouse.management.management_controller import WarehouseManagementController
         from src.features.inventory.warehouse.management.management_projection import (
             capture_management_input,
@@ -118,6 +124,7 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
             capture=lambda: capture_management_input(self),
             project=lambda frozen, result, guard: project_management_preview(self, frozen, result, guard),
             settings_changed=lambda: invalidate_management_preview(self),
+            staging=self._warehouse_staging,
         )
         self.setWindowTitle("NTE Drive Calc")
         screen_geo = QApplication.primaryScreen().availableGeometry()

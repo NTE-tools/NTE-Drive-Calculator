@@ -59,7 +59,7 @@ def test_generation_uses_static_catalog_and_keeps_top_settings_without_inventory
     dao.__enter__.return_value=dao
     dao.list_suits.return_value=[{'suit_id':'Suit6','name_zh':'光套'}, {'suit_id':'Suit11','name_zh':'音速蓝刺猬'}]
     dao.list_shapes.return_value=[{'shape_id':'formal'}]
-    monkeypatch.setattr(module,'StaticGameDataDao',lambda _:dao)
+    monkeypatch.setattr(module,'StaticGameDataDao',lambda _, **kwargs:dao)
     monkeypatch.setattr(module,'legacy_shape_id',lambda _:'H_3')
     old = generated_rules({'grade':'SS','target_inventory_size':800},strong_set_name=None)
     before=deepcopy(old)

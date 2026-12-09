@@ -15,11 +15,22 @@ class _FileInfo(C.Structure):
                 ("size_low", W.DWORD), ("links", W.DWORD), ("index_high", W.DWORD), ("index_low", W.DWORD)]
 
 
-def _reject_reparse_path(path: Path) -> None:
-    for member in reversed((path, *path.parents)):
-        info = member.lstat()
-        if stat.S_ISLNK(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-            raise OSError("正式静态读取路径含重解析点")
+def _check_path_member(path: Path, *, allow_missing: bool = False) -> os.stat_result | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if allow_missing:
+            return None
+        raise
+    if stat.S_ISLNK(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise OSError("正式静态读取路径含重解析点")
+    return info
+
+
+def _reject_reparse_path(path: Path, *, allow_missing: bool = False) -> os.stat_result | None:
+    for parent in reversed(path.parents):
+        _check_path_member(parent, allow_missing=allow_missing)
+    return _check_path_member(path, allow_missing=allow_missing)
 
 
 def checked_static_file_path(path: str | Path) -> Path:
@@ -36,6 +47,15 @@ def checked_static_file_path(path: str | Path) -> Path:
         _reject_reparse_path(original)
         _reject_reparse_path(canonical)
     return canonical
+
+
+def _is_fixed_drive(path: Path) -> bool:
+    anchor = path.anchor
+    if os.name != "nt" or len(anchor) != 3 or anchor[1:] != ":\\":
+        return False
+    query = C.WinDLL("kernel32", use_last_error=True).GetDriveTypeW
+    query.argtypes, query.restype = [W.LPCWSTR], W.UINT
+    return query(anchor) == 3
 
 
 class WindowsStaticFilePin:
@@ -94,20 +114,33 @@ class WindowsStaticFilePin:
         return info.size_high << 32 | info.size_low
 
     def sha256(self) -> tuple[str, bytes]:
+        digest, header = hashlib.sha256(), b""
+        for block in self._blocks():
+            if not header:
+                header = bytes(block[:100])
+            digest.update(block)
+        return digest.hexdigest(), header
+
+    def copy_to(self, target: Path, checkpoint) -> None:
+        """从存活句柄读取，不按路径重开源文件；目标独占创建，不覆盖已有文件。"""
+        checkpoint()
+        with target.open("xb") as stream:
+            for block in self._blocks():
+                checkpoint()
+                stream.write(block)
+
+    def _blocks(self):
         if not self._kernel.SetFilePointerEx(self._handle, 0, None, 0):
             raise C.WinError(C.get_last_error())
-        digest, header = hashlib.sha256(), b""
-        buffer = C.create_string_buffer(262144)
+        buffer = C.create_string_buffer(1024 * 1024)
+        view = memoryview(buffer).cast("B")
+        count = W.DWORD()
         while True:
-            count = W.DWORD()
             if not self._kernel.ReadFile(self._handle, buffer, len(buffer), C.byref(count), None):
                 raise C.WinError(C.get_last_error())
             if not count.value:
-                return digest.hexdigest(), header
-            block = buffer.raw[:count.value]
-            if not header:
-                header = block[:100]
-            digest.update(block)
+                return
+            yield view[:count.value]
 
     def close(self) -> None:
         if self._handle is not None:

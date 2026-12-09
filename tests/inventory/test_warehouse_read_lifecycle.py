@@ -96,8 +96,9 @@ def snapshot(identity):
 def make_host(monkeypatch, tmp_path, reader, quality_reader=None):
     quality_reader = quality_reader or (lambda *_:{'score':320,'core_count':25,'core_target':25,'drive_count':185})
     monkeypatch.setattr(page_module, "WarehouseReadController",
-                        lambda parent, *, text_catalog=None: WarehouseReadController(
-                            parent, reader=reader, quality_reader=quality_reader, text_catalog=text_catalog))
+                        lambda parent, *, text_catalog=None, staging=None: WarehouseReadController(
+                            parent, reader=reader, quality_reader=quality_reader, text_catalog=text_catalog,
+                            staging=staging))
 
     class Host(page_module.WarehouseControllerMixin, QWidget):
         pass

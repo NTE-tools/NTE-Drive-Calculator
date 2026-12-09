@@ -46,8 +46,9 @@ def test_closed_sync_guidance_preserves_inputs_and_does_not_dispatch(monkeypatch
 
 def test_opening_management_uses_independent_preview_owner_without_live_game_dispatch(monkeypatch):
     manager = Mock()
+    read_controller = SimpleNamespace(state_save_lane=SimpleNamespace(is_running=lambda: False))
     owner = SimpleNamespace(operation_entry=lambda *_: True, _warehouse_source='nte_core',
-                            warehouse_management_controller=manager)
+                            warehouse_management_controller=manager, warehouse_read_controller=read_controller)
     warehouse_service = Mock()
     monkeypatch.setattr(warehouse_controller, 'WarehouseStateManagementService', warehouse_service)
     warehouse_controller._open_warehouse_state_manager(owner)

@@ -5,7 +5,6 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
-import tempfile
 from threading import Event
 from types import SimpleNamespace
 
@@ -16,6 +15,7 @@ from src.integrations.static_catalog._static_release_pin import WindowsStaticFil
 from src.integrations.static_catalog.static_catalog_release import (
     StaticCatalogReleaseError, StaticCatalogReleaseReader, static_catalog_commit_unit, static_catalog_read_unit,
 )
+from src.integrations.static_catalog.warehouse_staging import WarehouseStaging
 from src.services.inventory.management.management_settings import ManagementSettingsService
 from src.services.inventory.management.warehouse_management_editor import generate_editor_rules
 from src.services.inventory.recommendation.warehouse_recommendation_preview import build_preview
@@ -123,7 +123,7 @@ def test_non_file_and_other_release_are_not_accepted_as_aliases(paths, tmp_path)
 
 
 @pytest.mark.parametrize('action', ['preview', 'first_rules'])
-def test_both_warehouse_flows_use_short_temp_directory_without_mutating_account(tmp_path, monkeypatch, action):
+def test_both_warehouse_flows_use_short_application_cache_path_without_mutating_account(tmp_path, action):
     static = ROOT / 'data/game_static.sqlite3'
     database, config_dir = tmp_path / 'user.sqlite3', tmp_path / 'config'
     config_dir.mkdir()
@@ -137,19 +137,19 @@ def test_both_warehouse_flows_use_short_temp_directory_without_mutating_account(
     config, matching = ManagementSettingsService(database, scope=MatchingScope.WAREHOUSE).load()
     with UserDataDao.read_only(database) as dao:
         before = tuple(dao._db().iterdump())
-    temp_root = tmp_path / 'Windows temporary directory with long name'
+    temp_root = tmp_path / 'Windows app cache with long name'
     temp_root.mkdir()
-    monkeypatch.setattr(tempfile, 'tempdir', str(short_directory(temp_root)))
+    staging = WarehouseStaging((("app_data", short_directory(temp_root)),))
     if action == 'preview':
         result, guard = build_preview(database=database, static_database=static,
             asset_root=ROOT / 'data/role_catalog/game_ui', config_dir=config_dir, config=config,
-            matching=matching, check_context=lambda: None, cancel_check=lambda: False)
+            matching=matching, check_context=lambda: None, cancel_check=lambda: False, staging=staging)
         assert result['snapshot_id'] == snapshot_id and len(result['rows']) == 1
         guard.require_current()
     else:
         request = SimpleNamespace(account_id='short-path-fixture', generation=1, database=database,
                                   static=static, config=config_dir)
-        result = generate_editor_rules(request, config, matching, Event(), lambda: None)
+        result = generate_editor_rules(request, config, matching, Event(), lambda: None, staging=staging)
         assert result['rules'] and result['options']['initial_grade_advice']['snapshot_id'] == snapshot_id
     with UserDataDao.read_only(database) as dao:
         assert tuple(dao._db().iterdump()) == before

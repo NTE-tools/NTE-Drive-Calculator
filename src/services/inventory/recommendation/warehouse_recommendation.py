@@ -293,7 +293,7 @@ def run_warehouse_trial(
     loss = [f"{row['scope']}:{row['role']}" for row in loss_check['losses']]
     ablation = {r["uid"]: r["decision"] for r in without_future["rows"]}
     assets = GameUiAssetCatalog(asset_root or static_database.parent / 'game_ui')
-    with StaticGameDataDao(static_database) as static:
+    with StaticGameDataDao(static_database, reuse_connection=False) as static:
         projected_display = project_equipment_items_to_max_level(originals, static, include_projection_evidence=True)
     display_by_uid = {(r['uid_slot'], r['uid_serial']): r for r in projected_display}
     grade_keys = list(dict.fromkeys((fact.score(role), fact.area) for fact in facts for role in fact.eligible_roles))

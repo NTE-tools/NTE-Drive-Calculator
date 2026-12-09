@@ -43,6 +43,7 @@ installer/README.md
 /scanned_images/
 /identify_captures/
 /accounts/
+/cache/warehouse-staging/
 config/real_inventory.json
 config/equipped_state.json
 config/priority_config.json

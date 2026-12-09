@@ -47,6 +47,7 @@ duration；取消、过期丢弃、待确认和降级使用独立事件，不伪
 | 图纸 | `blueprint.*` | 生成、失败和旧账号结果丢弃 |
 | 仓库 | `warehouse.*` | 固定快照、运行时覆盖、筛选、计划、RPC、待确认和最终状态 |
 | 静态发行读取 | `static_catalog.read_failed` | 只在底层读取失败时记录 pin、哈希、SQLite 打开/事务、绑定、元数据或退出复核阶段，以及有界异常链和 Windows/SQLite 原始错误码；不把通用“占用或读取失败”文案当成真实占用证据，不记录 SQL、业务输入或静态表正文。 |
+| 仓库输入暂存 | `warehouse.staging_failed` | 记录准备、复制、打开或清理阶段、候选类别、应用错误码和底层数字码。不记录目录、异常正文或账号资料；准备失败可以换候选，静态占用或校验失败不切换来源。 |
 | 鉴定 | `identification.*` | 输入来源、热键 owner、识别与展示生命周期 |
 | 极速装配 | `equipment_apply.*` | 槽位预检、下发、完整快照/范围事件确认、重试和摘要；补救用 `command_retry`、`recovery_waiting`、`recovery_resumed`，步骤用 `command_accepted`、`command_failed`、`role_failed`。返回未完成结果记录 `bulk_failed`，不得仅因无异常而记录成功；摘要成功仅表示派发完成。 |
 | 自动装配 | `drive_assembly.*` | 页面阶段、输入后端、动作、停止与可见结果 |

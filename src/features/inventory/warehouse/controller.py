@@ -98,7 +98,9 @@ def _page_warehouse(self):
     """Create the virtualized official-inventory page without loading items yet."""
     _ui_text = resolve_text_catalog(getattr(self, 'text_catalog', None)).render
     page = QWidget()
-    self.warehouse_read_controller = WarehouseReadController(page, text_catalog=getattr(self, 'text_catalog', None))
+    self.warehouse_read_controller = WarehouseReadController(
+        page, text_catalog=getattr(self, 'text_catalog', None), staging=getattr(self, '_warehouse_staging', None),
+    )
     layout = QVBoxLayout(page)
     layout.setContentsMargins(20, 16, 20, 16)
     layout.setSpacing(10)

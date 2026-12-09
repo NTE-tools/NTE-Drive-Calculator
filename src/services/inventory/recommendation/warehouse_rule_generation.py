@@ -16,7 +16,8 @@ def generate_warehouse_rules(static_database, rules, *, grade_choice=None):
                         else 'none' if grade else 'SSS'}
     if grade_choice is not None:
         options['grade'] = grade_choice
-    with StaticGameDataDao(static_database) as static:
+    # 首次评级可能使用任务副本；连接在查询完成后物理关闭，便于清理。
+    with StaticGameDataDao(static_database, reuse_connection=False) as static:
         suits = {str(row['suit_id']): row['name_zh'] for row in static.list_suits()}
         shapes = [legacy_shape_id(row['shape_id']) for row in static.list_shapes()]
     return {'options': {'rule_scheme_version': RULE_SCHEME_VERSION, 'last_drive_grade':options['grade']},
