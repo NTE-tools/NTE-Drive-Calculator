@@ -43,9 +43,14 @@ def setup_upgrade(tmp_path, *, predecessor=True, running=False, prepared=True):
 
 
 @pytest.mark.parametrize('predecessor', [True, False])
-def test_prepared_medium_upgrades_fixed_components_without_deployment_record(tmp_path, predecessor):
+def test_prepared_medium_needs_verified_predecessor_for_unrecorded_components(tmp_path, predecessor):
     runtime, policy, game, payload, old = setup_upgrade(tmp_path, predecessor=predecessor)
     runtime._automatic_deploy(False)
+    if not predecessor:
+        assert (game.parent / 'd3d12.dll').read_bytes() == old
+        assert 'managed_files' not in policy.deployment_record
+        runtime.native_session.close.assert_not_called()
+        return
     assert (game.parent / 'd3d12.dll').read_bytes() != old
     assert policy.deployment_record['managed_files']['d3d12.dll'] == payload['files'][payload['roles']['host']]
     assert policy.deployment_record['loading_method'] == 'native-capture'

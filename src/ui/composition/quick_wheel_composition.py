@@ -25,8 +25,7 @@ def build_quick_wheel(window):
         change_performance=window.performance_controller.set_enabled,
         preferences=LocalPreferencesStore(window.app_context.paths.config_dir / 'quick_wheel.json'),
         runtime_allowed=lambda: (window.work_mode_service.allowed('native_load')
-                                and not window.work_mode_service.settings.paused
-                                and not window.native_game_session.maintenance_active),
+                                and not window.work_mode_service.settings.paused),
         restore_window=window.tray_controller.restore, parent=window,
     )
     unregister = window.app_context.register_account_lifecycle(CallbackAccountLifecycle(

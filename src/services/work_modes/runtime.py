@@ -13,7 +13,8 @@ from src.domain.preferences.work_mode import CheckState, WorkModeProbe
 from src.integrations.analysis_core.analysis_core_release import create_bundled_analysis_client
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.component_deployment_failure import ComponentDeploymentFailure
-from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS
+from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS, SPLIT_PLUGIN_LAYOUT
+from src.integrations.components.native_update_intent import has_pending_native_update, native_update_pending_detail
 from src.integrations.components.legacy_game_proxy import legacy_game_proxy_present
 from src.integrations.game_runtime.game_path_discovery import running_game_executables
 from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
@@ -21,9 +22,10 @@ from src.integrations.game_runtime.launcher_process import LauncherProcessProbeE
 from src.integrations.components.mod_loader import ModLoaderRuntimeError, game_launcher_candidates
 from src.integrations.native_core.nte_core import resolve_nte_core_executable
 from src.integrations.components.inspection import inspect_deployed_native_plugin
-from src.integrations.components.native_files import PluginDeploymentPendingCleanup
+from src.integrations.components.shared_catalog_discovery import automatic_proxy_write_allowed, observe_runtime_shared_catalog, shared_runtime_snapshot_current
 from src.integrations.components.native_files import (
     deploy_native_plugin, cleanup_native_plugin, cleanup_manual_native_plugin, NativePluginCleanupResult,
+    PluginDeploymentPendingCleanup,
 )
 from src.integrations.components.environment import (
     find_game_executables, game_process_running, game_executable,
@@ -32,10 +34,7 @@ from src.integrations.components.environment import (
 )
 from src.integrations.components.legacy_cleanup import cleanup_managed_plugin
 from src.services.components.loader_service import ModPluginLoadingError, ModPluginLoadingWaiting
-from src.services.work_modes.inspection import (
-    project_component_probe, project_inspection_response, project_inspection_failure,
-    project_transport_probe,
-)
+from src.services.work_modes.inspection import project_component_probe, project_inspection_response, project_inspection_failure, project_transport_probe
 
 
 @dataclass(frozen=True)
@@ -79,7 +78,7 @@ class WorkModeRuntime:
         self._last_auto_attempt = float("-inf")
         self._game_running = game_running or game_process_running
         self._loader_files = False
-        self._native_deployed = None
+        self._native_deployed = self._shared_proxy = None
         self._bundle = None
         self._last_discovery = float("-inf")
         self._discovery_key = None
@@ -257,6 +256,9 @@ class WorkModeRuntime:
     ) -> None:
         record = self.policy.deployment_record
         has_deployment = _has_cleanup_record(record)
+        if record.get('deployment_layout') == SPLIT_PLUGIN_LAYOUT and record.get('backup_path'):
+            self._record_cleanup(CheckState.CLEANUP_PENDING, native_update_pending_detail(), notify=True)
+            return
         if self.native_session.battle_active:
             self._record_cleanup(CheckState.WAITING, "正在收尾本场原生战报，随后清理。", notify=has_deployment)
             return
@@ -276,20 +278,35 @@ class WorkModeRuntime:
             )
             self._record_cleanup(CheckState.WAITING, detail, notify=has_deployment)
             return
+        if path and has_pending_native_update(Path(path).parent):
+            self._record_cleanup(CheckState.CLEANUP_PENDING, native_update_pending_detail(Path(path).parent), notify=True)
+            return
+
+        def cleanup_selected_game() -> NativePluginCleanupResult:
+            return cleanup_manual_native_plugin(
+                application_root=self.root, game_executable_path=path,
+                managed_files=record.get('managed_files', {}) if recorded_path else {}, game_running=self._game_running,
+            )
+
         if record.get("deployment_layout") in NATIVE_PLUGIN_LAYOUTS:
             self._restore_native_workspace(record)
             self.loader.stop_loader()
-            managed_files = record.get("managed_files", {})
+            if record.get("native_workspace_root"):
+                workspace_result = self.loader.cleanup_native_workspace()
+                if workspace_result.status != "cleaned":
+                    self._record_cleanup(
+                        CheckState.FAULT if workspace_result.status == "conflict" else CheckState.CLEANUP_PENDING,
+                        workspace_result.detail, notify=True,
+                    )
+                    return
+            managed_files = record.get("managed_files", {}) if recorded_path else {}
             if allow_unrecorded_legacy_workspace and path:
-                result = cleanup_manual_native_plugin(
-                    application_root=self.root, game_executable_path=path,
-                    managed_files=managed_files, game_running=self._game_running,
-                )
+                result = cleanup_selected_game()
             else:
                 result = cleanup_native_plugin(
                     game_executable_path=path, managed_files=managed_files,
                     game_running=self._game_running,
-                ) if managed_files else NativePluginCleanupResult("cleaned", "没有待清理的游戏目录组件。")
+                ) if managed_files and path else NativePluginCleanupResult("cleaned", "没有待清理的游戏目录组件。")
             self.cleanup_detail = result.detail
             if (result.status == "cleaned" and allow_unrecorded_legacy_workspace and path
                     and (legacy_game_proxy_present(Path(path).parent) or record.get("workspace_path"))):
@@ -308,9 +325,6 @@ class WorkModeRuntime:
                     allow_unrecorded_workspace_adoption=not bool(legacy_workspace),
                     cleanup_legacy_proxy=True,
                 )
-                self.cleanup_detail = result.detail
-            if result.status == "cleaned" and record.get("native_workspace_root"):
-                result = self.loader.cleanup_native_workspace()
                 self.cleanup_detail = result.detail
             self._record_cleanup(
                 CheckState.FAULT if result.status == "conflict" else CheckState.CLEANUP_PENDING,
@@ -334,10 +348,7 @@ class WorkModeRuntime:
             )
             return
         if allow_unrecorded_legacy_workspace:
-            native_result = cleanup_manual_native_plugin(
-                application_root=self.root, game_executable_path=path,
-                managed_files=record.get("managed_files", {}), game_running=self._game_running,
-            )
+            native_result = cleanup_selected_game()
             if native_result.status != "cleaned":
                 self._record_cleanup(
                     CheckState.FAULT if native_result.status == "conflict" else CheckState.CLEANUP_PENDING,
@@ -405,7 +416,8 @@ class WorkModeRuntime:
         if self.loader.snapshot().phase == "running":
             self.cleanup_detail = "Loader 正在运行；停止当前 Loader 后才能部署 D3D 入口。"
             return
-        if self._native_deployed is not None and self._native_deployed.files_compatible:
+        deployment = self._native_deployed
+        if deployment is None or deployment.files_compatible or (self._shared_proxy and self._shared_proxy.calc_files_ready):
             return
         if running is not False:
             self.cleanup_detail = (
@@ -413,13 +425,25 @@ class WorkModeRuntime:
                 else "未能确认游戏已退出，自动部署等待核实；请重新检测。"
             )
             return
+        if (directory := deployment.game_directory) is None:
+            return
+        if has_pending_native_update(directory):
+            self.cleanup_detail = native_update_pending_detail(directory)
+            return
         executable = self.policy.settings.game_executable
         if not executable or monotonic() - self._last_auto_attempt < 15:
             return
         self._last_auto_attempt = monotonic()
+        eligible = automatic_proxy_write_allowed(self.root, directory, self._bundle, deployment)
+        if not eligible:
+            if eligible is False:
+                self.cleanup_detail = localized_text(
+                    None, 'integration.native_cleanup.foreign_deployment',
+                    '游戏目录中有未核验的同名组件，后台不会覆盖；请从设置检查当前部署。',
+                )
+            return
         frozen = replace(self.policy.settings, revision=0, auto_sync_enabled=False)
         operation_revision = self.policy.operation_revision
-
         def guard(capability):
             current = replace(self.policy.settings, revision=0, auto_sync_enabled=False)
             if (self._closed or self.policy.operation_revision != operation_revision or current != frozen
@@ -427,7 +451,6 @@ class WorkModeRuntime:
                     or self.policy.settings.pending_cleanup or self.native_session.battle_active):
                 raise PermissionError("原生组件部署上下文已改变，已停止本次操作。")
             self.policy.require(capability, automatic=True)
-
         try:
             guard("native_load")
             self.native_session.close()
@@ -435,8 +458,7 @@ class WorkModeRuntime:
                 application_root=self.root, game_executable_path=executable,
                 operation_guard=guard, game_running=self._game_running,
                 expected_existing_files={name: item.sha256 if item.present else None
-                                         for name, item in self._native_deployed.files.items()}
-                if self._native_deployed is not None else None,
+                                         for name, item in deployment.files.items()},
             )
             self.save_deployment(deployed)
             self.cleanup_detail = "原生组件已部署；启动游戏后重新核对连接和各项能力。"
@@ -560,18 +582,22 @@ class WorkModeRuntime:
         except (EquipmentPluginDeploymentError, ModPluginLoadingError, PermissionError) as error:
             self._block_automatic_deployment("自动 Loader 启动失败：" + str(error))
 
-    def _inspect_component_files(self, *, path_valid: bool, running: bool | None) -> None:
+    def _inspect_component_files(self, *, game_path: str, running: bool | None) -> bool:
         settings = self.policy.settings
         record = self.policy.deployment_record
         loader_hash = self.loader.active_payload_sha256
-        key = (settings.game_executable, settings.deployment_json, loader_hash, running)
-        if key == self._file_key and monotonic() - self._last_files <= 15:
-            return
+        key = (game_path, settings.deployment_json, loader_hash, running)
+        if (key == self._file_key and monotonic() - self._last_files <= 15
+                and (record.get("loading_method") == "loader"
+                     or shared_runtime_snapshot_current(self._native_deployed, self._shared_proxy))):
+            return False
         self._bundle = inspect_game_component_bundle(self.root)
         self._native_deployed = inspect_deployed_native_plugin(
-            application_root=self.root, game_executable_path=settings.game_executable,
-            recorded_files=record.get("managed_files", {}), bundle_inspection=self._bundle,
-        ) if path_valid else None
+            application_root=self.root, game_executable_path=game_path,
+            deployment_record=record, bundle_inspection=self._bundle,
+        ) if game_path else None
+        self._shared_proxy = (None if record.get("loading_method") == "loader"
+                              else observe_runtime_shared_catalog(self._native_deployed, self._bundle))
         self._loader_files = False
         if (record.get("loading_method") == "loader" and record.get("native_workspace_root")
                 and self.policy.machine_revalidation_required is not True):
@@ -580,6 +606,7 @@ class WorkModeRuntime:
             state = self.loader.snapshot()
             self._loader_files = workspace.files_compatible and (state.phase == "running" or running)
         self._last_files, self._file_key = monotonic(), key
+        return True
 
     def tick(
         self, *, allow_connect: bool = False,
@@ -594,7 +621,8 @@ class WorkModeRuntime:
             self.discover(force=False, persist=not preview)
             if self._closed:
                 return WorkModeProbe()
-            path_valid = bool(self._validated_game_path(self.policy.settings.game_executable))
+            game_path = self._validated_game_path(self.policy.settings.game_executable)
+            path_valid = bool(game_path)
             if monotonic() - self._last_analysis > 15:
                 try:
                     analysis = create_bundled_analysis_client(static_database_path=self.root / "data" / "game_static.sqlite3")
@@ -666,14 +694,26 @@ class WorkModeRuntime:
                             component_update_state=CheckState.FAULT, component_update_detail=self.cleanup_detail,
                         )
             settings = self.policy.settings
-            self._inspect_component_files(path_valid=path_valid, running=running)
+            method = self.policy.deployment_record.get("loading_method")
+            directory = Path(game_path).parent
+            pending = method != "loader" and has_pending_native_update(directory)
+            refreshed = not pending and self._inspect_component_files(game_path=game_path, running=running)
+            if pending or (refreshed and method != "loader" and has_pending_native_update(directory)):
+                self._file_key = None  # 整套字节相同也不跨未决切换复用上一次就绪结论。
+                if not preview and running is False:
+                    self.native_session.close()
+                return replace(local_probe, game_path_valid=True, game_running=running,
+                    component_update_state=CheckState.WAITING, component_switch_pending=True,
+                    component_update_detail=native_update_pending_detail(directory),
+                    cleanup_state=self.cleanup_state, cleanup_detail=self.cleanup_detail)
             if path_valid and not settings.pending_cleanup and not preview:
                 self._automatic_deploy(running)
-            files = (self._loader_files if self.policy.deployment_record.get("loading_method") == "loader"
-                     else bool(self._native_deployed and self._native_deployed.files_compatible))
+            shared_reuse = bool(method != "loader" and self._shared_proxy and self._shared_proxy.calc_files_ready)
+            files = (self._loader_files if method == "loader" else
+                     shared_reuse or bool(self._native_deployed and self._native_deployed.files_compatible))
             launcher_running = None
             launcher_error = ""
-            if self.policy.deployment_record.get("loading_method") == "loader" and (settings.pending_cleanup or not files):
+            if method == "loader" and (settings.pending_cleanup or not files):
                 try:
                     launcher_running = any(
                         selected_launcher_running(candidate)
@@ -688,7 +728,9 @@ class WorkModeRuntime:
                 cleanup_state=self.cleanup_state, cleanup_detail=self.cleanup_detail,
                 path_valid=path_valid, running=running,
                 launcher_running=launcher_running, launcher_error=launcher_error,
-                text_catalog=text_catalog,
+                signed_game_deployment=(self._native_deployed
+                    if method != "loader" and self._bundle.layout == SPLIT_PLUGIN_LAYOUT else None),
+                text_catalog=text_catalog, shared_reuse=shared_reuse,
             )
             # 文件预检到此结束；inspect 即使不刷新也可能创建 Core 连接，留给显式激活。
             if preview:

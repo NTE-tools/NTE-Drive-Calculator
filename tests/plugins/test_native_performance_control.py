@@ -6,7 +6,7 @@ import pytest
 
 from src.services.native_session.session import NativeGameSession
 from tests.native_session.test_native_game_session import FakeNativeCore
-from src.integrations.native_core.nte_core_protocol import NteCoreError, NteCoreRpcError
+from src.integrations.native_core.nte_core_protocol import NteCoreRpcError
 from src.services.performance.monitor import PerformanceMonitor
 
 NTE_TEST_TIER = "core"
@@ -222,9 +222,6 @@ def test_unknown_configuration_retains_owner_until_valid_stop(reply):
         assert session._performance_owner == (core, key)
         assert session._performance_active is False
         assert session.close_if_idle() is False
-        with pytest.raises(NteCoreError):
-            with session.plugin_maintenance():
-                pytest.fail("unknown performance owner entered maintenance")
         assert session._performance_owner == (core, key) and core.is_running
         assert len([row for row in core.calls if row[0] == "native.performance.configure"]) == 1
         core.configure_reply = None

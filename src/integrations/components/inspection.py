@@ -1,19 +1,121 @@
 # 分别核对实际部署的代理文件与实际登记工作区，不把随附包当作运行事实。
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 import hashlib
+import os
 from pathlib import Path
+import stat
 from types import MappingProxyType
 from typing import Mapping
 
 from src.domain.localization.catalog import TextCatalog, localized_text
 from src.integrations.components.native_plugin_bundle import (
-    NATIVE_PLUGIN_LAYOUT, NativePluginBundleInspection, inspect_native_plugin_bundle,
+    NATIVE_PLUGIN_DEPLOYMENT_PATHS, NATIVE_PLUGIN_LAYOUT, SPLIT_PLUGIN_LAYOUT, NativePluginBundleInspection,
+    inspect_native_plugin_bundle, is_complete_signed_deployment_set,
 )
 from src.integrations.components.environment import EquipmentPluginDeploymentError, game_executable
 
 _LOCALE_PREFIX = "integration.inspection."
+_REPARSE_POINT = getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)
+_SHARED_MEMBER_MAX_BYTES = 64 * 1024 * 1024  # 与 Toolkit 共用整包的单件上限一致。
+
+
+def _plain(info: os.stat_result, *, directory: bool = False) -> bool:
+    valid = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+    return valid and not getattr(info, 'st_file_attributes', 0) & _REPARSE_POINT
+
+
+def _case_conflicts(directory: Path, expected: set[str]) -> set[str]:
+    names = {name.casefold(): name for name in expected}
+    return {names[path.name.casefold()] for path in directory.iterdir()
+            if path.name.casefold() in names and path.name != names[path.name.casefold()]}
+
+
+def signed_layout_conflicts(directory: Path, paths: Collection[str]) -> set[str]:
+    """路径名字也是签名边界；同名异形或不可读取时保护现场，不当空位。"""
+    root_names = {name for name in paths if '/' not in name}
+    plugins = {name.removeprefix('plugins/') for name in paths if name.startswith('plugins/')}
+    try:
+        unexpected = _case_conflicts(directory, root_names | {'plugins'})
+    except OSError:
+        return set(paths)
+    result = unexpected & root_names
+    parent = directory / 'plugins'
+    if 'plugins' in unexpected:
+        return result | {f'plugins/{name}' for name in plugins}
+    try:
+        if not _plain(parent.lstat(), directory=True):
+            mismatched = plugins
+        else:
+            mismatched = _case_conflicts(parent, plugins)
+    except FileNotFoundError:
+        mismatched = set()
+    except OSError:
+        mismatched = plugins
+    return result | {f'plugins/{name}' for name in mismatched}
+
+
+@dataclass(frozen=True)
+class _SignedDiskStamp:
+    entries: tuple[tuple[int, ...] | None, ...]
+    name_conflicts: frozenset[str]
+
+
+def _signed_disk_stamp(directory: Path, paths: tuple[str, ...]) -> _SignedDiskStamp | None:
+    """用轻量元数据发现变化；只有完整哈希核对才能判定组件字节一致。"""
+    def lstat_if_present(path: Path) -> os.stat_result | None:
+        try:
+            return path.lstat()
+        except FileNotFoundError:
+            return None
+
+    def identity(info: os.stat_result | None, *, directory: bool = False) -> tuple[int, ...] | None:
+        if info is None:
+            return None
+        base = (info.st_dev, info.st_ino, info.st_mode, getattr(info, 'st_file_attributes', 0))
+        # 目录的无关文件变化不应触发重读整套；规范名称另行核对。
+        return base if directory else (*base, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+    try:
+        root = directory.lstat()
+        if not _plain(root, directory=True):
+            return None
+        plugins = lstat_if_present(directory / 'plugins')
+        inspect_plugins = plugins is not None and _plain(plugins, directory=True)
+        members = tuple(
+            identity(lstat_if_present(directory / path))
+            if inspect_plugins or not path.startswith('plugins/') else None for path in paths
+        )
+        return _SignedDiskStamp(
+            (identity(root, directory=True), identity(plugins, directory=True), *members),
+            frozenset(signed_layout_conflicts(directory, paths)),
+        )
+    except OSError:
+        return None
+
+
+def _read_signed_target(
+    path: Path, expected_size: int | None, *, has_previous_identity: bool,
+) -> tuple[str, int | None]:
+    info = path.lstat()
+    if not _plain(info):
+        return '', None
+    if info.st_size != expected_size and (not has_previous_identity or info.st_size > _SHARED_MEMBER_MAX_BYTES):
+        return '', info.st_size
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not _plain(opened) or not os.path.samestat(info, opened):
+            return '', None
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        last = os.fstat(stream.fileno())
+        named = path.lstat()
+        if not _plain(named) or not os.path.samestat(last, named):
+            return '', None
+        if (opened.st_size, opened.st_mtime_ns) != (last.st_size, last.st_mtime_ns):
+            return '', None
+    return digest, last.st_size
 
 
 def _text(
@@ -48,17 +150,65 @@ class NativePluginDeploymentInspection:
     issues: tuple[str, ...]
     expected_paths: tuple[str, ...]
     layout: str = NATIVE_PLUGIN_LAYOUT
+    matches_signed_predecessor_set: bool = False
+    has_signed_predecessor_host: bool = False
+    signature_layout_stamp: _SignedDiskStamp | None = None
+
+    @property
+    def observation_stable(self) -> bool:
+        return self.layout != SPLIT_PLUGIN_LAYOUT or self.signature_layout_stamp is not None
 
     @property
     def files_compatible(self) -> bool:
-        return self.bundle_ready and bool(self.expected_paths) and set(self.files) == set(self.expected_paths) and all(
-            item.matches_bundle for item in self.files.values()
-        )
+        return (self.observation_stable and self.bundle_ready and bool(self.expected_paths)
+                and set(self.files) == set(self.expected_paths)
+                and all(item.matches_bundle for item in self.files.values()))
+
+
+def deployed_signed_snapshot_current(deployment: NativePluginDeploymentInspection | None) -> bool:
+    """复用只读检查缓存前，确认上次冻结的签名布局未变。"""
+    if deployment is None or getattr(deployment, 'layout', None) != SPLIT_PLUGIN_LAYOUT:
+        return True
+    stamp, directory = deployment.signature_layout_stamp, deployment.game_directory
+    return stamp is not None and directory is not None and stamp == _signed_disk_stamp(directory, deployment.expected_paths)
+
+
+def _recorded_files_for_game(
+    deployment: Mapping[str, object], executable: Path,
+) -> Mapping[str, str]:
+    """旧记录的哈希只用于其绑定的安装，不跨目录认领同字节文件。"""
+    raw_path = deployment.get("game_executable")
+    files = deployment.get("managed_files")
+    if not isinstance(raw_path, str) or not isinstance(files, Mapping) or not files:
+        return {}
+    try:
+        recorded = Path(raw_path.strip().strip('"')).expanduser()
+        # Windows 可开启目录大小写敏感；比较规范路径字符串，不做额外折叠。
+        if recorded.is_absolute() and str(recorded.resolve()) == str(executable):
+            return files
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return {}
+
+
+def automatic_deployment_files_ok(
+    deployment: NativePluginDeploymentInspection, *, layout: str,
+) -> bool:
+    """按同一来源判断可补齐或替换，用于后台部署与签名整套的手动部署。"""
+    if layout == SPLIT_PLUGIN_LAYOUT and not deployment.observation_stable:
+        return False
+    present = tuple(item for item in deployment.files.values() if item.present)
+    # 旧单宿主迁移仍按原规则；有签名布局组件就不把单件前驱拼成一套。
+    if layout == SPLIT_PLUGIN_LAYOUT and (
+        deployment.has_signed_predecessor_host or any(item.relative_path.startswith("plugins/") for item in present)
+    ):
+        return deployment.matches_signed_predecessor_set or all(item.matches_bundle for item in present)
+    return all(item.matches_bundle or item.matches_record or item.matches_predecessor for item in present)
 
 
 def inspect_deployed_native_plugin(
     *, application_root: str | Path, game_executable_path: str | Path,
-    recorded_files: Mapping[str, str] | None = None,
+    deployment_record: Mapping[str, object] | None = None,
     bundle_inspection: NativePluginBundleInspection | None = None,
     text_catalog: TextCatalog | None = None,
 ) -> NativePluginDeploymentInspection:
@@ -66,32 +216,55 @@ def inspect_deployed_native_plugin(
     bundle = bundle_inspection if bundle_inspection is not None else inspect_native_plugin_bundle(application_root)
     issues = list(bundle.issues)
     files = {}
-    records = recorded_files or {}
+    records: Mapping[str, str] = {}
     try:
-        game_directory = game_executable(game_executable_path).parent
+        executable = game_executable(game_executable_path)
+        game_directory = executable.parent
+        if deployment_record:
+            records = _recorded_files_for_game(deployment_record, executable)
     except EquipmentPluginDeploymentError:
         game_directory = None
         issues.append(_text(
             text_catalog, "issue.game_directory_unknown", "无法核对游戏主程序位置；尚未检查原生部署文件。"))
+    strict_names = bundle.layout == SPLIT_PLUGIN_LAYOUT
+    paths = tuple(bundle.deployment_paths.values())
+    candidate_paths = {name for cohort in bundle.upgrade_from_sets for name in cohort} if strict_names else set()
+    stamp = _signed_disk_stamp(game_directory, paths) if game_directory is not None and strict_names else None
+    conflicts = stamp.name_conflicts if stamp is not None else set(paths)
     for role, relative in bundle.deployment_paths.items():
         source = bundle.roles.get(role, "")
         expected = bundle.files.get(source, "")
         expected_size = bundle.file_sizes.get(source)
+        recorded = records.get(relative, "")
+        predecessors = bundle.upgrade_from.get(relative, ())
         actual, size, present = "", None, False
         if game_directory is not None:
             target = game_directory / relative
             try:
-                present = target.is_file() and not target.is_symlink()
-                if present:
+                if strict_names:
+                    # 文件访问异常应保留为未核验目标，不授予自动覆盖权限。
+                    present = True
+                    if relative not in conflicts:
+                        actual, size = _read_signed_target(
+                            target, expected_size,
+                            has_previous_identity=bool(relative in candidate_paths or predecessors
+                                                       or (isinstance(recorded, str) and recorded)),
+                        )
+                else:
+                    present = target.is_file() and not target.is_symlink()
+                if present and not strict_names:
                     with target.open("rb") as stream:
                         actual = hashlib.file_digest(stream, "sha256").hexdigest()
                     size = target.stat().st_size
-                else:
-                    issues.append(_text(
-                        text_catalog, "issue.missing_file", "游戏目录缺少原生组件：{relative}", relative=relative))
+            except FileNotFoundError:
+                if strict_names:
+                    present = False
             except OSError:
                 issues.append(_text(
                     text_catalog, "issue.unreadable_file", "无法读取实际原生组件：{relative}", relative=relative))
+            if not present:
+                issues.append(_text(
+                    text_catalog, "issue.missing_file", "游戏目录缺少原生组件：{relative}", relative=relative))
         # 整包、磁盘字节、登记与前驱分别是事实；文件匹配不授予业务能力。
         matches = bundle.ready and present and bool(actual) and actual == expected and size == expected_size
         if present and not matches:
@@ -99,13 +272,30 @@ def inspect_deployed_native_plugin(
                 text_catalog, "issue.mismatched_file",
                 "实际原生组件尚未与配套整包核对匹配：{relative}", relative=relative,
             ))
-        recorded = records.get(relative, "")
         files[relative] = NativePluginFileInspection(
             relative, present, actual, size, expected, expected_size, bool(matches),
             bool(actual) and isinstance(recorded, str) and actual == recorded.strip().casefold(),
-            bundle.ready and present and bool(actual) and actual in bundle.upgrade_from.get(relative, ()),
+            bundle.ready and present and bool(actual) and actual in predecessors,
         )
+    matches_cohort = signed_predecessor_host = False
+    if bundle.ready and strict_names:
+        observed = {name: item.sha256 for name, item in files.items() if item.present}
+        observed_matches_record = all(item.matches_record for item in files.values() if item.present)
+        # 旧版本合并记录可能仍含前代单 DLL，不把它当成签名布局的成员。
+        record_set = set(records) - {NATIVE_PLUGIN_DEPLOYMENT_PATHS["capture_plugin"]}
+        record_is_cohort = is_complete_signed_deployment_set(record_set)
+        host = files[bundle.deployment_paths["host"]]
+        signed_predecessor_host = (record_is_cohort and host.matches_record) or any(
+            host.sha256 == cohort[host.relative_path] for cohort in bundle.upgrade_from_sets
+        )
+        matches_cohort = (record_is_cohort and observed_matches_record and observed.keys() == record_set) or any(
+            observed == cohort for cohort in bundle.upgrade_from_sets
+        )
+    # 另一客户端可能在本次哈希核对期间已完成替换，未决记录不会一直存在。
+    if stamp is not None and game_directory is not None and stamp != _signed_disk_stamp(game_directory, paths):
+        stamp = None
     return NativePluginDeploymentInspection(
         game_directory, MappingProxyType(files), bundle.ready, tuple(issues),
-        expected_paths=tuple(bundle.deployment_paths.values()), layout=bundle.layout,
+        expected_paths=paths, layout=bundle.layout, matches_signed_predecessor_set=matches_cohort,
+        has_signed_predecessor_host=signed_predecessor_host, signature_layout_stamp=stamp,
     )

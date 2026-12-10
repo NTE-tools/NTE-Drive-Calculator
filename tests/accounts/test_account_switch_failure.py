@@ -60,7 +60,6 @@ def test_switch_result_keeps_account_settings_index_and_automatic_owner_together
     host.toolbox_page = SimpleNamespace(is_rewind_running=lambda: False)
     idle = SimpleNamespace(is_running=lambda: False)
     host.scanning_controller = host.identification_controller = host.battle_report_controller = idle
-    host.native_plugin_update_controller = idle
     host.equipment_persistence_controller = SimpleNamespace(
         request_stop=lambda: True, is_running=lambda: False, rebuild=lambda: None,
     )

@@ -177,8 +177,6 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
         allow_unrecorded_legacy_cleanup=False,
         preview=False,
     ):
-        if getattr(self.runtime.native_session, 'maintenance_active', False):
-            return None
         revision, generation = expected or (
             self.policy.settings.revision, self.window.app_context.generation,
         )
@@ -195,15 +193,11 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
             if preview:
                 tick_args["preview"] = True
             probe = self.runtime.tick(**tick_args)
-            if getattr(self.runtime.native_session, 'maintenance_active', False):
-                return None
             # 预检只读取环境事实，不借观察回调应用插件或创建业务连接。
-            if not preview and self._observe_plugins is not None:
+            if not preview and not probe.component_switch_pending and self._observe_plugins is not None:
                 self._observe_plugins(probe)
             return revision, generation, probe, request_id
         except Exception as error:
-            if getattr(self.runtime.native_session, 'maintenance_active', False):
-                return None
             detail = detection_failure_detail(error, record=bool(request_id or allow_connect),
                                               text_catalog=getattr(self, 'text_catalog', None))
             return ObservationResult("fault", detail, revision, generation, request_id)

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
 
 import pytest
 
+from src.integrations.components import _cleanup_file_pin
 from src.integrations.components import native_files as deployment
 from src.integrations.components import legacy_cleanup as managed_plugin_cleanup
+from tests.plugins.native_plugin_v3_fixture import add_split_roles
 from tests.plugins.test_native_plugin_bundle import game_files
 from tests.plugins.test_native_plugin_bundle import make_bundle
 from tests.plugins.test_native_plugin_bundle import write_manifest
@@ -95,19 +98,106 @@ def test_file_changed_after_preflight_is_preserved(tmp_path, monkeypatch):
     game = game_files(tmp_path, root, payload)
     host = game.parent / 'd3d12.dll'
     original_digest = deployment._digest
-    calls = 0
-
     def change_before_delete(path):
-        nonlocal calls
-        calls += 1
-        if calls == 3:
+        digest = original_digest(path)
+        if path == host:
             host.write_bytes(b'external change')
-        return original_digest(path)
+        return digest
 
     monkeypatch.setattr(deployment, '_digest', change_before_delete)
     assert _cleanup(root, game).status == 'conflict'
     assert host.read_bytes() == b'external change'
     assert (game.parent / 'NTE_Capture.dll').is_file()
+
+
+def _split_game_files(tmp_path):
+    root, payload = make_bundle(tmp_path)
+    add_split_roles(root, payload)
+    write_manifest(root, payload)
+    bundle = deployment.inspect_native_plugin_bundle(root)
+    assert bundle.ready
+    game = tmp_path / 'portable' / 'HTGame.exe'
+    game.parent.mkdir()
+    game.write_bytes(b'synthetic game')
+    for role, relative in bundle.deployment_paths.items():
+        target = game.parent / relative
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes((root / payload['roles'][role]).read_bytes())
+    return root, game, bundle
+
+
+def test_cleanup_never_deletes_a_replacement_arriving_during_process_check(tmp_path):
+    root, payload = make_bundle(tmp_path)
+    game = game_files(tmp_path, root, payload)
+    host = game.parent / 'd3d12.dll'
+    incoming = game.parent / 'new-host-scratch.dll'
+    changed = b'replacement from an independent writer'
+    incoming.write_bytes(changed)
+    checks = 0
+    blocked = False
+
+    def probe():
+        nonlocal checks, blocked
+        checks += 1
+        if checks == 3:
+            try:
+                incoming.replace(host)
+            except PermissionError:
+                blocked = True
+        return False
+
+    result = _cleanup(root, game, running=probe)
+    assert checks >= 3
+    if blocked:
+        assert result.status == 'cleaned'
+        assert incoming.read_bytes() == changed
+    else:
+        assert result.status == 'conflict'
+        assert host.read_bytes() == changed
+        assert (game.parent / 'NTE_Capture.dll').is_file()
+
+
+@pytest.mark.parametrize('process_state', [True, None])
+def test_game_state_rechecked_after_final_file_hash(tmp_path, monkeypatch, process_state):
+    root, payload = make_bundle(tmp_path)
+    game = game_files(tmp_path, root, payload)
+    observations = 0
+    original_digest = _cleanup_file_pin.file_digest
+
+    def game_file_digest(stream, algorithm):
+        nonlocal observations
+        digest = original_digest(stream, algorithm)
+        observations += 1
+        return digest
+
+    monkeypatch.setattr(_cleanup_file_pin, 'file_digest', game_file_digest)
+    result = _cleanup(root, game, running=lambda: process_state if observations else False)
+    assert result.status == 'waiting_game_exit'
+    assert all((game.parent / relative).is_file() for relative in ('d3d12.dll', 'NTE_Capture.dll'))
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows file sharing')
+def test_cleanup_keeps_original_files_if_delete_handle_is_busy(tmp_path):
+    root, payload = make_bundle(tmp_path)
+    game = game_files(tmp_path, root, payload)
+    known = ('d3d12.dll', 'NTE_Capture.dll')
+    originals = {name: (game.parent / name).read_bytes() for name in known}
+    with (game.parent / 'd3d12.dll').open('rb'):
+        with pytest.raises(deployment.EquipmentPluginDeploymentError):
+            _cleanup(root, game)
+    assert {name: (game.parent / name).read_bytes() for name in originals} == originals
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires Windows file sharing')
+def test_busy_late_signed_member_keeps_the_whole_cleanup_set(tmp_path):
+    root, game, bundle = _split_game_files(tmp_path)
+    known = bundle.deployment_paths.values()
+    originals = {name: (game.parent / name).read_bytes() for name in known}
+    with (game.parent / 'plugins/NTE_PluginPerformance.dll.sig').open('rb'):
+        with pytest.raises(deployment.EquipmentPluginDeploymentError):
+            _cleanup(root, game)
+    assert {name: (game.parent / name).read_bytes() for name in originals} == originals
+    assert _cleanup(root, game).status == 'cleaned'
 
 
 @pytest.mark.parametrize('layout', ['native-capture-v1', 'legacy'])
@@ -143,3 +233,26 @@ def test_manual_cleanup_unknown_file_clears_pending_after_completion(tmp_path, m
     assert not policy.settings.pending_cleanup
     assert not (game.parent / 'd3d12.dll').exists()
     assert not capture.exists()
+
+
+def test_manual_cleanup_removes_component_catalog_without_touching_other_files(tmp_path):
+    root, game, bundle = _split_game_files(tmp_path)
+    catalog = game.parent / deployment.SHARED_CATALOG_NAME
+    catalog.write_bytes(b'inert component catalog')
+    user_file = game.parent / 'plugins/user-config.json'
+    user_file.write_bytes(b'keep')
+
+    assert _cleanup(root, game).status == 'cleaned'
+    assert not catalog.exists()
+    assert not any((game.parent / path).exists() for path in bundle.deployment_paths.values())
+    assert user_file.read_bytes() == b'keep'
+
+
+def test_background_does_not_replace_unverified_game_package(tmp_path, monkeypatch):
+    runtime, _policy, game, _ = setup_runtime(tmp_path, monkeypatch)
+    host = game.parent / 'd3d12.dll'
+    host.write_bytes(b'unknown portable component')
+
+    runtime.tick()
+
+    assert host.read_bytes() == b'unknown portable component'

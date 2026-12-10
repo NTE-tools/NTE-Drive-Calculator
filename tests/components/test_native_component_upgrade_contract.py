@@ -11,6 +11,7 @@ from tests.components.test_native_component_bundle_build import prepare
 from tests.plugins.test_native_plugin_bundle import game_files
 from tests.plugins.test_native_plugin_bundle import make_bundle
 from tests.plugins.test_native_plugin_bundle import write_manifest
+from tests.plugins.test_native_plugin_v3 import split_bundle
 from tools.release.game_component_bundle_build import validate_packaged_component_bundle
 from tools.release.native_component_bundle_build import native_distribution_manifest
 
@@ -19,6 +20,27 @@ def test_old_manifest_has_no_approved_predecessors(tmp_path):
     root, _payload = make_bundle(tmp_path)
     bundle = inspect_native_plugin_bundle(root)
     assert bundle.ready and dict(bundle.upgrade_from) == {}
+
+
+@pytest.mark.parametrize("case", ["complete", "partial", "extra", "duplicate"])
+def test_reviewed_predecessor_set_is_validated_as_a_whole(tmp_path, case):
+    root, payload, _ = split_bundle(tmp_path)
+    bundle = inspect_native_plugin_bundle(root)
+    assert bundle.ready and not bundle.upgrade_from_sets
+    old = dict.fromkeys(bundle.deployment_paths.values(), "A" * 64)
+    if case == "partial":
+        del old["plugins/NTE_PluginHUD.dll.sig"]
+    elif case == "extra":
+        old["plugins/unrelated.dll"] = "b" * 64
+    entries = [old, {name: digest.lower() for name, digest in old.items()}] if case == "duplicate" else [old]
+    payload["upgrade_from_sets"] = entries
+    write_manifest(root, payload)
+    checked = inspect_native_plugin_bundle(root)
+    assert checked.ready is (case == "complete")
+    if checked.ready:
+        assert checked.upgrade_from_sets == ({name: digest.lower() for name, digest in old.items()},)
+        with pytest.raises(TypeError):
+            checked.upgrade_from_sets[0]["d3d12.dll"] = "b" * 64
 
 
 def test_predecessor_hashes_are_normalized_and_deeply_immutable(tmp_path):

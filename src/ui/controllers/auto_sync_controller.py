@@ -31,7 +31,6 @@ class AutoSyncController(QObject):
         self._watcher_factory = watcher_factory
         self._submit_stop = submit_stop or self._background
         self._closed = False
-        self._maintenance = False
         self._account_switching = False
         self._started = False
         self._key = None
@@ -244,9 +243,6 @@ class AutoSyncController(QObject):
     def refresh(self):
         if self._closed or not self._started or self._account_switching:
             return
-        if self._maintenance:
-            self.render()
-            return
         key = self._context()
         if key != self._key:
             self._recovery.reset()
@@ -315,20 +311,6 @@ class AutoSyncController(QObject):
 
         self._submit_stop(finish)
 
-    def suspend_for_plugin_update(self):
-        """GUI 入口只暂停当前 owner；维护结束按已保存开关决定恢复。"""
-        self._maintenance = True
-        self._stop_inventory()
-        self.render()
-
-    def resume_after_plugin_update(self, *, restore=True):
-        self._maintenance = False
-        self._attempt = None
-        self._probe = None
-        self._probe_context = None
-        if restore:
-            self.refresh()
-
     def _stopped(self, result):
         service, error = result
         if service is not self._stopping:
@@ -373,7 +355,7 @@ class AutoSyncController(QObject):
         dialog.deleteLater()
 
     def restart(self):
-        if self._closed or self._maintenance or self._account_switching or self.window.battle_report_controller.is_running():
+        if self._closed or self._account_switching or self.window.battle_report_controller.is_running():
             return
         capability = "native_sync" if self.policy.allowed("native_sync") else "packet_capture"
         if not self.policy.allowed(capability, automatic=True):
@@ -451,16 +433,14 @@ class AutoSyncController(QObject):
         button.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.controllers.render.button') if settings.paused else
                        resolve_text_catalog(getattr(self, 'text_catalog', None)).render('home.page.build_home_page.home_restart_sync_button') if settings.auto_sync_enabled else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.settings.prompt_offline_sync_mode.dialog'))
         button.setToolTip('')
-        button.setEnabled(not self._maintenance and not self._stopping and (not battle or not settings.auto_sync_enabled))
+        button.setEnabled(not self._stopping and (not battle or not settings.auto_sync_enabled))
         hint = ""
         if battle and settings.auto_sync_enabled:
             hint = self._t("home.sync.hint.battle_running", "请先结束战报，再重启同步。")
         self.window.home_sync_action_hint.setText(hint)
         self.window.home_sync_action_hint.setVisible(bool(hint))
         detail = None
-        if self._maintenance:
-            detail = self._t("home.sync.detail.plugin_update", "插件更新中，同步暂时暂停；已保存背包仍可使用。")
-        elif not online:
+        if not online:
             detail = self._t("home.sync.detail.offline", "离线模式，使用已保存背包。")
         elif settings.paused:
             detail = self._t("home.sync.detail.paused", "连接已暂停；点击“恢复自动同步”核对条件，无需重选工作模式。")
@@ -501,9 +481,7 @@ class AutoSyncController(QObject):
             self.window.home_sync_detail.setText(detail)
         badge = getattr(self.window, "home_sync_badge", None)
         if badge is not None:
-            if self._maintenance:
-                title, tone = '插件更新中', 'active'
-            elif not online or not settings.auto_sync_enabled or settings.paused:
+            if not online or not settings.auto_sync_enabled or settings.paused:
                 title, tone = "同步已关闭", "neutral"
             elif self._stopping:
                 title, tone = "收尾中", "active"

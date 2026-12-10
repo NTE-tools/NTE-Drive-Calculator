@@ -18,7 +18,6 @@ from src.services.native_session.inspection import _inspect_snapshot
 from src.services.native_session.inspection import NativeStatusQueries
 from src.services.native_session.quick_wheel import exchange_quick_wheel
 from src.services.native_session.performance_control import configure_performance, read_performance_status, control_performance_trace
-from src.services.native_session.maintenance import plugin_maintenance, reserve_plugin_maintenance
 from src.observability import OperationContext, log_event
 from src.integrations.native_core.native_transport_diagnostics import (
     RuntimeCostLog, SnapshotReadLog, archive_failed, archive_unavailable,
@@ -65,7 +64,6 @@ class NativeGameSession:
         self._snapshots_disabled = False
         self._refresh_active = None
         self._battle_requested = Event()
-        self._maintenance = Event()
         self._baseline = NativeSnapshotBaseline()
 
     def exchange_quick_wheel(self, payload, context_key):
@@ -92,8 +90,6 @@ class NativeGameSession:
         return self._connected_context == self._current_context()
 
     def _connect(self) -> NteCoreClient:
-        if self._maintenance.is_set():
-            raise NteCoreError('组件正在更新，暂不接受新的原生连接。')
         if self._closing or self._close_requested.is_set():
             raise RuntimeError("原生会话正在收尾，等待当前战报结束。")
         if self._client is None and self._lease is not None:
@@ -162,8 +158,6 @@ class NativeGameSession:
             raise InventorySyncCancelled("原生检测已停止或账号上下文已改变。")
 
     def _check_snapshot_priority(self):
-        if self._maintenance.is_set():
-            raise InventorySyncCancelled('组件维护中，暂停原生读取。', reason="maintenance")
         if self._battle_requested.is_set():
             raise InventorySyncCancelled("本次原生刷新已让出会话，正在开始战报。", reason="battle_requested")
 
@@ -437,8 +431,6 @@ class NativeGameSession:
                     or enable_epoch is not self._hud_enable_epoch
                     or context != self._current_context()):
                 raise NteCoreError('原生会话已停止或账号已改变，未启用 HUD。')
-            if self._maintenance.is_set():
-                raise NteCoreError('组件更新中，HUD 暂时暂停。')
 
         with self._lock:
             # 偏好投影可能在等锁前已通过授权；锁内及连接后都复核，不把旧启用借给新会话。
@@ -500,10 +492,6 @@ class NativeGameSession:
                 return True
         finally:
             self._snapshot_lock.release()
-
-    plugin_maintenance = plugin_maintenance
-    reserve_plugin_maintenance = reserve_plugin_maintenance
-    maintenance_active = property(lambda self: self._maintenance.is_set())
 
     def request_close(self, *, permanent: bool = False) -> None:
         """先无阻塞撤销新工作，实际 owner 随后完成 RPC 收尾。"""

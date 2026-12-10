@@ -100,6 +100,8 @@ class WorkModeProbe:
     analysis_available: bool | None = None
     component_update_state: CheckState | None = None
     component_update_detail: str = ""
+    component_switch_pending: bool = False
+    component_deployment_conflict: bool = False
     game_path_valid: bool | None = None
     game_running: bool | None = False
     launcher_running: bool | None = None

@@ -9,7 +9,6 @@ from pathlib import Path
 from dataclasses import replace
 from typing import Any
 
-from src.domain.localization.catalog import localized_text
 from src.domain.localization.catalog import TextCatalog, localized_text
 from src.domain.preferences.work_mode import (
     Capability,
@@ -24,6 +23,9 @@ from src.domain.preferences.work_mode import (
 )
 from src.services.work_modes.sync_preflight import decide_sync_enable
 
+from src.integrations.components.inspection import (
+    NativePluginDeploymentInspection, automatic_deployment_files_ok,
+)
 from src.integrations.native_core.nte_core_protocol import (
     NATIVE_CAPTURE_TRANSIENT_REASONS, NteCoreError, NteCoreNotFoundError, NteCoreProcessError,
     NteCoreProtocolError, NteCoreRpcError, NteCoreTimeoutError,
@@ -352,6 +354,8 @@ def _native_check(
         return result(CheckState.WAITING, _text(
             text_catalog, "native_check.files_unchecked", "尚未完成游戏内组件文件核对。"), "recheck")
     if native.files is False and not external_connection:
+        if probe.component_deployment_conflict:
+            return result(CheckState.WARNING, probe.component_update_detail, "recheck")
         if probe.core_available is not True:
             return result(
                 CheckState.MISSING if probe.core_available is False else CheckState.WAITING,
@@ -650,7 +654,8 @@ def project_component_probe(
     package_ready: bool, package_issues: Collection[str], auto_error: str,
     settings: WorkModeSettings, cleanup_state: CheckState | None, cleanup_detail: str,
     path_valid: bool, running: bool | None, launcher_running: bool | None, launcher_error: str,
-    text_catalog: TextCatalog | None = None,
+    signed_game_deployment: NativePluginDeploymentInspection | None = None,
+    text_catalog: TextCatalog | None = None, shared_reuse: bool = False,
 ) -> WorkModeProbe:
     """解释 owner 已探测的文件和包事实，不探测、连接或部署组件。"""
     domains = {"native_" + name: NativeFeatureProbe(
@@ -664,17 +669,24 @@ def project_component_probe(
     elif not package_ready:
         state, detail = CheckState.MISSING, "；".join(package_issues) or _text(
             text_catalog, "detail.package_unverified", "配套组件包尚未通过核对。")
+    elif (not files and signed_game_deployment is not None
+          and not automatic_deployment_files_ok(signed_game_deployment, layout=signed_game_deployment.layout)):
+        state, detail = CheckState.WARNING, _text(
+            text_catalog, "detail.signed_deployment_conflict",
+            "游戏目录中有未核验的组件，已保留原文件。请核对组件版本后重新检测。")
     elif settings.pending_cleanup:
         state, detail = CheckState.CLEANUP_PENDING, cleanup_detail or _text(
             text_catalog, "detail.cleanup_pending", "旧组件清理尚未完成，请先完成清理。")
     elif files:
-        state, detail = CheckState.AVAILABLE, _text(
-            text_catalog, "detail.package_deployed", "当前配套组件已部署。")
+        state = CheckState.AVAILABLE
+        detail = (_text(text_catalog, "detail.shared_reuse", "共用组件文件已核验，无需重新部署。")
+                  if shared_reuse else _text(text_catalog, "detail.package_deployed", "当前配套组件已部署。"))
     else:
         state, detail = CheckState.MISSING, _text(
             text_catalog, "detail.package_not_deployed",
             "当前游戏内组件尚未部署或与组件包不兼容；请前往部署组件后重新检测。")
     return replace(local_probe, component_update_state=state, component_update_detail=detail,
+        component_deployment_conflict=state == CheckState.WARNING,
         game_path_valid=path_valid, game_running=running, launcher_running=launcher_running,
         launcher_probe_error=launcher_error, core_available=package_ready,
         native_load=NativeFeatureProbe(files=files), **domains,

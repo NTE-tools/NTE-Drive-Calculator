@@ -6,7 +6,8 @@ from pathlib import Path, PurePosixPath
 
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.native_plugin_bundle import (
-    native_upgrade_predecessors, native_deployment_paths, NATIVE_PLUGIN_LAYOUTS, SPLIT_PLUGIN_LAYOUT, TRAINING_DEPLOYMENT_PATHS,
+    native_upgrade_predecessors, native_upgrade_predecessor_sets, native_deployment_paths,
+    NATIVE_PLUGIN_LAYOUTS, SPLIT_PLUGIN_LAYOUT, TRAINING_DEPLOYMENT_PATHS,
 )
 
 
@@ -32,6 +33,12 @@ HOT_NATIVE_PROGRAMS = {
     for relative in {**native_deployment_paths(SPLIT_PLUGIN_LAYOUT), **TRAINING_DEPLOYMENT_PATHS}.values()
     if relative.startswith("plugins/")
 }
+# 可选共用证明随宿主交付，同一映射供成品反查；不增加程序角色或改变运行时验签。
+NATIVE_DISTRIBUTION_FILES = {
+    **NATIVE_PROGRAMS,
+    **HOT_NATIVE_PROGRAMS,
+    "third_party/native-capture/capture/.nte-shared-market.json": NATIVE_PAYLOAD_DIRECTORY + "/.nte-shared-market.json",
+}
 NATIVE_NOTICES = frozenset({
     "capture/LICENSE.txt", "capture/SOURCE.md", "capture/Detours-LICENSE.md",
     "capture/capture-component.json", "compatibility.json", "core/LICENSE", "core/SOURCE.md",
@@ -48,9 +55,8 @@ def native_distribution_path(source_path: str) -> str:
     from tools.release.game_component_bundle_build import _relative, loader_distribution_path
 
     key = _relative(source_path)
-    programs = {**NATIVE_PROGRAMS, **HOT_NATIVE_PROGRAMS}
-    if key in programs:
-        return programs[key]
+    if key in NATIVE_DISTRIBUTION_FILES:
+        return NATIVE_DISTRIBUTION_FILES[key]
     if key.startswith("third_party/mod-loader/"):
         return loader_distribution_path(key)
     prefix = "third_party/native-capture/"
@@ -77,6 +83,7 @@ def _validate_native_contract(payload: dict) -> None:
     if payload.get("layout") != SPLIT_PLUGIN_LAYOUT:
         raise ValueError("新交付必须使用全部 DLL 已保护并嵌入声明的 native-plugins-v3 布局。")
     native_upgrade_predecessors(payload)
+    native_upgrade_predecessor_sets(payload)
     files, roles = payload["files"], payload["roles"]
     if payload.get("development_profile") or any(role.startswith("mcp_") for role in roles):
         raise ValueError("私人开发组件不能进入普通发行安装包；请使用私人开发源码工作区。")
@@ -137,7 +144,7 @@ def validate_native_packaged_bundle(resource_root: Path, inspection, source_mani
     if any(inspection.roles.get(role) != destination for role, destination in required.items()):
         raise ValueError("发行原生组件不是当前资源目录布局。")
     # 反向还原已批准路径，核对与来源相同的许可和组件身份，不接受新增旁路。
-    reverse = {destination: source for source, destination in {**NATIVE_PROGRAMS, **HOT_NATIVE_PROGRAMS}.items()}
+    reverse = {destination: source for source, destination in NATIVE_DISTRIBUTION_FILES.items()}
     reverse["nte-mod-loader.exe"] = "third_party/mod-loader/bin/nte-mod-loader.exe"
     source_files = {}
     for path, digest in inspection.files.items():

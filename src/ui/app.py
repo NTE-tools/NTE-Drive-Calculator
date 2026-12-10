@@ -628,11 +628,6 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
                 reason="account_not_found",
             )
             return False
-        # 维护取消先于账号 owner.stop；尚未物理退场时不推进索引或部分停用旧账号。
-        if self.native_plugin_update_controller.is_running():
-            self.native_plugin_update_controller.stop()
-            QMessageBox.information(self, resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.app.switch_account.qmessagebox_6'), plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.app.switch_account.qmessagebox_7')))
-            return False
         # 同步bool切换不排队；只由combo拥有可撤销continuation，索引尚未改变。
         if not self.equipment_persistence_controller.request_stop():
             self._equipment_switch_waiting = True

@@ -133,6 +133,19 @@ def test_plugin_toggle_does_not_queue_behind_environment_detection(controller):
     assert c._plugin_worker.closed
 
 
+def test_pending_component_switch_does_not_dispatch_plugin_observation(controller):
+    c, _window, _policy, _events, _popups, probe = controller
+    seen = []
+    c._observe_plugins = seen.append
+    pending = replace(probe, component_switch_pending=True, component_update_state=CheckState.WAITING)
+    c.runtime.tick = lambda **_kwargs: pending
+    assert c._observe()[2] == pending
+    assert seen == []
+    c.runtime.tick = lambda **_kwargs: probe
+    assert c._observe()[2] == probe
+    assert seen == [probe]
+
+
 def test_ready_sync_preflight_activates_without_guidance_click(controller):
     c, _window, _policy, _events, _popups, _probe = controller
     calls = []

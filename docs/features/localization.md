@@ -47,7 +47,7 @@
 
 这是一份部分覆盖示例，不代表英文界面或英文截图识别已经发布。
 基础 key 和各条目的参数以发行中文目录为准；补丁缺 key 回退中文，未知 key、重复 key、参数不一致或格式身份错误整体拒绝。
-界面精简后旧说明行与恢复按钮的文本 key 仍保留为补丁兼容数据，但不再渲染；这也包括养成材料准备进度行、仓库匹配作用域小字、选队旧标题以及关闭选择页已移除的底部提示/取消按钮等退役文本。倒带执行确认改用 `rewind.execution.source_changed.*` 后，旧 `rewind.execution.inventory_changed.title/body` 与保存前失效提示 `rewind.execution.save_plan.qmessagebox_2` 同样只作补丁兼容保留。现有补丁不因删控件而失效。
+界面精简后旧说明行与恢复按钮的文本 key 仍保留为补丁兼容数据，但不再渲染；这也包括养成材料准备进度行、仓库匹配作用域小字、选队旧标题以及关闭选择页已移除的底部提示/取消按钮等退役文本。倒带执行确认改用 `rewind.execution.source_changed.*` 后，旧 `rewind.execution.inventory_changed.title/body` 与保存前失效提示 `rewind.execution.save_plan.qmessagebox_2` 同样只作补丁兼容保留。现有补丁不因删控件而失效。已退役的原生插件热更新文案在发行中文与长译文示例中同样只作旧补丁兼容，不再由 Calc 调用。
 命名参数仅支持 `{name}`，不支持属性/下标访问、位置参数、转换及格式表达式；显示变量按普通文本插入。
 显示控件采用纯文本，按钮动作由固定代码与 locale ID 决定，不以译文判断业务。
 

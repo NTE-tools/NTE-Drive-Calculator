@@ -180,33 +180,6 @@ def test_disable_during_recovery_does_not_restart(owner):
     assert len(starts) == 1 and not policy.settings.auto_sync_enabled
 
 
-def test_plugin_update_stops_subscription_without_changing_saved_switch(owner):
-    c, window, policy, starts, jobs, watchers, _app = owner
-    found(watchers[-1])
-    assert len(starts) == 1
-    revision = policy.settings.revision
-    c.suspend_for_plugin_update()
-    assert policy.settings.auto_sync_enabled and policy.settings.revision == revision
-    assert window._inventory_sync_service.requested
-    jobs.pop(0)()
-    for _ in range(3):
-        c.refresh()
-    assert len(starts) == 1
-    c.resume_after_plugin_update()
-    assert len(starts) == 2
-
-
-def test_user_turning_sync_off_during_update_is_not_overridden(owner):
-    c, _window, policy, starts, jobs, watchers, _app = owner
-    found(watchers[-1])
-    c.suspend_for_plugin_update()
-    c.set_enabled(False)
-    jobs.pop(0)()
-    c.resume_after_plugin_update()
-    assert not policy.settings.auto_sync_enabled
-    assert len(starts) == 1
-
-
 def test_no_core_until_game_and_no_duplicate_start(owner):
     c, window, _policy, starts, _jobs, watchers, _app = owner
     assert not starts and len(watchers) == 1

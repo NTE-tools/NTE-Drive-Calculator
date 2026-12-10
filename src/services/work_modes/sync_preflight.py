@@ -34,6 +34,8 @@ def decide_sync_enable(
     if probe.game_path_valid is not True:
         return SyncEnableDecision(False, "游戏路径尚未确认；请在环境设置中选择 HTGame.exe。",
                                   "game_path", "前往确认游戏路径" if probe.game_path_valid is False else None)
+    if probe.component_switch_pending or probe.component_deployment_conflict:
+        return SyncEnableDecision(False, probe.component_update_detail)
     if probe.core_available is not True or probe.component_update_state == CheckState.MISSING:
         return SyncEnableDecision(False, "原生组件包尚未通过核对，请检查安装组件。",
                                   "deployment", "前往环境设置" if probe.core_available is False or

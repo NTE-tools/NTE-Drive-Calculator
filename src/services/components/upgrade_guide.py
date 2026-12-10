@@ -133,7 +133,7 @@ def inspect_upgrade_evidence(*, application_root: Path, game_path: str,
                 "", method)
         inspection = inspect_deployed_native_plugin(
             application_root=application_root, game_executable_path=path,
-            recorded_files=deployment.get("managed_files") or {},
+            deployment_record=deployment,
         )
         compatible = inspection.files_compatible
     if not compatible:

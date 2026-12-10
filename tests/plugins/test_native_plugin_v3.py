@@ -1,5 +1,4 @@
-# 验证五 DLL 的保护与声明门禁，以及显式更新顺序；不加载或部署真实组件。
-import shutil
+# 验证五 DLL 的保护与声明门禁；不加载或部署真实组件。
 import hashlib
 from copy import deepcopy
 
@@ -10,7 +9,6 @@ from tests.plugins.native_plugin_v3_fixture import add_split_roles
 from tests.plugins.native_plugin_v3_fixture import write_metadata
 from tests.plugins.test_native_plugin_bundle import make_bundle
 from tests.plugins.test_native_plugin_bundle import write_manifest
-from tests.components.test_native_update import Host, update
 
 
 def split_bundle(tmp_path):
@@ -73,22 +71,3 @@ def test_split_bundle_rejects_protection_or_notice_mismatch(tmp_path, failure):
     write_metadata(root, payload, metadata)
     write_manifest(root, payload)
     assert not inspect_native_plugin_bundle(root).ready
-
-
-def test_split_update_orders_four_plugins_and_records_the_frozen_layout(tmp_path):
-    root, payload, _ = split_bundle(tmp_path)
-    bundle = inspect_native_plugin_bundle(root)
-    directory = tmp_path / "game"
-    directory.mkdir()
-    plugins = ("NTE_PluginUser.dll", "NTE_PluginCombat.dll", "NTE_PluginHUD.dll", "NTE_PluginPerformance.dll")
-    for role, relative in bundle.deployment_paths.items():
-        path = directory / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / payload["roles"][role], path)
-        if role != "host":
-            path.write_bytes(("synthetic old fixture " + role).encode())
-    host = Host(directory)
-    host.states = dict.fromkeys(plugins, "loaded")
-    result = update(root, directory, host)
-    assert result.state == "updated" and result.layout == SPLIT_PLUGIN_LAYOUT
-    assert host.actions == [("disable", name) for name in reversed(plugins)] + [("enable", name) for name in plugins]

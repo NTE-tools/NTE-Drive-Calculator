@@ -41,8 +41,6 @@ def initialize_mode_policy(window):
 def initialize_mode_runtime(window):
     from src.app.context import CallbackAccountLifecycle
     from src.features.settings.performance.controller import PerformanceController
-    from src.features.settings.native_plugin_update_controller import NativePluginUpdateController
-    from src.services.components.maintenance import NativePluginMaintenance, active_feature_update_hint
     from src.integrations.performance.presentmon import PresentMon
     from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
 
@@ -93,30 +91,6 @@ def initialize_mode_runtime(window):
     )
     window.work_mode_controller.attach_sync_enable_action(lambda: window.auto_sync_controller.set_enabled(True))
 
-    def check_update_blockers():
-        if window.work_mode_controller.is_transitioning:
-            raise RuntimeError('工作模式正在切换，请完成后更新。')
-        if window.battle_report_controller.is_running():
-            raise RuntimeError(active_feature_update_hint('battle_report'))
-        active_owner = window.global_hotkey_manager.active_owner
-        if active_owner is not None:
-            raise RuntimeError(active_feature_update_hint(active_owner))
-
-    maintenance = NativePluginMaintenance(
-        session=window.native_game_session, sync=window.auto_sync_controller,
-        performance=window.performance_controller, check_blockers=check_update_blockers,
-        reconnect=window.work_mode_controller.check,
-    )
-    window.native_plugin_update_controller = NativePluginUpdateController(
-        context=window.app_context, policy=window.work_mode_service,
-        session=window.native_game_session, loader=window._mod_plugin_loading_service,
-        generation=window.operation_generation, maintenance=maintenance, parent=window,
-    )
-    window.app_context.register_account_lifecycle(CallbackAccountLifecycle(
-        is_running=lambda: window.native_plugin_update_controller.running,
-        stop=window.native_plugin_update_controller.stop_for_account,
-        rebuild=lambda _account: None, start=lambda: None,
-    ))
     window.operation_entry = window.work_mode_controller.operation_entry
     window.operation_unavailable = window.work_mode_controller.operation_unavailable
 

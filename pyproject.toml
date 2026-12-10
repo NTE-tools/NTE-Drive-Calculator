@@ -26,6 +26,7 @@ classifiers = [
     "Topic :: Games/Entertainment",
 ]
 dependencies = [
+    "cryptography>=50.0.2 ; sys_platform == 'win32'",
     "keyboard>=0.13.5 ; sys_platform == 'win32'",
     "loguru>=0.7.0 ; sys_platform == 'win32'",
     "mss>=9.0.0 ; sys_platform == 'win32'",

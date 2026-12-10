@@ -19,8 +19,6 @@ class PerformanceMonitor:
         self._overlay_status = "off"
         self._lock = RLock()
         self._wake, self._quit = Event(), Event()
-        self._maintenance = False
-        self._idle = Event()
         self._revision = 0
         self._key = None
         self._directory = None
@@ -83,19 +81,6 @@ class PerformanceMonitor:
             self._previous = {}
             self._latest = {"state": "off", "rows": {}}
         self._wake.set()
-
-    def set_maintenance(self, active):
-        with self._lock:
-            self._maintenance = active
-            self._idle.clear()
-            self._revision += 1
-            self._previous = {}
-            self._history.clear()
-            self._latest = {'state': 'waiting', 'rows': {}}
-        self._wake.set()
-
-    def wait_maintenance_idle(self, timeout=5):
-        return self._idle.wait(timeout)
 
     def _demand(self):
         linked = self._raw and self.linked
@@ -172,7 +157,6 @@ class PerformanceMonitor:
                     revision = self._revision
                     enabled, recording = self._demand()
                     allowed, directory, overlay, key = self._allowed, self._directory, self._manual, self._key
-                    maintenance = self._maintenance
                 if key != self._sampling_key:
                     self._disable_overlay()
                     self._sampling_key = key
@@ -180,10 +164,8 @@ class PerformanceMonitor:
                     self._end_journal()
                     self._journal_revision = revision
                     self._record_failed = None
-                if maintenance or not enabled or not allowed:
+                if not enabled or not allowed:
                     self._disable_overlay()
-                    if maintenance:
-                        self._idle.set()
                     continue
                 metrics = {}
                 if self._control and self._unsupported_revision != revision:

@@ -14,6 +14,19 @@ from src.services.work_modes.service import WorkModeService
 from tests.plugins.test_native_plugin_bundle import make_bundle
 
 
+def test_settings_deploy_shows_known_reasons_without_exposing_other_errors():
+    from src.integrations.components.environment import EquipmentPluginDeploymentError
+    from src.integrations.components.native_files import (
+        NativeComponentExistingSetUnverified, NativeComponentGameExitRequired,
+    )
+    from src.ui.controllers.native_plugin_deployment_ui import _deployment_error_hint
+
+    for wait in ('游戏正在运行', '尚未确认游戏已退出'):
+        assert _deployment_error_hint(NativeComponentGameExitRequired(wait)) == wait
+    assert _deployment_error_hint(NativeComponentExistingSetUnverified('已保留现场文件')) == '已保留现场文件'
+    assert 'fixture diagnostic' not in _deployment_error_hint(EquipmentPluginDeploymentError('fixture diagnostic'))
+
+
 def test_deployment_worker_keeps_gui_event_loop_responsive():
     from src.ui.controllers.native_plugin_deployment_ui import _run_deployment_worker
 
@@ -30,10 +43,11 @@ def test_deployment_worker_keeps_gui_event_loop_responsive():
         app.processEvents()
 
 
+@pytest.mark.parametrize('signed_set', [False, True])
 @pytest.mark.parametrize('action, accepted', [
     ('取消', False), ('已退出游戏，继续部署', True),
 ])
-def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatch, action, accepted):
+def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatch, action, accepted, signed_set):
     from src.ui.controllers.native_plugin_deployment_ui import _confirm_d3d_deployment
 
     app = QApplication.instance() or QApplication([])
@@ -42,7 +56,10 @@ def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatc
     def inspect(dialog):
         assert dialog.objectName() == 'd3dDeploymentConfirmation'
         assert '完全退出游戏' in dialog.findChild(QLabel, 'd3dDeploymentExitWarning').text()
-        assert 'd3d12.dll' in dialog.findChild(QLabel, 'd3dDeploymentChanges').text()
+        detail = dialog.findChild(QLabel, 'd3dDeploymentChanges').text()
+        assert 'd3d12.dll' in detail
+        assert ('未核验的组件保持不动' in detail) is signed_set
+        assert ('不保留备份' in detail) is not signed_set
         # 按真实弹出时的布局核对：完整文字保存在可访问名称，布局后显示文字不得被省略。
         dialog.show()
         app.processEvents()
@@ -55,7 +72,7 @@ def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatc
 
     monkeypatch.setattr(QDialog, 'exec', inspect)
     try:
-        assert _confirm_d3d_deployment(parent) is accepted
+        assert _confirm_d3d_deployment(parent, signed_set) is accepted
     finally:
         parent.close()
         app.processEvents()
@@ -145,3 +162,38 @@ def test_settings_deploy_routes_minimal_capture_bundle_without_legacy_proxy(tmp_
     monkeypatch.setattr(environment, 'deploy_native_plugin_from_settings', deploy)
     environment._deploy_equipment_plugin(window)
     deploy.assert_called_once_with(window)
+
+
+def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, monkeypatch):
+    from src.ui.controllers import native_plugin_deployment_ui as native_ui
+
+    executable = tmp_path / 'HTGame.exe'
+    (tmp_path / native_ui.SHARED_CATALOG_NAME).write_text('inert catalog marker')
+    policy = SimpleNamespace(settings=SimpleNamespace(game_executable=str(executable)))
+    window = SimpleNamespace(
+        app_context=SimpleNamespace(paths=SimpleNamespace(root=tmp_path)),
+        native_game_session=SimpleNamespace(battle_active=False, close=Mock()),
+        work_mode_service=policy, operation_generation=lambda: (4, 2),
+        _mod_plugin_loading_service=SimpleNamespace(snapshot=lambda: SimpleNamespace(phase='off')),
+    )
+    monkeypatch.setattr(native_ui, 'inspect_native_plugin_bundle', lambda _root: SimpleNamespace(
+        ready=True, layout=native_ui.SPLIT_PLUGIN_LAYOUT, roles={'host': 'd3d12.dll'},
+    ))
+    monkeypatch.setattr(native_ui, 'inspect_deployed_native_plugin', lambda **_kw: SimpleNamespace(files_compatible=False))
+    monkeypatch.setattr(native_ui, 'observe_runtime_shared_catalog', lambda *_: SimpleNamespace(reusable=True))
+    monkeypatch.setattr(native_ui, 'shared_proxy_package_changes', lambda *_: False)
+    monkeypatch.setattr(native_ui, '_run_deployment_worker', lambda _window, target: target())
+    confirm = Mock()
+    deploy = Mock()
+    info = Mock()
+    monkeypatch.setattr(native_ui, '_confirm_d3d_deployment', confirm)
+    monkeypatch.setattr(native_ui, 'deploy_native_plugin', deploy)
+    monkeypatch.setattr(native_ui.QMessageBox, 'information', info)
+
+    native_ui.deploy_native_plugin_from_settings(window)
+
+    info.assert_called_once()
+    assert '未重新部署' in info.call_args.args[2]
+    confirm.assert_not_called()
+    deploy.assert_not_called()
+    window.native_game_session.close.assert_not_called()

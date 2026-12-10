@@ -66,7 +66,53 @@ def test_native_bundle_preserves_all_notices_identity_and_capabilities(tmp_path,
         validate_packaged_component_bundle(result.resource_root, source_manifest_path=source)
 
 
-@pytest.mark.parametrize("path", ["capture/private.cpp", "capture/source.zip", "core/licenses/example-1.0/code.rs"])
+@pytest.mark.parametrize("case", ["round_trip", "wrong_hash", "wrong_size", "undeclared"])
+def test_native_bundle_carries_only_declared_shared_catalog_next_to_host(tmp_path, case):
+    root, source, payload = native_source(tmp_path)
+    key = "third_party/native-capture/capture/.nte-shared-market.json"
+    path = "native-capture/.nte-shared-market.json"
+    # 惰性文件仅检验发行映射与完整性，不当作真实市场签名。
+    body = b'{"fixture":"inert market catalog"}'
+    digest = hashlib.sha256(body).hexdigest()
+    if case != "undeclared":
+        (root / key).write_bytes(body)
+        payload["files"][key] = digest
+        payload["file_sizes"][key] = len(body)
+        source.write_text(json.dumps(payload), encoding="utf-8")
+
+    result = prepare(root)
+    packaged = result.resource_root / path
+    bundled = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    if case == "undeclared":
+        packaged.write_bytes(body)
+        with pytest.raises(ValueError, match="清单外"):
+            validate_packaged_component_bundle(result.resource_root, source_manifest_path=source)
+        return
+
+    assert packaged.read_bytes() == body
+    assert packaged.parent == (result.resource_root / bundled["roles"]["host"]).parent
+    assert bundled["files"][path] == digest
+    assert bundled["file_sizes"][path] == len(body)
+    assert path not in bundled["roles"].values()
+    validate_packaged_component_bundle(result.resource_root, source_manifest_path=source)
+    if case == "wrong_hash":
+        packaged.write_bytes(body.replace(b"inert", b"other"))
+    elif case == "wrong_size":
+        changed = body + b" "
+        packaged.write_bytes(changed)
+        # 让哈希与实际字节一样，仅留下大小不匹配，证明成品复检独立检查大小。
+        bundled["files"][path] = hashlib.sha256(changed).hexdigest()
+        result.manifest_path.write_text(json.dumps(bundled), encoding="utf-8")
+    else:
+        return
+    with pytest.raises(ValueError, match="文件大小或哈希不匹配"):
+        validate_packaged_component_bundle(result.resource_root)
+
+
+@pytest.mark.parametrize("path", [
+    "capture/private.cpp", "capture/source.zip", "core/licenses/example-1.0/code.rs",
+    "capture/plugins/.nte-shared-market.json", "capture/.nte-shared-market.json.bak",
+])
 def test_native_manifest_cannot_approve_private_code_or_archives(tmp_path, path):
     root, manifest, payload = native_source(tmp_path)
     key = "third_party/native-capture/" + path

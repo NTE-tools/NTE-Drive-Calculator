@@ -28,7 +28,6 @@ class MainWindowLifecycleMixin:
         self.scanning_controller.begin_close()
         self.team_controller.deactivate()
         self.workshop_refresh_controller.close()
-        self.native_plugin_update_controller.begin_close()
         self.calc_update_controller.begin_close()
         from src.app.page_tasks import close_page_tasks
         self._ui_latency_timer.stop()
@@ -46,7 +45,6 @@ class MainWindowLifecycleMixin:
                 owner.close()
         if (self.team_controller.is_running() or (wheel is not None and wheel.is_running()) or close_page_tasks(self) or self.workshop_refresh_controller.is_running()
                 or self.scanning_controller.is_running()
-                or self.native_plugin_update_controller.is_running()
                 or self.calc_update_controller.is_running()):
             e.ignore()
             QTimer.singleShot(25, self, self.close)

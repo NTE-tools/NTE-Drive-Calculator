@@ -1,6 +1,7 @@
 # 只读核对无界面采集 DLL、最小 D3D 入口与配套 Core 的发行声明。
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -61,6 +62,17 @@ def native_deployment_paths(layout: str, roles=()) -> Mapping[str, str]:
     if layout == NATIVE_PLUGIN_LAYOUT:
         return NATIVE_PLUGIN_DEPLOYMENT_PATHS
     raise ValueError("unsupported native layout")
+
+
+def is_complete_signed_deployment_set(paths: Collection[str]) -> bool:
+    names = set(paths)
+    return any(names == set(native_deployment_paths(layout, optional).values())
+               for layout, options in (
+                   (HOT_PLUGIN_LAYOUT, ((), PERFORMANCE_DEPLOYMENT_PATHS)),
+                   (SPLIT_PLUGIN_LAYOUT, ((), TRAINING_DEPLOYMENT_PATHS)),
+               ) for optional in options)
+
+
 REQUIRED_NATIVE_PLUGIN_ROLES = frozenset({
     *NATIVE_PLUGIN_DEPLOYMENT_PATHS, "core", "capture_license", "capture_source", "core_license", "core_source",
 })
@@ -75,6 +87,7 @@ class NativePluginBundleInspection(GameComponentBundleInspection):
     capture_protocol_version: int | None = None
     native_capabilities: frozenset[str] = frozenset()
     upgrade_from: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
+    upgrade_from_sets: tuple[Mapping[str, str], ...] = ()
 
     @property
     def deployment_paths(self) -> Mapping[str, str]:
@@ -100,6 +113,29 @@ def native_upgrade_predecessors(payload: dict) -> Mapping[str, tuple[str, ...]]:
             raise ValueError("upgrade_from duplicate SHA256")
         predecessors[relative] = normalized
     return MappingProxyType(predecessors)
+
+
+def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], ...]:
+    """签名布局的前驱逐整套声明，不从单文件列表合成版本。"""
+    declared = payload.get("upgrade_from_sets", [])
+    if not isinstance(declared, list) or len(declared) > 32:
+        raise ValueError("upgrade_from_sets list")
+    if not declared:
+        return ()
+    if payload.get("layout") != SPLIT_PLUGIN_LAYOUT:
+        raise ValueError("upgrade_from_sets layout")
+    targets = set(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, payload.get("roles", {})).values())
+    result: list[Mapping[str, str]] = []
+    for item in declared:
+        if not isinstance(item, dict) or not item.keys() <= targets or not is_complete_signed_deployment_set(item.keys()):
+            raise ValueError("upgrade_from_sets complete layout")
+        if any(not isinstance(value, str) or not _HASH.fullmatch(value) for value in item.values()):
+            raise ValueError("upgrade_from_sets SHA256")
+        cohort = {name: value.casefold() for name, value in item.items()}
+        if cohort in result:
+            raise ValueError("upgrade_from_sets duplicate")
+        result.append(MappingProxyType(cohort))
+    return tuple(result)
 
 
 def _validate_split_protection(root: Path, roles: dict, files: dict, digests: dict) -> None:
@@ -151,6 +187,7 @@ def _inspect_native_plugin_payload(
     capabilities = frozenset()
     capture_protocol = None
     predecessors = MappingProxyType({})
+    predecessor_sets = ()
     issues = []
     layout = NATIVE_PLUGIN_LAYOUT
     try:
@@ -162,6 +199,7 @@ def _inspect_native_plugin_payload(
         if layout in HOT_PLUGIN_LAYOUTS and payload.get("plugin_policy") != "calc-publisher-rsa3072-sha256-v1":
             raise ValueError("publisher policy")
         predecessors = native_upgrade_predecessors(payload)
+        predecessor_sets = native_upgrade_predecessor_sets(payload)
         if type(payload.get("protocol_version")) is not int or payload["protocol_version"] != 1:
             raise ValueError("manifest protocol")
         if type(payload.get("capture_protocol_version")) is not int or payload["capture_protocol_version"] != 1:
@@ -244,7 +282,7 @@ def _inspect_native_plugin_payload(
         manifest, MappingProxyType(files), MappingProxyType(roles), tuple(issues), layout=layout,
         file_sizes=MappingProxyType(sizes), input_digests=MappingProxyType(digests),
         source_commits=MappingProxyType(commits), capture_protocol_version=capture_protocol,
-        native_capabilities=capabilities, upgrade_from=predecessors,
+        native_capabilities=capabilities, upgrade_from=predecessors, upgrade_from_sets=predecessor_sets,
     )
 
 

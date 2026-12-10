@@ -142,7 +142,8 @@ def test_record_hash_and_bundle_hash_are_reported_independently(tmp_path):
     target = game.parent / "d3d12.dll"
     target.write_bytes(b"older recorded host")
     result = inspect_deployed_native_plugin(application_root=root, game_executable_path=game,
-        recorded_files={"d3d12.dll": hashlib.sha256(target.read_bytes()).hexdigest()})
+        deployment_record={"game_executable": str(game),
+                           "managed_files": {"d3d12.dll": hashlib.sha256(target.read_bytes()).hexdigest()}})
     assert result.files["d3d12.dll"].matches_record and not result.files["d3d12.dll"].matches_bundle
     assert not result.files_compatible
 

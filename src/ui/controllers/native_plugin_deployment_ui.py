@@ -1,4 +1,6 @@
 # 在现有设置部署入口展示原生插件配套状态并提交游戏退出后的整套部署。
+from pathlib import Path
+
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QTimer
@@ -9,8 +11,14 @@ from src.app.window_geometry import fit_dialog_to_available_screen
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.inspection import inspect_deployed_native_plugin
 from src.integrations.components.environment import EquipmentPluginDeploymentError
-from src.integrations.components.native_files import PluginDeploymentPendingCleanup
-from src.integrations.components.native_files import deploy_native_plugin
+from src.integrations.components.native_files import (
+    NativeComponentExistingSetUnverified, NativeComponentGameExitRequired,
+    PluginDeploymentPendingCleanup, deploy_native_plugin,
+)
+from src.integrations.components.native_plugin_bundle import SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle
+from src.integrations.components.shared_catalog_discovery import (
+    SHARED_CATALOG_NAME, observe_runtime_shared_catalog, shared_proxy_package_changes,
+)
 from src.services.components.loader_service import ModPluginLoadingError, ModPluginLoadingWaiting
 from src.utils.logger import logger
 
@@ -18,6 +26,8 @@ from src.utils.logger import logger
 def _deployment_error_hint(error: Exception) -> str:
     """短提示区分权限、超时与未完成；具体定位保留在检测和日志。"""
     logger.warning(f"组件部署未完成 kind={type(error).__name__}")
+    if isinstance(error, (NativeComponentGameExitRequired, NativeComponentExistingSetUnverified)):
+        return str(error)
     if isinstance(error, PermissionError):
         return "组件处理未完成；请核对工作模式、游戏目录权限，并确认游戏已退出。"
     if isinstance(error, TimeoutError):
@@ -142,14 +152,14 @@ def refresh_native_plugin_status(window) -> None:
             result = inspect_deployed_native_plugin(
                 application_root=window.app_context.paths.root,
                 game_executable_path=window.work_mode_service.settings.game_executable,
-                recorded_files=window.work_mode_service.deployment_record.get("managed_files", {}),
+                deployment_record=window.work_mode_service.deployment_record,
                 bundle_inspection=bundle,
                 text_catalog=getattr(window, 'text_catalog', None),
             )
             _set_component_status(label, ready=result.files_compatible, issues=result.issues, text_catalog=getattr(window, 'text_catalog', None))
 
 
-def _confirm_d3d_deployment(window) -> bool:
+def _confirm_d3d_deployment(window, signed_set: bool) -> bool:
     dialog = QDialog(window)
     dialog.setObjectName("d3dDeploymentConfirmation")
     dialog.setWindowTitle(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.dialog'))
@@ -165,10 +175,11 @@ def _confirm_d3d_deployment(window) -> bool:
     guidance = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.guidance'), dialog)
     guidance.setWordWrap(True)
     layout.addWidget(guidance)
-    detail = plain_label(
-        resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.detail'),
-        dialog,
+    detail_key = (
+        'ui.controllers.confirm_d3d_deployment.signed_detail'
+        if signed_set else 'ui.controllers.confirm_d3d_deployment.detail'
     )
+    detail = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render(detail_key), dialog)
     detail.setObjectName("d3dDeploymentChanges")
     detail.setWordWrap(True)
     detail.setStyleSheet(f"color:{theme_color('#8b949e')}")
@@ -192,7 +203,7 @@ def _confirm_d3d_deployment(window) -> bool:
 
 
 def deploy_native_plugin_from_settings(window) -> None:
-    bundle = inspect_game_component_bundle(window.app_context.paths.root)
+    bundle = inspect_native_plugin_bundle(window.app_context.paths.root)
     if not bundle.ready:
         window.operation_unavailable("部署原生组件", "；".join(bundle.issues), target="deployment")
         return
@@ -208,7 +219,31 @@ def deploy_native_plugin_from_settings(window) -> None:
         return
     executable = window.work_mode_service.settings.game_executable
     generation = window.operation_generation()
-    if not _confirm_d3d_deployment(window):
+    if (bundle.layout == SPLIT_PLUGIN_LAYOUT and executable
+            and (Path(executable).parent / SHARED_CATALOG_NAME).is_file()
+            and not shared_proxy_package_changes(window.app_context.paths.root, bundle, Path(executable).parent)):
+        def verify_existing():
+            observed = inspect_deployed_native_plugin(
+                application_root=window.app_context.paths.root, game_executable_path=executable,
+                bundle_inspection=bundle,
+            )
+            if observed.files_compatible:
+                return True
+            shared = observe_runtime_shared_catalog(observed, bundle)
+            return shared is not None and shared.reusable
+
+        reused = _run_deployment_worker(window, verify_existing)
+        if (window.operation_generation() != generation
+                or window.work_mode_service.settings.game_executable != executable):
+            return
+        if reused:
+            text = resolve_text_catalog(getattr(window, 'text_catalog', None))
+            QMessageBox.information(
+                window, text.render('ui.controllers.refresh_native_plugin_status.primary_2'),
+                plain_tooltip(text.render('ui.controllers.deploy_native_plugin_from_settings.reuse')),
+            )
+            return
+    if not _confirm_d3d_deployment(window, bundle.layout == SPLIT_PLUGIN_LAYOUT):
         return
 
     policy = window.work_mode_service
@@ -247,6 +282,7 @@ def deploy_native_plugin_from_settings(window) -> None:
                 game_executable_path=executable,
                 operation_guard=guard,
                 cleanup_legacy_proxy=True,
+                deployment_record=policy.deployment_record,
             )
 
         try:

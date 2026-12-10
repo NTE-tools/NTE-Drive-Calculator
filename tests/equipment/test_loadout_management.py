@@ -282,7 +282,6 @@ def test_real_ui_lock_and_slot_buttons_use_owner_and_projection_failure_never_re
 def test_root_switch_failure_restores_real_context_owner_and_discards_old_projection(database, app, monkeypatch, advanced):
     from src.app.context import AccountContext, AppContext, CallbackAccountLifecycle
     from src.features.inventory.equipment.display.display_controller import reset_equipment_account_state
-    from src.features.settings.native_plugin_update_controller import NativePluginUpdateController
     from src.services.work_modes.service import WorkModeService
     from src.ui.app import MainWindow
     from src.ui.controllers.auto_sync_controller import AutoSyncController
@@ -302,10 +301,6 @@ def test_root_switch_failure_restores_real_context_owner_and_discards_old_projec
     host.toolbox_page = SimpleNamespace(is_rewind_running=lambda: False)
     idle = SimpleNamespace(is_running=lambda: False)
     host.scanning_controller = host.identification_controller = host.battle_report_controller = idle
-    # 正式维护 owner 保持 idle，让失败分支继续验证真实账号生命周期。
-    host.native_plugin_update_controller = NativePluginUpdateController(
-        context=context, policy=None, session=None, loader=None, generation=lambda: context.generation,
-        maintenance=SimpleNamespace(uncertain=False), parent=host)
     host._inventory_sync_service = None
     # 本机偏好与账号库分别隔离；真实切换门禁参与回滚，离线模式不启动外部采集。
     mode_path = directory / "local-config" / "work-mode.json"
@@ -359,7 +354,6 @@ def test_root_switch_failure_restores_real_context_owner_and_discards_old_projec
             assert not dao.get_loadout_plan(plans[0])["allocation_locked"]
     finally:
         host.auto_sync_controller.close()
-        host.native_plugin_update_controller.begin_close()
         controller.close()
         host.deleteLater()
 
