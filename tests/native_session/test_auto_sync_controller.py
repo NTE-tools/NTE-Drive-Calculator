@@ -729,3 +729,64 @@ def test_native_home_waiting_preserves_data_reason_without_login_instructions(ow
     assert '游戏场景' in window.home_sync_detail.text()
     assert '等待登录背包' not in window.home_sync_detail.text()
     assert '登录界面' not in window.home_sync_detail.text()
+
+
+def test_dps_yields_only_automatic_native_and_resumes_without_changing_preferences(owner, monkeypatch):
+    from tests.native_session.test_native_game_session import make_session
+
+    c, window, policy, starts, jobs, _, _app = owner
+    session, clients = make_session()
+    peer = set()
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", peer.__contains__)
+    session._game_pid = lambda: 42
+    c._handoff = session.yield_to_dps
+    policy.select_mode("medium", risk_confirmed=True)
+    c.refresh()
+    probe = WorkModeProbe(game_running=True, core_available=True,
+                          native_inventory=NativeFeatureProbe(handshake=True))
+    c.observe_probe(probe)
+    session.inspect()
+    clients[0].hello_result["capabilities"].append("native_inventory_dto_v1")
+    lease = session.inventory_client(automatic=True)
+    service = window._inventory_sync_service
+    peer.add(41)
+    c.refresh()
+    assert not service.requested
+    peer.add(42)
+    lease._write_outcome_unknown = True
+    c.refresh()
+    assert not service.requested and not jobs
+    lease._write_outcome_unknown = False
+    c.refresh()
+    assert service.requested and not clients[0].closed
+    lease.close()
+    jobs.pop(0)()
+    while jobs:
+        jobs.pop(0)()
+    c.refresh()
+    assert clients[0].closed and policy.settings.auto_sync_enabled and len(starts) == 1
+    peer.clear()
+    c.refresh()
+    c.refresh()
+    assert len(starts) == 2
+    session.close()
+
+
+def test_dps_release_respects_disabled_auto_sync(owner):
+    c, window, policy, starts, jobs, _, _app = owner
+    policy.select_mode("medium", risk_confirmed=True)
+    waiting = [False]
+    c._handoff = lambda _submit: waiting[0]
+    c.refresh()
+    probe = WorkModeProbe(game_running=True, core_available=True,
+                          native_inventory=NativeFeatureProbe(handshake=True))
+    c.observe_probe(probe)
+    assert len(starts) == 1
+    waiting[0] = True
+    c.refresh()
+    jobs.pop()()
+    c.set_enabled(False)
+    waiting[0] = False
+    c.observe_probe(probe)
+    assert not policy.settings.auto_sync_enabled and len(starts) == 1
+    assert window._inventory_sync_service is None

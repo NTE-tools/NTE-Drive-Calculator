@@ -111,6 +111,26 @@ class EquipmentPluginDeploymentTests(unittest.TestCase):
         self.assertEqual(game_executable(f'"{self.executable}"'), self.executable.resolve())
 
 
+class GameProcessChecks(unittest.TestCase):
+    @patch("src.integrations.components.environment.subprocess.run")
+    def test_each_check_observes_a_new_snapshot_without_tasklist(self, run):
+        from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+
+        with patch.object(WindowsGameProcessBackend, "__init__", return_value=None), patch.object(
+            WindowsGameProcessBackend, "game_pids", side_effect=([], [12], [12, 27], []),
+        ):
+            self.assertEqual([game_process_running() for _ in range(4)], [False, True, True, False])
+        run.assert_not_called()
+
+
+class GameProcessFallbackTests(unittest.TestCase):
+    def setUp(self):
+        from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+
+        unavailable = patch.object(WindowsGameProcessBackend, "__init__", side_effect=OSError("no snapshot"))
+        unavailable.start()
+        self.addCleanup(unavailable.stop)
+
     @patch("src.integrations.components.environment.subprocess.run")
     def test_detects_running_game_process_from_tasklist_csv(self, run) -> None:
         run.return_value.returncode = 0

@@ -13,14 +13,14 @@ from src.integrations.native_core.snapshots.native_inventory_snapshot import Nat
 from src.integrations.native_core.snapshots.native_snapshot_baseline import NativeSnapshotBaseline
 from src.integrations.native_core.snapshots.native_raw_snapshot import read_native_raw_domain
 from src.services.inventory.sync.capture_wait import InventorySyncCancelled
+from src.services.native_session.handoff import DpsBattlePending, NativeHandoff
 from src.services.native_session.inventory import require_current_sync_revision
 from src.services.native_session.inspection import _inspect_snapshot
-from src.services.native_session.inspection import NativeStatusQueries
+from src.services.native_session.inspection import NativeStatusQueries, PluginStartup
 from src.services.native_session.quick_wheel import exchange_quick_wheel
 from src.services.native_session.performance_control import (
     configure_performance, read_performance_status, control_performance_trace, supports_performance_trace,
 )
-from src.observability import OperationContext, log_event
 from src.integrations.native_core.native_transport_diagnostics import (
     RuntimeCostLog, SnapshotReadLog, archive_failed, archive_unavailable,
 )
@@ -30,16 +30,19 @@ SNAPSHOT_DOMAINS = ("character", "inventory", "team", "environment")
 NATIVE_REFRESH_TIMEOUT_SECONDS = 65.0
 NATIVE_BATTLE_HANDOFF_TIMEOUT_SECONDS = 10.0
 NATIVE_EQUIPMENT_CAPABILITIES = frozenset({"equipment", "native_equipment_v1"})
-class NativeGameSession:
+class NativeGameSession(NativeHandoff):
     _inspect_snapshot = _inspect_snapshot
 
     def __init__(
         self, factory: Callable[[], NteCoreClient], guard: Callable[[str], None],
         context_key: Callable[[], object] | None = None,
         diagnostics_enabled: Callable[[], bool] | None = None,
+        game_pid: Callable[[], int | None] | None = None,
     ) -> None:
         self._factory, self._guard = factory, guard
         self._context_key = context_key
+        self._game_pid, self._target_pid = game_pid, None
+        self._yielding = False
         self._diagnostics_enabled = diagnostics_enabled
         self._diagnostics_applied = None
         self._hud_applied = None
@@ -55,6 +58,7 @@ class NativeGameSession:
         self._lock = RLock()
         self._snapshot_lock = RLock()
         self._status_queries = NativeStatusQueries()
+        self._startup = PluginStartup()
         self._performance_trace_owner = None
         self._inventory_lease = None
         self._lease: NativeBattleLease | None = None
@@ -97,6 +101,8 @@ class NativeGameSession:
     def _connect(self) -> NteCoreClient:
         if self._closing or self._close_requested.is_set():
             raise RuntimeError("原生会话正在收尾，等待当前战报结束。")
+        if self._yielding and self.dps_requested():
+            raise DpsBattlePending("等待战报结束")
         if self._client is None and self._lease is not None:
             raise RuntimeError("失效的原生战报租约尚未释放，不能重连。")
         if self._client is None and self._refresh_active is not None:
@@ -109,6 +115,11 @@ class NativeGameSession:
             self._finish_close()
         if self._client is None:
             context = self._current_context()
+            if self._game_pid is not None:
+                self._target_pid = self._game_pid()
+                if self.dps_requested():
+                    raise DpsBattlePending("等待战报结束")
+                self._startup.before_connect(self._target_pid, context)
             client = self._factory()
             try:
                 if self._close_requested.is_set():
@@ -120,6 +131,10 @@ class NativeGameSession:
                     raise RuntimeError("原生会话来源不符，未连接。")
                 if context != self._current_context():
                     raise RuntimeError("原生连接期间账号上下文已改变。")
+                if self._game_pid is not None:
+                    if self.dps_requested():
+                        raise DpsBattlePending("等待战报结束")
+                    self._startup.check_hello(client, self._target_pid)
             except Exception:
                 client.close()
                 raise
@@ -208,7 +223,7 @@ class NativeGameSession:
                 if self._refresh_active is token:
                     self._refresh_active = None
 
-    def inventory_client(self):
+    def inventory_client(self, *, automatic=False):
         from src.services.native_session.inventory import NativeInventoryLease
         with self._lock:
             self._guard("native_sync")
@@ -217,7 +232,7 @@ class NativeGameSession:
                 raise RuntimeError("已有背包同步使用原生会话。")
             client = self._connect()
             self._require_projection_capability(client, "inventory")
-            self._inventory_lease = NativeInventoryLease(self, client)
+            self._inventory_lease = NativeInventoryLease(self, client, automatic=automatic)
             return self._inventory_lease
 
     @staticmethod
@@ -486,30 +501,6 @@ class NativeGameSession:
             if self._lease is None:
                 self._finish_close()
 
-    def close_if_idle(self, *, expected_client: NteCoreClient | None = None) -> bool:
-        """仅释放确实空闲的连接，成功或未知的性能请求仍占用 owner。"""
-        if not self._snapshot_lock.acquire(blocking=False):
-            return False
-        try:
-            with self._lock:
-                if expected_client is not None and self._client is not expected_client:
-                    return False
-                if (self._client is None or self._lease is not None or self._inventory_lease is not None
-                        or self._refresh_active is not None or self._battle_requested.is_set() or self._quick_wheel_active or self._performance_active or self._performance_owner is not None or self._performance_trace_active):
-                    return False
-                if self._hud_applied is not None:
-                    options = self._hud_applied[1]
-                    if options.get("cooldown") or options.get("enemy_bars"):
-                        return False
-                # Disconnect is the provider's cancellation boundary, including
-                # pending snapshot jobs. No per-domain RPC waits on the idle path.
-                self._finish_close()
-                log_event("INFO", "native_session.idle_closed", "已释放无功能使用的原生连接",
-                          OperationContext.create("native_session"), reason="no_active_consumers")
-                return True
-        finally:
-            self._snapshot_lock.release()
-
     def request_close(self, *, permanent: bool = False) -> None:
         """先无阻塞撤销新工作，实际 owner 随后完成 RPC 收尾。"""
         # 完成收尾会清临时 Event，但等锁的旧启用仍失效；新请求捕获新的生命周期。
@@ -519,7 +510,8 @@ class NativeGameSession:
             self._permanently_closed.set()
         self._close_requested.set()
 
-    def _finish_close(self) -> None:
+    def _detach_client(self):
+        self._hud_applied = None
         self._quick_wheel_active = False
         self._quick_wheel_client = None
         self._performance_active = False
@@ -533,6 +525,10 @@ class NativeGameSession:
         self._baseline = NativeSnapshotBaseline()
         if not self._permanently_closed.is_set():
             self._close_requested.clear()
+        return client
+
+    def _finish_close(self) -> None:
+        client = self._detach_client()
         if client is not None:
             client.close()
 

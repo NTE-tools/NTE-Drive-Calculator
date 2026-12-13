@@ -204,8 +204,8 @@ def _deployed_layout_stamp(directory: Path, paths: tuple[str, ...]) -> _SignedDi
     from src.integrations.components.shared_catalog_discovery import SHARED_CATALOG_NAME
 
     # 旧检查缓存也要感知共用清单新增、删除或替换。
-    if set(paths) == set(TOOLKIT_PATHS.values()) and not toolkit_directory_clear(directory):
-        return None
+    if set(paths) == set(TOOLKIT_PATHS.values()):
+        return _signed_disk_stamp(directory, paths) if toolkit_directory_clear(directory) else None
     return _signed_disk_stamp(directory, (*paths, SHARED_CATALOG_NAME))
 
 
@@ -306,12 +306,12 @@ def inspect_deployed_native_plugin(
             SHARED_CATALOG_NAME, inspect_calc_shared_directory, prepare_shared_proxy_update,
         )
 
-        installed = stamp.members_present((*paths, SHARED_CATALOG_NAME))
         toolkit = TOOLKIT_ROLE in bundle.roles
-        missing_catalog = (toolkit or bundle.individual_private_proofs) and SHARED_CATALOG_NAME not in installed
+        installed = stamp.members_present(paths if toolkit else (*paths, SHARED_CATALOG_NAME))
+        missing_catalog = (not toolkit and bundle.individual_private_proofs) and SHARED_CATALOG_NAME not in installed
         private_only = (missing_catalog and CALC_PRIVATE_MANIFEST_NAME in installed
                         and installed.isdisjoint(MIN_SHARED_VERSIONS))
-        if SHARED_CATALOG_NAME in installed | stamp.name_conflicts or private_only:
+        if toolkit or SHARED_CATALOG_NAME in installed | stamp.name_conflicts or private_only:
             before = stamp
             # 仅余专用清单时也核对其签名，不能因为共用件已清理就退回旧整包哈希。
             if SHARED_SIDECAR_ROLES.intersection(deployment_paths):
@@ -336,7 +336,7 @@ def inspect_deployed_native_plugin(
                 rejected_manifest = True
                 issues.append(_text(
                     text_catalog, "issue.mismatched_file",
-                    "实际原生组件尚未与配套整包核对匹配：{relative}", relative=SHARED_CATALOG_NAME,
+                    "实际原生组件尚未与配套整包核对匹配：{relative}", relative="d3d12.dll / plugins" if toolkit else SHARED_CATALOG_NAME,
                 ))
             if before != _deployed_layout_stamp(game_directory, original_paths):
                 stamp = None

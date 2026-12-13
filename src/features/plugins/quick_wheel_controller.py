@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, QTimer, Signal, Qt
 from src.domain.localization.catalog import localized_text
 from src.observability import OperationContext, log_event
 from src.services.native_session.quick_wheel import QuickWheelConnectionChanged
+from src.services.native_session.inspection import NativePluginsStarting
 
 
 # 只记录已知原因码，不将 RPC 正文、菜单注册表或任意异常文本写入日志。
@@ -232,6 +233,14 @@ class QuickWheelController(QObject):
                 self._timer.stop()
                 self.status = '停用未确认，原生轮盘租约将失效'
                 self._log_state('stop_unconfirmed', error=error)
+            elif isinstance(error, NativePluginsStarting):
+                # 还未发出轮盘请求；沿用已有轮询，不套用未知执行结果的租约退避。
+                self._renew_owner()
+                self._needs_disable = False
+                self._log_state('waiting')
+                self.status = localized_text(getattr(self, 'text_catalog', None),
+                                             'native.session.plugins_starting', '等待原生插件就绪')
+                self._timer.start()
             else:
                 self._renew_owner()
                 self._needs_disable = False

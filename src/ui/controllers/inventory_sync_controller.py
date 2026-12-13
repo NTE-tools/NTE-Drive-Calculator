@@ -7,6 +7,7 @@ from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from dataclasses import dataclass
+from functools import partial
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QMessageBox
@@ -88,9 +89,11 @@ def _start_inventory_sync_authorized(self, *, automatic: bool, source: str):
             raise PermissionError("当前工作模式已停止允许这次背包同步。")
         require_operation(self.operation_guard, requested)
 
-    client_factory = self.native_game_session.inventory_client if source == "native" else lambda: NteCoreClient(
-        data_dir=raw_capture_directory, cwd=self.app_context.paths.app_dir, required_source="packet",
-    )
+    if source == "native":
+        client_factory = partial(self.native_game_session.inventory_client, automatic=automatic)
+    else:
+        client_factory = partial(NteCoreClient, data_dir=raw_capture_directory,
+                                 cwd=self.app_context.paths.app_dir, required_source="packet")
     native_profiles_apply = None
     native_furniture_apply = None
     if source == "native":

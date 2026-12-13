@@ -29,12 +29,8 @@ from src.integrations.native_core.nte_core_battle_client import (
 )
 from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
 from src.integrations.native_core.nte_core_protocol import (
-    JsonObject,
-    MODS_PLUGIN_BUSY_CODES,
-    MODS_PLUGIN_UNAVAILABLE_CODES,
-    NteCoreError,
-    NteCoreNotFoundError,
-    NteCoreProcessError,
+    JsonObject, MODS_PLUGIN_BUSY_CODES, MODS_PLUGIN_UNAVAILABLE_CODES,
+    NteCoreError, NteCoreNotFoundError, NteCoreProcessError,
     NteCoreProtocolError,
     NteCoreRequestContext,
     NteCoreRpcError,
@@ -160,6 +156,7 @@ class NteCoreClient:
         cwd: str | os.PathLike[str] | None = None,
         stderr_handler: StderrHandler | None = None,
         required_source: Literal["native", "packet"] = "packet",
+        bundle_capabilities: frozenset[str] = frozenset(),
     ) -> None:
         if executable is not None and command is not None:
             raise ValueError("executable and command are mutually exclusive")
@@ -181,6 +178,8 @@ class NteCoreClient:
             raise ValueError("required_source must be native or packet")
         self.native_capture = False
         self.required_source = required_source
+        self.bundle_capabilities = bundle_capabilities
+        self.native_target_pid: int | None = None
 
         self._process: subprocess.Popen[str] | None = None
         self._request_ids = itertools.count(1)
@@ -218,6 +217,7 @@ class NteCoreClient:
         if base is None:
             base = [str(resolve_nte_core_executable(self._explicit_executable))]
         game_pid = native_capture_game_pid() if self.required_source == "native" else None
+        self.native_target_pid = game_pid
         self.native_capture = game_pid is not None
         return core_serve_command(base, game_pid=game_pid, required_source=self.required_source,
                                   data_dir=self.data_dir, log_level=self.log_level)

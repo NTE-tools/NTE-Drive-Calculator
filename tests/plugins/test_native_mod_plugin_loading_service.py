@@ -296,3 +296,58 @@ def test_old_loader_payload_without_record_is_updated_by_filename(loading):
     service.start_loader(**args)
     assert target.read_bytes() == (root / payload['roles']['capture_plugin']).read_bytes()
     assert unrelated.read_text(encoding='utf-8') == 'keep'
+
+
+def test_loader_refreshes_game_state_without_starting_tasklist(loading, monkeypatch):
+    from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+    from src.integrations.components import environment
+
+    _, runtime, _, args, root, _ = loading
+    snapshots = iter(([], [41, 42]))
+    monkeypatch.setattr(WindowsGameProcessBackend, "__init__", lambda _: None)
+    monkeypatch.setattr(WindowsGameProcessBackend, "game_pids", lambda _: next(snapshots), raising=False)
+    monkeypatch.setattr(environment.subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected tasklist"))
+    service = ModPluginLoadingService(application_root=root, runtime=runtime, operation_guard=lambda _: None)
+    monkeypatch.setattr(service, "_require_msvc_runtime", lambda: None)
+    with pytest.raises(ModPluginLoadingError, match="游戏正在运行"):
+        service.start_loader(**args)
+    assert not runtime.calls and not service.native_workspace_path.exists()
+
+
+def test_loader_snapshot_failure_still_observes_running_game(loading, monkeypatch):
+    from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+    from src.integrations.components import environment
+
+    _, runtime, _, args, root, _ = loading
+
+    def failed(_):
+        raise OSError("snapshot unavailable")
+
+    monkeypatch.setattr(WindowsGameProcessBackend, "__init__", lambda _: None)
+    monkeypatch.setattr(WindowsGameProcessBackend, "game_pids", failed, raising=False)
+    result = environment.subprocess.CompletedProcess([], 0, stdout='"HTGame.exe","123"')
+    monkeypatch.setattr(environment.subprocess, "run", lambda *_a, **_kw: result)
+    service = ModPluginLoadingService(application_root=root, runtime=runtime, operation_guard=lambda _: None)
+    monkeypatch.setattr(service, "_require_msvc_runtime", lambda: None)
+    with pytest.raises(ModPluginLoadingError, match="游戏正在运行"):
+        service.start_loader(**args)
+    assert not runtime.calls and not service.native_workspace_path.exists()
+
+
+def test_loader_snapshot_reads_bundle_once_but_rechecks_on_next_request(loading, monkeypatch):
+    service, _, _, _, root, _ = loading
+    manifest = root / "component-bundle.json"
+    original = Path.open
+    reads = []
+
+    def tracked(path, *args, **kwargs):
+        if path == manifest:
+            reads.append(path)
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", tracked)
+    assert service.snapshot().phase == "missing_payload"
+    assert len(reads) == 1
+    (root / "native/nte-core.exe").write_bytes(b"tampered")
+    with pytest.raises(ModPluginLoadingError):
+        service.snapshot()

@@ -24,7 +24,7 @@ from src.integrations.components.inspection import (
 from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
 from src.integrations.components.native_plugin_bundle import (
     HOT_PLUGIN_LAYOUTS, NATIVE_PLUGIN_DEPLOYMENT_PATHS, HOT_PLUGIN_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS,
-    SHARED_SIDECAR_ROLES, SPLIT_PLUGIN_LAYOUT, TOOLKIT_ROLE, inspect_native_plugin_bundle,
+    SHARED_SIDECAR_ROLES, SPLIT_PLUGIN_LAYOUT, TOOLKIT_PATHS, TOOLKIT_ROLE, inspect_native_plugin_bundle,
 )
 from src.integrations.components.native_update_intent import (
     BACKUP_PREFIX, INTENT_FILE, NativeDirectoryBusy, has_pending_native_update, native_directory_busy_detail,
@@ -245,7 +245,7 @@ def deploy_native_component_files(
         raise EquipmentPluginDeploymentError(native_update_pending_detail(directory))
     paths = bundle.deployment_paths
     if TOOLKIT_ROLE in bundle.roles and shared_update is None:
-        raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME))
+        raise NativeComponentExistingSetUnverified(_unknown_component_detail("d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME))
     # 手动部署也有整套回退责任；退役旧入口的选项不改变签名文件的事务边界。
     frozen_signed = (
         component_roles is None and bundle.layout == SPLIT_PLUGIN_LAYOUT
@@ -329,7 +329,7 @@ def deploy_native_component_files(
         if frozen_signed:
             # Windows 能以另一种大小写打开同一文件；冻结字节前先核对目录中的实际名称。
             if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(directory):
-                raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME))
+                raise NativeComponentExistingSetUnverified(_unknown_component_detail("d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME))
             _require_signed_layout_paths(directory, targets)
             if preserved:
                 _verify_signed_footprint(directory, preserved)
@@ -509,7 +509,7 @@ def deploy_native_plugin(
     except (OSError, ValueError) as error:
         if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(executable.parent):
             raise NativeComponentExistingSetUnverified(toolkit_directory_issue()) from error
-        raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME)) from error
+        raise NativeComponentExistingSetUnverified(_unknown_component_detail("d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME)) from error
 
     def wrap(record: NativeComponentFilesDeployment) -> NativePluginDeployment:
         return NativePluginDeployment(
@@ -592,6 +592,12 @@ def cleanup_native_plugin(
                     raise EquipmentPluginDeploymentError(_unknown_component_detail('.nte-proxy.json')) from error
                 else:
                     return NativePluginCleanupResult('conflict', _unknown_component_detail('.nte-proxy.json'))
+            if managed_files and set(managed_files) <= set(TOOLKIT_PATHS.values()) and (
+                any(name.startswith("plugins/") for name in managed_files)
+                or any((directory / name).exists() for name in TOOLKIT_PATHS.values() if name.startswith("plugins/"))
+            ):
+                # 后台仅处理登记的四件。先固定全部目标，不能删掉混合归属中的一部分。
+                return _cleanup_manual_native_directory(directory, None, managed_files, game_running or game_process_running)
             return cleanup_native_component_files(
                 directory_path=directory, managed_files=managed_files, game_running=game_running,
             )
@@ -623,7 +629,7 @@ def cleanup_manual_native_plugin(
 
 
 def _cleanup_manual_native_directory(
-    directory: Path, application_root: str | Path, managed_files: dict[str, str],
+    directory: Path, application_root: str | Path | None, managed_files: dict[str, str],
     probe: Callable[[], bool | None],
 ) -> NativePluginCleanupResult:
     if has_pending_native_update(directory):
@@ -640,14 +646,38 @@ def _cleanup_manual_native_directory(
     try:
         for relative in managed_files:
             _manual_cleanup_target(directory, relative)
-        bundle = inspect_native_plugin_bundle(application_root)
+        bundle = inspect_native_plugin_bundle(application_root) if application_root is not None else None
+        if bundle is None:
+            cleanup_paths = set(TOOLKIT_PATHS.values())
+        if bundle is None or TOOLKIT_ROLE in bundle.roles:
+            try:
+                (directory / ".nte-proxy.json").lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                return changed(".nte-proxy.json")
+            # 新模式不拥有遗留的市场声明，不能依据文件名删除外部文件。
+            cleanup_paths = cleanup_paths - {SHARED_CATALOG_NAME}
         signed_history = any(relative.startswith('plugins/') for relative in managed_files)
-        if (bundle.layout in HOT_PLUGIN_LAYOUTS or signed_history) and directory.is_dir():
+        if (bundle is None or bundle.layout in HOT_PLUGIN_LAYOUTS or signed_history) and directory.is_dir():
             _require_signed_layout_paths(directory, cleanup_paths)
         for relative in sorted(cleanup_paths):
             target = _cold_deploy_target(directory, relative)
             if target.exists():
                 observed[relative] = _digest(target)
+        if bundle is None:
+            for name, digest in observed.items():
+                if digest != managed_files.get(name):
+                    return changed(name)
+        elif TOOLKIT_ROLE in bundle.roles:
+            if not bundle.ready:
+                return changed("d3d12.dll / plugins")
+            known = {name: bundle.files[bundle.roles[role]] for role, name in bundle.deployment_paths.items()}
+            if not any(observed == cohort for cohort in bundle.upgrade_from_sets):
+                for name, digest in observed.items():
+                    if (digest not in (known.get(name), managed_files.get(name))
+                            and digest not in bundle.upgrade_from.get(name, ())):
+                        return changed(name)
         if probe() is not False:
             return NativePluginCleanupResult('waiting_game_exit', '游戏未关闭，暂时不能清理组件。请完全退出游戏后重新检测。')
         # 清理整个固定部署时末尾移除它的清单，避免留下已无宿主的安装记录。

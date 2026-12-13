@@ -1,4 +1,4 @@
-# Calc 按各 DLL 自身的清单记录、版本和所需能力判定能否复用。
+# 四件按 PE 身份与版本复用，旧版独立核对原清单和签名。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -64,7 +64,7 @@ _RUNTIME_WATCH_PATHS = (*_SHARED_DLL_PATHS, SHARED_CATALOG_NAME)
 
 
 def _supports_calc(manifest: CalcSharedManifest, bundle: NativePluginBundleInspection) -> bool:
-    minimums = TOOLKIT_MINIMUMS if TOOLKIT_ROLE in bundle.roles else MIN_SHARED_VERSIONS
+    minimums = MIN_SHARED_VERSIONS
     versions_ok = all(r.meets(minimums[k]) for k, r in manifest.records.items())
     return (versions_ok
             and manifest.protocol_version == bundle.capture_protocol_version
@@ -72,7 +72,9 @@ def _supports_calc(manifest: CalcSharedManifest, bundle: NativePluginBundleInspe
 
 
 def inspect_calc_shared_directory(directory: Path, bundle: NativePluginBundleInspection) -> CalcSharedManifest:
-    """按当前 Calc 要求核对四件清单、接口和实际 DLL。"""
+    """只用于旧版带清单的目录；四件版不从遗留声明取得能力。"""
+    if TOOLKIT_ROLE in bundle.roles:
+        raise ValueError("legacy manifest not applicable")
     _plain(directory, directory=True)
     if not bundle.ready or bundle.layout != SPLIT_PLUGIN_LAYOUT or bundle.capture_protocol_version is None:
         raise ValueError('signed Calc baseline is not available')
@@ -81,8 +83,6 @@ def inspect_calc_shared_directory(directory: Path, bundle: NativePluginBundleIns
         raise ValueError('shared component directory is not stable and canonical')
     raw = read_bounded_proof_file(directory / SHARED_CATALOG_NAME, limit=MAX_MARKET_CATALOG)
     manifest = authenticate_calc_shared_manifest(raw)
-    if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(directory):
-        raise ValueError('retired private components still present')
     if not _supports_calc(manifest, bundle) or not _host_supports_delivery(directory, bundle, manifest):
         raise ValueError('signed component manifest does not cover the Calc capabilities or interface')
     if not _matches_signed_targets(directory, dict(manifest.members)):
@@ -130,18 +130,56 @@ def shared_proxy_package_changes(
         return True
 
 
+def _pe_update(root: Path, directory: Path, bundle: NativePluginBundleInspection, prefer_newer: bool) -> SharedProxyUpdate:
+    from src.integrations.components._toolkit_pe import read_version
+
+    before = _signed_disk_stamp(directory, _SHARED_DLL_PATHS)
+    if (before is None or before.name_conflicts or has_pending_native_update(directory)
+            or not toolkit_directory_clear(directory)):
+        raise ValueError("unsafe toolkit layout")
+    changes: dict[str, str | None] = {}
+    verified = {}
+    for role, name in bundle.deployment_paths.items():
+        target = directory / name
+        try:
+            digest, size = _read_signed_target(target, None, has_previous_identity=True)
+        except FileNotFoundError:
+            changes[name] = None
+            continue
+        if not digest or not size:
+            raise ValueError(name)
+        source = bundle.roles[role]
+        if digest != bundle.files[source]:
+            # 无标准资源的旧宿主也可能标有更大的旧产品版本，只按已审查摘要迁移。
+            if digest in bundle.upgrade_from.get(name, ()):
+                changes[name] = digest
+                continue
+            installed = read_version(target, target.name)
+            minimum = tuple(map(int, TOOLKIT_MINIMUMS[name].split(".")))
+            if installed < minimum or (prefer_newer and installed < read_version(root / source, target.name)):
+                changes[name] = digest
+                continue
+        verified[name] = (size, digest)
+    if (before != _signed_disk_stamp(directory, _SHARED_DLL_PATHS) or has_pending_native_update(directory)
+            or not toolkit_directory_clear(directory)):
+        raise ValueError("toolkit changed during inspection")
+    return SharedProxyUpdate(
+        None, changes, None, {k: v[1] for k, v in verified.items()},
+        waits_for_version_confirmation=any(changes.values()), verified=verified, pending_dlls=frozenset(changes),
+    )
+
+
 def prepare_shared_proxy_update(
     root: Path, directory: Path, bundle: NativePluginBundleInspection, *, prefer_packaged_upgrade: bool = False,
 ) -> SharedProxyUpdate | None:
-    # 手动部署只影响专用件的覆盖选择，不强制更新已达标的共用件。
+    # 四件模式只有显式更新才尝试替换已达标的低版本。
     if not bundle.ready or bundle.layout != SPLIT_PLUGIN_LAYOUT:
         return None
+    if TOOLKIT_ROLE in bundle.roles:
+        return _pe_update(root, directory, bundle, prefer_packaged_upgrade)
     source = _packaged_shared_catalog(root, bundle)
     source_dir = source.parent
     catalog = directory / SHARED_CATALOG_NAME
-    toolkit = TOOLKIT_ROLE in bundle.roles
-    if toolkit and not toolkit_directory_clear(directory):
-        raise ValueError('retired private components still present')
     private_paths = _calc_private_paths(bundle)
     footprint = (*_RUNTIME_WATCH_PATHS, *private_paths)
     before = _signed_disk_stamp(directory, footprint)
@@ -248,7 +286,7 @@ def prepare_shared_proxy_update(
         else:
             # 仅余专用清单：首次核对已读取随包清单，直接沿用同一份内容。
             selected = previous
-        minimums = TOOLKIT_MINIMUMS if toolkit else MIN_SHARED_VERSIONS
+        minimums = MIN_SHARED_VERSIONS
         stale = {k for k, r in previous.records.items() if not r.meets(minimums[k])}
         if not host_ok and 'd3d12.dll' not in missing | stale:
             raise ValueError('installed host does not support component signatures')

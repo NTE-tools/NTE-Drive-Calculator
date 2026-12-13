@@ -102,7 +102,8 @@ class NativeSnapshotChanges:
 class NativeInventoryLease:
     native_capture = True
 
-    def __init__(self, owner, client):
+    def __init__(self, owner, client, *, automatic=False):
+        self.automatic = automatic
         self._owner, self._client = owner, client
         self._stopped = Event()
         self._released = False

@@ -170,3 +170,114 @@ def test_native_runtime_uses_shared_status_and_current_inventory_without_legacy_
     equipment = next(row for row in report.features if row.feature == "native_equipment")
     assert equipment.state.value == "available"
     legacy.assert_not_called()
+
+
+# 复现新连接中先到 Combat、后到 User/Training，不对真实游戏派发任何动作。
+def cold_core(*, user=True, training=True, pid=51):
+    core = EquipmentCore()
+    core.native_target_pid = pid
+    core.bundle_capabilities = frozenset({"equipment.execute.v1", "calc.quick_wheel.v2",
+                                          "equipment.state_batch.v1", "inventory.all_items.v1"})
+    caps = core.hello_result["capabilities"]
+    if not user:
+        caps[:] = [c for c in caps if c not in ("equipment", "native_equipment_v1")]
+    else:
+        caps.extend(("native_equipment_state_batch_v1", "inventory.all_items.v1"))
+    if training:
+        caps.append("native_quick_wheel_v2")
+    return core
+
+
+@pytest.mark.parametrize("user,training", [(False, False), (True, False), (False, True)])
+def test_startup_does_not_pin_partial_hello_or_replay_writes(monkeypatch, user, training):
+    from src.integrations.native_core.nte_core_protocol import NteCoreError
+    from src.services.native_session.quick_wheel import QuickWheelConnectionChanged
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", lambda pid: False)
+    first, complete = cold_core(user=user, training=training), cold_core()
+    factory = Mock(side_effect=[first, complete])
+    session = NativeGameSession(factory, lambda _: None, game_pid=lambda: 51)
+    with pytest.raises(NteCoreError):
+        session.inspect()
+    assert first.closed and not first.calls and not first.handlers
+    with pytest.raises(NteCoreError):
+        session.inventory_client()
+    assert factory.call_count == 1
+    from src.services.native_session import inspection
+    monkeypatch.setattr(inspection, "monotonic", lambda: 10**10)
+    lease = session.inventory_client()
+    try:
+        assert session.inspect()["equipment"]["ready"]
+        assert "native_equipment_state_batch_v1" in lease.hello_result["capabilities"]
+        with pytest.raises(QuickWheelConnectionChanged):
+            session.exchange_quick_wheel({"enabled": True}, None)
+        assert not complete.equip_core.called and not complete.move_core_to_character.called
+        assert not complete.closed and factory.call_count == 2
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_startup_budget_does_not_invent_capabilities_or_drop_a_lease(monkeypatch):
+    from src.services.native_session.inspection import NativePluginsStarting
+    clock = [0.0]
+    monkeypatch.setattr("src.services.native_session.inspection.monotonic", lambda: clock[0])
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", lambda pid: False)
+    cores = [cold_core(user=False, training=False) for _ in range(3)]
+    factory = Mock(side_effect=cores)
+    session = NativeGameSession(factory, lambda _: None, game_pid=lambda: 51)
+    for t in (0.0, 0.5):
+        clock[0] = t
+        with pytest.raises(NativePluginsStarting):
+            session.inventory_client()
+    clock[0] = 1.5
+    lease = session.inventory_client()
+    try:
+        assert "equipment" not in lease.hello_result["capabilities"]
+        assert session.inspect()["equipment"] is None
+        with pytest.raises(NotImplementedError):
+            session.exchange_quick_wheel({"enabled": True}, None)
+        assert factory.call_count == 3 and not cores[-1].closed
+        assert all(c.closed and not c.calls for c in cores[:-1])
+        assert not cores[-1].equip_core.called
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_startup_defers_bundle_until_pipe_and_rejects_changed_target(monkeypatch):
+    from src.services.native_session.handoff import DpsBattlePending
+    from src.services.native_session.inspection import NativePluginsStarting
+    pid, peer = [None], set()
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", peer.__contains__)
+    stale, partial, ready = cold_core(pid=52), cold_core(training=False), cold_core(pid=53)
+    factory = Mock(side_effect=[stale, partial, ready])
+    session = NativeGameSession(factory, lambda _: None, game_pid=lambda: pid[0])
+    with pytest.raises(NativePluginsStarting):
+        session.inspect()
+    factory.assert_not_called()
+    pid[0] = 51
+    for core in (stale, partial):
+        with pytest.raises(NativePluginsStarting):
+            session.inspect()
+        assert core.closed and not core.calls
+    pid[0] = 53
+    peer.add(53)
+    with pytest.raises(DpsBattlePending):
+        session.inspect()
+    assert factory.call_count == 2
+    peer.clear()
+    assert session.inspect()["equipment"]["ready"]
+    session.close()
+
+
+def test_hud_startup_wait_does_not_mark_disabled_card_failed(tmp_path):
+    from types import SimpleNamespace
+    from tests.plugins.test_plugins import make_service
+    service, session, core, _ = make_service(tmp_path)
+    session._game_pid = lambda: None
+    service.update(cooldown=True)
+    service.observe(SimpleNamespace(game_running=True))
+    assert service.status_for("cooldown") == "等待原生插件就绪"
+    assert service.status_for("enemy_bars") == "未启用"
+    assert not core.is_running
+    session.close()

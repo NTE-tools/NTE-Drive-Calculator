@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -58,7 +59,7 @@ TRAINING_DEPLOYMENT_PATHS = {
 SHARED_MANIFEST_ROLE = "shared_manifest"
 # 显式绑定四件交付；缺专用件不能把损坏的六件包解释成新包。
 TOOLKIT_ROLE = "toolkit_profile"
-TOOLKIT_POLICY = "toolkit-shared-v1"
+TOOLKIT_POLICY = "toolkit-pe-v1"
 TOOLKIT_PATHS = {
     "host": "d3d12.dll", "capture_plugin": "plugins/NTE_PluginCombat.dll",
     "user_plugin": "plugins/NTE_PluginUser.dll", "training_plugin": "plugins/NTE_PluginTraining.dll",
@@ -68,7 +69,10 @@ TOOLKIT_MINIMUMS = {
     path: "6.1.2" if role in {"host", "capture_plugin", "training_plugin"} else "6.1.1"
     for role, path in TOOLKIT_PATHS.items()
 }
-RETIRED_PATHS = (*HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME)
+RETIRED_PATHS = (
+    *HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME,
+    *(name + ".sig" for name in TOOLKIT_PATHS.values() if name.startswith("plugins/")),
+)
 SHARED_SIDECAR_ROLES = frozenset({"user_signature", "capture_signature", "training_signature"})
 
 
@@ -161,14 +165,20 @@ def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], .
     targets = set(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, payload.get("roles", {})).values())
     if CALC_PRIVATE_MANIFEST_ROLE in payload.get("roles", {}):
         targets.update((HUD_DEPLOYMENT_PATHS['hud_signature'], PERFORMANCE_DEPLOYMENT_PATHS['performance_signature']))
-    if SHARED_MANIFEST_ROLE in payload.get("roles", {}):
+    if {SHARED_MANIFEST_ROLE, TOOLKIT_ROLE}.intersection(payload.get("roles", {})):
         # 旧整套证明仍须完整，旧文件名只能出现在前驱记录中。
         targets.update(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, TRAINING_DEPLOYMENT_PATHS).values())
         if TOOLKIT_ROLE in payload["roles"]:
             targets.add(CALC_PRIVATE_MANIFEST_NAME)
     result: list[Mapping[str, str]] = []
+    # 仅四件包可把带专用证明、无共用旁签的六件套用作整套清理前驱。
+    old_six = set(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, (
+        SHARED_MANIFEST_ROLE, CALC_PRIVATE_MANIFEST_ROLE, "training_plugin",
+    )).values())
     for item in declared:
-        if not isinstance(item, dict) or not item.keys() <= targets or not is_complete_signed_deployment_set(item.keys()):
+        if (not isinstance(item, dict) or not item.keys() <= targets
+                or not (is_complete_signed_deployment_set(item.keys())
+                        or (TOOLKIT_ROLE in payload["roles"] and item.keys() == old_six))):
             raise ValueError("upgrade_from_sets complete layout")
         if any(not isinstance(value, str) or not _HASH.fullmatch(value) for value in item.values()):
             raise ValueError("upgrade_from_sets SHA256")
@@ -246,7 +256,7 @@ def _validate_split_protection(root: Path, roles: dict, files: dict, digests: di
             raise ValueError("DLL embedded notice identity")
 
 
-def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities, commit) -> None:
+def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities) -> None:
     from src.integrations.components._component_records import MIN_SHARED_VERSIONS
     from src.integrations.components._shared_approval_binding import (
         authenticate_calc_shared_manifest, read_bounded_proof_file,
@@ -265,12 +275,6 @@ def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities, co
         raise ValueError("missing shared component records or capabilities")
     expected = {path: (sizes[roles[role]], files[roles[role]]) for role, path in paths.items()
                 if path in MIN_SHARED_VERSIONS}
-    if TOOLKIT_ROLE in roles:
-        if (set(manifest.members) != set(TOOLKIT_MINIMUMS)
-                or any(not r.meets(TOOLKIT_MINIMUMS[k]) for k, r in manifest.records.items())
-                or any(r.source_commit != commit for r in manifest.records.values())
-                or manifest.capabilities != capabilities):
-            raise ValueError("toolkit capability or version mismatch")
     if manifest.members != expected or not all(
         r.meets(MIN_SHARED_VERSIONS[k]) for k, r in manifest.records.items()
     ):
@@ -295,6 +299,26 @@ def _validate_private_manifest(root, roles, sizes, files, paths) -> bool:
     return bool(records)
 
 
+def _verify_members(root, files, sizes, toolkit):
+    def verify(relative):
+        path = _file_path(root, relative)
+        if path is None:
+            raise ValueError("file path/hash")
+        if not path.is_file():
+            return relative, "missing"
+        with path.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+        if path.stat().st_size != sizes[relative] or actual != files[relative]:
+            return relative, "mismatch"
+        return relative, "ok"
+
+    if not toolkit or len(files) < 32:
+        yield from map(verify, files)
+        return
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="bundle-check") as pool:
+        yield from pool.map(verify, files)
+
+
 def _inspect_native_plugin_payload(
     root: Path, manifest: Path, payload: object, *,
     text_catalog: TextCatalog | None = None,
@@ -315,7 +339,7 @@ def _inspect_native_plugin_payload(
         required_roles = REQUIRED_NATIVE_PLUGIN_ROLES | deployment_paths.keys()
         toolkit = TOOLKIT_ROLE in payload.get("roles", {})
         if toolkit:
-            required_roles = required_roles | {TOOLKIT_ROLE, SHARED_MANIFEST_ROLE}
+            required_roles = required_roles | {TOOLKIT_ROLE}
             if layout != SPLIT_PLUGIN_LAYOUT or payload.get("plugin_policy") != TOOLKIT_POLICY:
                 raise ValueError("toolkit layout and policy")
         elif layout in HOT_PLUGIN_LAYOUTS and payload.get("plugin_policy") != "calc-publisher-rsa3072-sha256-v1":
@@ -353,13 +377,13 @@ def _inspect_native_plugin_payload(
         if toolkit:
             private = {CALC_PRIVATE_MANIFEST_ROLE, *HUD_DEPLOYMENT_PATHS, *PERFORMANCE_DEPLOYMENT_PATHS}
             retired = {Path(n).name.casefold() for n in RETIRED_PATHS}
-            if (private.intersection(declared_roles) or any(Path(p).name.casefold() in retired for p in declared)
+            if (shared_manifest or private.intersection(declared_roles) or any(Path(p).name.casefold() in retired for p in declared)
                     or not {"hud.configure.v1", "performance.overlay.v1", "calc.quick_wheel.v2"} <= capabilities):
                 raise ValueError("mixed toolkit delivery")
         if shared_manifest and (layout != SPLIT_PLUGIN_LAYOUT or (not toolkit and CALC_PRIVATE_MANIFEST_ROLE not in declared_roles)
                                 or SHARED_SIDECAR_ROLES & declared_roles.keys()):
             raise ValueError("conflicting shared plugin delivery formats")
-        training_roles = {"training_plugin"} if shared_manifest else TRAINING_DEPLOYMENT_PATHS.keys()
+        training_roles = {"training_plugin"} if shared_manifest or toolkit else TRAINING_DEPLOYMENT_PATHS.keys()
         if capabilities & {'calc.quick_wheel.v1', 'calc.quick_wheel.v2'} and not training_roles <= declared_roles.keys():
             raise ValueError('quick wheel capability requires verified training plugin')
         private_manifest = CALC_PRIVATE_MANIFEST_ROLE in deployment_paths
@@ -374,25 +398,23 @@ def _inspect_native_plugin_payload(
         digests = {key: value.casefold() for key, value in declared_digests.items()}
         seen = set()
         for relative, expected in declared.items():
-            path = _file_path(root, relative)
             size = declared_sizes[relative]
-            if path is None or relative.casefold() in seen or not isinstance(expected, str) or not _HASH.fullmatch(expected):
+            if not isinstance(relative, str) or relative.casefold() in seen or not isinstance(expected, str) or not _HASH.fullmatch(expected):
                 raise ValueError("file path/hash")
             if type(size) is not int or size < 0:
                 raise ValueError("file size")
             seen.add(relative.casefold())
             files[relative], sizes[relative] = expected.casefold(), size
-            if not path.is_file():
+        # 各文件独立核验，错误按清单顺序归集。每次启动重新读盘，不跨连接缓存结果。
+        for relative, result in _verify_members(root, files, sizes, toolkit):
+            if result == "missing":
                 issues.append(localized_text(
                     text_catalog,
                     "integration.plugin_bundle.issue.missing_file",
                     "原生整包缺少文件：{relative}",
                     relative=relative,
                 ))
-                continue
-            with path.open("rb") as stream:
-                actual = hashlib.file_digest(stream, "sha256").hexdigest()
-            if path.stat().st_size != size or actual != expected.casefold():
+            elif result == "mismatch":
                 issues.append(localized_text(
                     text_catalog,
                     "integration.plugin_bundle.issue.mismatch",
@@ -411,8 +433,14 @@ def _inspect_native_plugin_payload(
                 raise ValueError("program identity")
         if layout == SPLIT_PLUGIN_LAYOUT:
             _validate_split_protection(root, roles, files, digests, payload)
+        if toolkit:
+            from src.integrations.components._toolkit_pe import read_version
+            for role, name in TOOLKIT_PATHS.items():
+                version = read_version(root / roles[role], Path(name).name)
+                if version < tuple(map(int, TOOLKIT_MINIMUMS[name].split("."))):
+                    raise ValueError("unsupported toolkit release")
         if shared_manifest:
-            _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities, commits["capture"])
+            _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities)
         if private_manifest:
             individual_private_proofs = _validate_private_manifest(root, roles, sizes, files, deployment_paths)
     except (OSError, UnicodeError, ValueError, TypeError):
@@ -459,11 +487,16 @@ def inspect_native_plugin_bundle(
 
 
 def resolve_bundled_native_core(application_root: str | Path) -> Path:
-    """Choose only the Core covered by a verified native bundle."""
+    return resolve_native_session_bundle(application_root)[0]
+
+
+def resolve_native_session_bundle(application_root: str | Path) -> tuple[Path, frozenset[str]]:
+    """同一次整包核验给出 Core 路径与四件版预期；不替代连接握手。"""
     from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 
     root = Path(application_root).expanduser().resolve()
     inspection = inspect_game_component_bundle(root)
     if not inspection.ready:
         raise ValueError("原生配套 Core 不可用：" + "；".join(inspection.issues))
-    return root / inspection.roles["core"]
+    expected = inspection.native_capabilities if TOOLKIT_ROLE in inspection.roles else frozenset()
+    return root / inspection.roles["core"], expected

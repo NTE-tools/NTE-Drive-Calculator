@@ -369,6 +369,8 @@ def _native_check(
             "游戏内组件未部署或与当前组件包不兼容；请前往部署组件后重新检测。"),
             "manual_deploy", "recheck")
     if feature == "native_load":
+        if probe.live_loader:
+            return result(probe.component_update_state, probe.component_update_detail)
         return result(CheckState.AVAILABLE, _text(
             text_catalog, "native_check.files_verified_manual", "已核对组件文件；手动管理可用。"))
     if probe.core_available is not True:
@@ -661,7 +663,7 @@ def project_component_probe(
     settings: WorkModeSettings, cleanup_state: CheckState | None, cleanup_detail: str,
     path_valid: bool, running: bool | None, launcher_running: bool | None, launcher_error: str,
     signed_game_deployment: NativePluginDeploymentInspection | None = None,
-    text_catalog: TextCatalog | None = None, shared_reuse: bool = False,
+    text_catalog: TextCatalog | None = None, shared_reuse: bool = False, live_loader: bool = False,
 ) -> WorkModeProbe:
     """解释 owner 已探测的文件和包事实，不探测、连接或部署组件。"""
     domains = {"native_" + name: NativeFeatureProbe(
@@ -685,6 +687,9 @@ def project_component_probe(
     elif settings.pending_cleanup:
         state, detail = CheckState.CLEANUP_PENDING, cleanup_detail or _text(
             text_catalog, "detail.cleanup_pending", "旧组件清理尚未完成，请先完成清理。")
+    elif live_loader:
+        state, detail = CheckState.AVAILABLE, _text(
+            text_catalog, "detail.live_loader", "已核对当前游戏加载的共用组件；仅本次复用，不接管组件文件。")
     elif files:
         state = CheckState.AVAILABLE
         detail = (_text(text_catalog, "detail.shared_reuse", "共用组件文件已核验，无需重新部署。")
@@ -693,7 +698,7 @@ def project_component_probe(
         state, detail = CheckState.MISSING, _text(
             text_catalog, "detail.package_not_deployed",
             "当前游戏内组件尚未部署或与组件包不兼容；请前往部署组件后重新检测。")
-    return replace(local_probe, component_update_state=state, component_update_detail=detail,
+    return replace(local_probe, live_loader=live_loader, component_update_state=state, component_update_detail=detail,
         component_deployment_conflict=state == CheckState.WARNING,
         game_path_valid=path_valid, game_running=running, launcher_running=launcher_running,
         launcher_probe_error=launcher_error, core_available=package_ready,

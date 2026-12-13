@@ -124,6 +124,7 @@ class WorkModeProbe:
     cleanup_state: CheckState | None = None
     native_diagnostic: str = ""
     native_diagnostic_state: CheckState | None = None
+    live_loader: bool = False  # 仅本次观察的外部宿主文件，不是本机部署或连接凭据。
 
 
 @dataclass(frozen=True)

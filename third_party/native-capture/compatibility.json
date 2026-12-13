@@ -2,8 +2,8 @@
   "schema_version": 1,
   "core_rebuilt": false,
   "core_sha256": "ac3eba8b1a1751c0f1456c7e509a7a11f29f6a90b2dde9c24ed30f6508d28f97",
-  "capture_sha256": "252ff3582f20dbe9fb6bb687cf7a708aca29c080e19e9f8bc5576abe96f1c423",
-  "proxy_sha256": "66f169e0d6a46830fec0e0317681cf0485dfe3fc16893d15bb74d549bed29a0a",
+  "capture_sha256": "baefefdb030655f5ca2f0166ab168ca92edf9039ba5d336b459a2ed9b80a57a5",
+  "proxy_sha256": "a701f748fa45ac8a267778462ef2dd0f1e82b19d086821d6c81bc2ddb56c94e0",
   "protocol_version": 1,
   "provider_capabilities": [
     "calc.quick_wheel.v2",
@@ -60,19 +60,17 @@
     "native_quick_wheel_v2"
   ],
   "validation": {
-    "build": "Release x64 Training 6.1.2 rebuilt; host, Combat, User and Core reused unchanged. Four protection receipts verified.",
-    "game": "not_run",
-    "role_snapshot": "Offline owned CARD scope, pagination, rejected partial/foreign collections, equipment and all-items separation.",
-    "training_handoff": "Offline expiry-before-exchange and exchange-before-expiry-tick; active owner, failed close, pending close and reconnect checked with simulated menu."
+    "build": "Release x64; four final PE versions and VMProtect receipts verified. Core and Loader unchanged.",
+    "game": "not_run"
   },
   "limits": [
     "Runtime readiness and optional services must be negotiated.",
     "No detailed performance trace, execution observations or native raw journal in this build.",
     "Frame overlay values come from Calc; missing cost data is not zero."
   ],
-  "user_sha256": "7bd295798e99c8f062f3d7fca8bca869dc98658f237e4f746179703385efb5a0",
+  "user_sha256": "26f0e8bb5ac910c4eed13f46ff1a55022bbf9df3622a0e0bff5dd2509105523c",
   "layout": "native-plugins-v3",
   "core_reused": true,
-  "training_sha256": "f3d4820ac57c81cfd39e207cb0074c7a71d1711addcec82ab9001471362c39cf",
+  "training_sha256": "45a132863c9982682cb405f97390e91254669760c5276afd3b88f875e14c89d0",
   "sdk_tree_sha256": "2850d572911cadf4017aee4212fb441d3718b9185852ceee3343eb49275fe7d5"
 }

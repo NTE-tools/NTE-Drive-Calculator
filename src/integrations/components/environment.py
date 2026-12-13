@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+
 
 GAME_EXECUTABLE_NAME = "HTGame.exe"
 PLUGIN_FILENAME = "dwmapi.dll"
@@ -47,6 +49,11 @@ def game_process_running() -> bool | None:
     后台动作须等待确认退出；显式部署或清理沿现行 contract 交文件系统裁决。
     """
 
+    # 每个写入检查点都取新快照；任一同名游戏都阻止写入，不需要打开进程。
+    try:
+        return bool(WindowsGameProcessBackend().game_pids())
+    except OSError:
+        pass  # 快照不可用时仍用原来的 tasklist 探测，双重失败保持未知。
     try:
         result = subprocess.run(
             [

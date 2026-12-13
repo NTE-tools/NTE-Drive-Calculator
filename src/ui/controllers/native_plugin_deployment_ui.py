@@ -11,11 +11,12 @@ from src.app.window_geometry import fit_dialog_to_available_screen
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.inspection import inspect_deployed_native_plugin
 from src.integrations.components.environment import EquipmentPluginDeploymentError
+from src.integrations.components.legacy_game_proxy import legacy_game_proxy_present
 from src.integrations.components.native_files import (
     NativeComponentExistingSetUnverified, NativeComponentGameExitRequired,
     PluginDeploymentPendingCleanup, deploy_native_plugin,
 )
-from src.integrations.components.native_plugin_bundle import SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle
+from src.integrations.components.native_plugin_bundle import SPLIT_PLUGIN_LAYOUT, TOOLKIT_ROLE, inspect_native_plugin_bundle
 from src.integrations.components.shared_catalog_discovery import (
     SHARED_CATALOG_NAME, shared_proxy_package_changes,
 )
@@ -65,15 +66,25 @@ class _DeploymentProgress(QDialog):
             super().closeEvent(event)
 
 
-def _run_deployment_worker(window, target):
+def _run_deployment_worker(window, target, *, phase="deploy"):
     """后台执行文件核对与替换，终态后返回原类型错误；期间不取消已派发部署。"""
 
     dialog = _DeploymentProgress(window)
-    dialog.setWindowTitle(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.run_deployment_worker.dialog'))
+    catalog = resolve_text_catalog(getattr(window, 'text_catalog', None))
+    if phase == "check":
+        title = catalog.render('ui.controllers.run_deployment_worker.check_title')
+        message = catalog.render('ui.controllers.run_deployment_worker.check_hint')
+    elif phase == "loader":
+        title = catalog.render('ui.controllers.run_deployment_worker.loader_title')
+        message = catalog.render('ui.controllers.run_deployment_worker.loader_hint')
+    else:
+        title = catalog.render('ui.controllers.run_deployment_worker.dialog')
+        message = catalog.render('ui.controllers.run_deployment_worker.label')
+    dialog.setWindowTitle(title)
     dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
     dialog.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
     layout = QVBoxLayout(dialog)
-    label = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.run_deployment_worker.label'), dialog)
+    label = plain_label(message, dialog)
     label.setWordWrap(True)
     layout.addWidget(label)
     progress = QProgressBar(dialog)
@@ -86,7 +97,7 @@ def _run_deployment_worker(window, target):
     worker.finished.connect(loop.quit)
     try:
         dialog.show()
-        QTimer.singleShot(0, worker.start)
+        QTimer.singleShot(0, dialog, worker.start)
         loop.exec()
         worker.wait()
         if worker.error is not None:
@@ -116,8 +127,16 @@ def _set_component_status(label, *, issues=(), ready=False, pending=False, text_
         label.setToolTip("\n".join(str(issue) for issue in issues))
 
 
+def apply_loader_status(window, workspace) -> None:
+    if window._equipment_plugin_loading_method_combo.currentData() != "loader":
+        return
+    _set_component_status(window._equipment_plugin_status_label, pending=workspace is None,
+                          ready=workspace is not None and workspace.files_compatible,
+                          issues=workspace.issues if workspace is not None else (),
+                          text_catalog=getattr(window, 'text_catalog', None))
+
+
 def refresh_native_plugin_status(window) -> None:
-    bundle = inspect_game_component_bundle(window.app_context.paths.root)
     combo = getattr(window, "_equipment_plugin_loading_method_combo", None)
     if combo is not None:
         combo.blockSignals(True)
@@ -139,15 +158,16 @@ def refresh_native_plugin_status(window) -> None:
         primary.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary') if combo is not None and combo.currentData() == "loader" else resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'))
     label = getattr(window, "_equipment_plugin_status_label", None)
     if label is not None:
+        if combo is not None and combo.currentData() == "loader":
+            # 工作区检查已经包含随包核验，不能在 GUI 线程再读一遍整个发行包。
+            label.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render(
+                'ui.controllers.set_component_status.loader_checking'))
+            label.setToolTip("")
+            window.work_mode_controller.request_loader_status()
+            return
+        bundle = inspect_game_component_bundle(window.app_context.paths.root)
         if not bundle.ready:
             _set_component_status(label, issues=bundle.issues, text_catalog=getattr(window, 'text_catalog', None))
-        elif combo is not None and combo.currentData() == "loader":
-            try:
-                service = window._mod_plugin_loading_service
-                workspace = service.inspect_native_workspace()
-                _set_component_status(label, ready=workspace.files_compatible, issues=workspace.issues, text_catalog=getattr(window, 'text_catalog', None))
-            except (EquipmentPluginDeploymentError, ModPluginLoadingError):
-                _set_component_status(label, pending=True, text_catalog=getattr(window, 'text_catalog', None))
         else:
             result = inspect_deployed_native_plugin(
                 application_root=window.app_context.paths.root,
@@ -203,54 +223,61 @@ def _confirm_d3d_deployment(window, signed_set: bool) -> bool:
 
 
 def deploy_native_plugin_from_settings(window) -> None:
-    bundle = inspect_native_plugin_bundle(window.app_context.paths.root)
-    if not bundle.ready:
-        window.operation_unavailable("部署原生组件", "；".join(bundle.issues), target="deployment")
-        return
-    if window.native_game_session.battle_active:
-        QMessageBox.information(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'), plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.deploy_native_plugin_from_settings.qmessagebox')))
-        return
-    try:
-        if window._mod_plugin_loading_service.snapshot().phase == "running":
-            QMessageBox.information(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'), plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.deploy_native_plugin_from_settings.qmessagebox_4')))
-            return
-    except (EquipmentPluginDeploymentError, ModPluginLoadingError) as error:
-        window.operation_unavailable("部署原生组件", _deployment_error_hint(error), target="deployment")
-        return
-    executable = window.work_mode_service.settings.game_executable
-    generation = window.operation_generation()
-    if (bundle.layout == SPLIT_PLUGIN_LAYOUT and executable
-            and (Path(executable).parent / SHARED_CATALOG_NAME).is_file()):
-        def verify_existing():
-            if shared_proxy_package_changes(
-                window.app_context.paths.root, bundle, Path(executable).parent, prefer_packaged_upgrade=True,
-            ):
-                return False
-            observed = inspect_deployed_native_plugin(
-                application_root=window.app_context.paths.root, game_executable_path=executable,
-                bundle_inspection=bundle,
-            )
-            return observed.runtime_files_compatible
-
-        reused = _run_deployment_worker(window, verify_existing)
-        if (window.operation_generation() != generation
-                or window.work_mode_service.settings.game_executable != executable):
-            return
-        if reused:
-            text = resolve_text_catalog(getattr(window, 'text_catalog', None))
-            QMessageBox.information(
-                window, text.render('ui.controllers.refresh_native_plugin_status.primary_2'),
-                plain_tooltip(text.render('ui.controllers.deploy_native_plugin_from_settings.reuse')),
-            )
-            return
-    if not _confirm_d3d_deployment(window, bundle.layout == SPLIT_PLUGIN_LAYOUT):
-        return
-
     policy = window.work_mode_service
     context = window.app_context
     session = window.native_game_session
-    runtime = window.work_mode_runtime
     root = context.paths.root
+    loader = window._mod_plugin_loading_service
+    executable = policy.settings.game_executable
+    generation = window.operation_generation()
+    pending = policy.settings.pending_cleanup
+
+    def preflight():
+        bundle = inspect_native_plugin_bundle(root)
+        if not bundle.ready:
+            return bundle, False, False
+        running = loader.snapshot(bundle_inspection=bundle).phase == "running"
+        if running or pending or not executable or bundle.layout != SPLIT_PLUGIN_LAYOUT:
+            return bundle, running, False
+        directory = Path(executable).parent
+        # 四件版不依赖旧旁签；已核对且显式升级也无需写入时才允许无副作用复用。
+        if TOOLKIT_ROLE not in bundle.roles and not (directory / SHARED_CATALOG_NAME).is_file():
+            return bundle, False, False
+        observed = inspect_deployed_native_plugin(
+            application_root=root, game_executable_path=executable, bundle_inspection=bundle,
+        )
+        reuse = (observed.runtime_files_compatible and not legacy_game_proxy_present(directory)
+                 and not shared_proxy_package_changes(root, bundle, directory, prefer_packaged_upgrade=True))
+        return bundle, False, reuse
+
+    try:
+        bundle, running, reuse = _run_deployment_worker(window, preflight, phase="check")
+    except (EquipmentPluginDeploymentError, ModPluginLoadingError, OSError) as error:
+        window.operation_unavailable("部署原生组件", _deployment_error_hint(error), target="deployment")
+        return
+    if (window.operation_generation() != generation or policy.settings.game_executable != executable
+            or policy.settings.pending_cleanup != pending):
+        return
+    if not bundle.ready:
+        window.operation_unavailable("部署原生组件", "；".join(bundle.issues), target="deployment")
+        return
+    if session.battle_active:
+        QMessageBox.information(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'), plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.deploy_native_plugin_from_settings.qmessagebox')))
+        return
+    if running:
+        QMessageBox.information(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'), plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.deploy_native_plugin_from_settings.qmessagebox_4')))
+        return
+    if reuse:
+        text = resolve_text_catalog(getattr(window, 'text_catalog', None))
+        QMessageBox.information(
+            window, text.render('ui.controllers.refresh_native_plugin_status.primary_2'),
+            plain_tooltip(text.render('ui.controllers.deploy_native_plugin_from_settings.reuse')),
+        )
+        return
+    if not _confirm_d3d_deployment(window, bundle.layout == SPLIT_PLUGIN_LAYOUT):
+        return
+
+    runtime = window.work_mode_runtime
 
     def guard(capability):
         policy.require(capability)
@@ -308,21 +335,42 @@ def deploy_native_plugin_from_settings(window) -> None:
 
 
 def start_native_loader_from_settings(window) -> None:
+    policy, context = window.work_mode_service, window.app_context
+    runtime = window.work_mode_runtime
+    generation = policy.operation_revision, context.generation
+
+    def current():
+        return (policy.operation_revision, context.generation) == generation
+
     try:
-        window._stop_inventory_sync()
-        window.character_profile_sync_controller.request_stop()
-        window.work_mode_runtime.start_native_loader()
+        with window.auto_sync_controller.suspend_for_loader() as service:
+            window.character_profile_sync_controller.request_stop()
+
+            def start_after_stop():
+                if service is not None and service.is_running:
+                    service.stop()
+                # 等待结束后再核对原操作代次；工作线程只访问服务，不访问窗口。
+                if current():
+                    runtime.start_native_loader()
+
+            _run_deployment_worker(window, start_after_stop, phase="loader")
+        if not current():
+            return
         window._refresh_equipment_plugin_status()
         _refresh_work_mode_detection(window)
         QMessageBox.information(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.start_native_loader_from_settings.qmessagebox'),
                                 plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.start_native_loader_from_settings.qmessagebox_2')))
     except ModPluginLoadingWaiting as error:
+        if not current():
+            return
         window._refresh_equipment_plugin_status()
         QMessageBox.warning(
             window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.start_native_loader_from_settings.qmessagebox_3'),
             plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.start_native_loader_from_settings.qmessagebox_4') + ui_enum_text(getattr(window, 'text_catalog', None), str(error)) +
             resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.start_native_loader_from_settings.qmessagebox_5')),
         )
-    except (EquipmentPluginDeploymentError, ModPluginLoadingError, PermissionError) as error:
+    except (EquipmentPluginDeploymentError, ModPluginLoadingError, PermissionError, TimeoutError) as error:
+        if not current():
+            return
         window._refresh_equipment_plugin_status()
         window.operation_unavailable("启动原生 Loader", _deployment_error_hint(error), target="deployment")

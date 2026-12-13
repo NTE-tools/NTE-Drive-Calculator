@@ -14,6 +14,8 @@ from src.ui.common.operation_guidance import allow_operation_entry, explain_oper
 from src.features.settings.work_mode_card import (
     MODE_LABELS, CleanupResultDialog, confirm_mode, report_summary,
 )
+from src.integrations.components.environment import EquipmentPluginDeploymentError
+from src.services.components.loader_service import ModPluginLoadingError
 from src.services.work_modes.observation import GameObservationService, ObservationResult
 from src.services.work_modes.inspection import detection_failure_detail
 from src.services.work_modes.sync_preflight import decide_sync_enable
@@ -44,6 +46,7 @@ class _CleanupResult:
 class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin, QObject):
     observed = Signal(object)
     plugins_applied = Signal(object)
+    loader_checked = Signal(object, object)
 
     def __init__(self, *, window, policy, runtime, navigate=None, observe_plugins=None,
                  apply_plugin_policy=None, apply_plugins=None, text_catalog=None) -> None:
@@ -83,6 +86,9 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
         self._request_serial = 0
         self._closed = False
         self._teardown_pending = 0
+        self._observer_started = False
+        self._loader_request = None
+        self.loader_checked.connect(self._apply_loader_status)
         self.observed.connect(self._apply)
         self._observer = GameObservationService(tick=self._observe, publish=self.observed.emit)
         self._plugin_worker = GameObservationService(tick=lambda: None, publish=self.plugins_applied.emit)
@@ -169,7 +175,10 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
             self._guidance_active = False
 
     def start(self) -> None:
-        if not self._closed:
+        if not self._closed and not self._observer_started:
+            self._observer_started = True
+            if self._loader_request is not None:
+                self.request_loader_status()
             self._observer.start()
 
     def _observe(
@@ -310,6 +319,32 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
                 self._apply_plugins()
                 return True
             self._plugin_worker.submit(apply, key="plugins")
+
+    def request_loader_status(self) -> None:
+        """合并同类核对，不阻塞插件控制，也不在构造设置卡片时提前启动观察。"""
+        if self._closed:
+            return
+        request = self._loader_request = (self.policy.settings.revision, self.window.app_context.generation)
+        if not self._observer_started:
+            return
+        loader = self.runtime.loader
+
+        def inspect():
+            try:
+                workspace = loader.inspect_native_workspace()
+            except (EquipmentPluginDeploymentError, ModPluginLoadingError, OSError):
+                workspace = None
+            if not self._closed:
+                self.loader_checked.emit(request, workspace)
+
+        self._observer.submit(inspect, key="loader-status")
+
+    def _apply_loader_status(self, request, workspace) -> None:
+        if (self._closed or request is not self._loader_request
+                or request != (self.policy.settings.revision, self.window.app_context.generation)):
+            return
+        from src.ui.controllers.native_plugin_deployment_ui import apply_loader_status
+        apply_loader_status(self.window, workspace)
 
     def component_state_changed(self) -> None:
         """显式组件动作后刷新当前报告和窄摘要，不把派发当业务成功。"""

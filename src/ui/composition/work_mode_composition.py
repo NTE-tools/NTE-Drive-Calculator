@@ -1,6 +1,7 @@
 # 在组合根注入唯一模式策略、原生会话和后台观察所有者。
+from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
 from src.integrations.native_core.nte_core import NteCoreClient
-from src.integrations.components.native_plugin_bundle import resolve_bundled_native_core
+from src.integrations.components.native_plugin_bundle import resolve_native_session_bundle
 from src.services.native_session.session import NativeGameSession
 from src.services.work_modes.service import WorkModeService
 from src.services.work_modes.runtime import WorkModeRuntime
@@ -26,12 +27,17 @@ def initialize_mode_policy(window):
 
     window.operation_guard = require_operation
     window.operation_generation = lambda: (window.work_mode_service.operation_revision, window.app_context.generation)
-    window.native_game_session = NativeGameSession(
-        factory=lambda: NteCoreClient(
-            executable=resolve_bundled_native_core(window.app_context.paths.root),
+
+    def native_client():
+        executable, expected = resolve_native_session_bundle(window.app_context.paths.root)
+        return NteCoreClient(
+            executable=executable, bundle_capabilities=expected,
             cwd=window.app_context.paths.app_dir, required_source="native",
             data_dir=window.app_context.account.log_dir / "nte_core" / "raw_capture",
-        ), guard=window.operation_guard,
+        )
+
+    window.native_game_session = NativeGameSession(
+        game_pid=native_capture_game_pid, factory=native_client, guard=window.operation_guard,
         context_key=lambda: (window.app_context.account.active_account_id, window.app_context.generation),
         diagnostics_enabled=lambda: (window.work_mode_service.allowed("diagnostics")
                                      and bool(window._get_sync_settings().get("raw_capture_enabled"))),
@@ -42,7 +48,6 @@ def initialize_mode_runtime(window):
     from src.app.context import CallbackAccountLifecycle
     from src.features.settings.performance.controller import PerformanceController
     from src.integrations.performance.presentmon import PresentMon
-    from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
 
     window.performance_controller = PerformanceController(
         context=window.app_context, policy=window.work_mode_service,
@@ -87,6 +92,7 @@ def initialize_mode_runtime(window):
     window.auto_sync_controller = AutoSyncController(
         window=window, policy=window.work_mode_service,
         request_check=window.work_mode_controller.check,
+        handoff=window.native_game_session.yield_to_dps,
         request_enable_preflight=window.work_mode_controller.begin_sync_enable,
         text_catalog=getattr(window, 'text_catalog', None),
     )

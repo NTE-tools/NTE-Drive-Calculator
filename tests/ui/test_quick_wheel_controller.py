@@ -311,3 +311,19 @@ def test_wheel_logs_owner_conflict_and_unconfirmed_stop_without_rpc_text(monkeyp
         assert "private" not in str(log.call_args_list)
     finally:
         cleanup(s)
+
+
+def test_initial_plugin_wait_uses_existing_timer_without_unknown_action_backoff():
+    from src.services.native_session.inspection import NativePluginsStarting
+    s = make_controller()
+    try:
+        s.c._ack, s.c._seen, s.c._pending = 3, 4, 'record_start'
+        future = Future()
+        future.set_exception(NativePluginsStarting())
+        s.c._receive((tuple(s.context), {'enabled': True}, future, s.c._revision))
+        assert s.c.status == '等待原生插件就绪'
+        assert s.c._retry_at <= monotonic() and s.c._timer.isActive()
+        assert s.c._ack == s.c._seen == 0 and not s.c._pending
+        s.c.start_battle.assert_not_called()
+    finally:
+        cleanup(s)

@@ -3,6 +3,8 @@ from dataclasses import replace
 from threading import RLock
 
 from src.domain.preferences.plugin_settings import PluginSettings
+from src.services.native_session.handoff import DpsBattlePending
+from src.services.native_session.inspection import NativePluginsStarting
 from src.integrations.native_core.nte_core_protocol import hud_receipt_matches
 
 
@@ -107,6 +109,10 @@ class PluginService:
                 result = self.session.configure_hud(options, connect=connect)
                 status = ("当前游戏版本不支持此显示组件" if result.get("rejected") else
                           "运行中" if result.get("installed") else "等待可操作场景")
+            except NativePluginsStarting as error:
+                status = str(error)
+            except DpsBattlePending:
+                status = "等待战报结束"
             except Exception as error:
                 status = str(error) or "插件连接失败，请重新检测组件"
                 for key in statuses:

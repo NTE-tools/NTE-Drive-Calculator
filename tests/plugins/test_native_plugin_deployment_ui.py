@@ -5,7 +5,7 @@ from threading import Event, get_ident
 from unittest.mock import Mock
 import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QPushButton, QWidget
 
 from src.ui.controllers.native_plugin_deployment_ui import refresh_native_plugin_status
@@ -79,10 +79,11 @@ def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatc
 
 
 def test_native_status_preserves_loader_and_routes_only_selected_entry(tmp_path):
+    from src.ui.controllers.work_mode_controller import WorkModeController
+
     app = QApplication.instance() or QApplication([])
-    root, _payload = make_bundle(tmp_path)
     window = QWidget()
-    window.app_context = SimpleNamespace(paths=SimpleNamespace(root=root))
+    window.app_context = SimpleNamespace(paths=SimpleNamespace(root=tmp_path), generation=1)
     window.work_mode_service = WorkModeService(tmp_path / "mode.json")
     combo = window._equipment_plugin_loading_method_combo = QComboBox(window)
     combo.addItem("代理", "proxy")
@@ -90,62 +91,162 @@ def test_native_status_preserves_loader_and_routes_only_selected_entry(tmp_path)
     combo.setCurrentIndex(1)
     window._equipment_plugin_primary_button = QPushButton(window)
     window._equipment_plugin_status_label = QLabel(window)
-    window._mod_plugin_loading_service = SimpleNamespace(inspect_native_workspace=lambda: SimpleNamespace(files_compatible=False, issues=("Loader 运行目录尚未准备组件",)))
+    threads = []
+
+    def inspect():
+        threads.append(get_ident())
+        return SimpleNamespace(files_compatible=False, issues=("Loader 运行目录尚未准备组件",))
+
+    service = window._mod_plugin_loading_service = SimpleNamespace(inspect_native_workspace=inspect)
+    controller = window.work_mode_controller = WorkModeController(
+        window=window, policy=window.work_mode_service, runtime=SimpleNamespace(loader=service))
+    loop = QEventLoop(window)
     window._start_equipment_mod_loader = Mock()
     window._deploy_equipment_plugin = Mock()
     try:
         refresh_native_plugin_status(window)
+        assert not threads
+        controller.loader_checked.connect(loop.quit)
+        QTimer.singleShot(2000, loop, loop.quit)
+        controller.start()
+        loop.exec()
+        assert len(threads) == 1 and get_ident() not in threads
+        assert "组件未准备好" in window._equipment_plugin_status_label.text()
         assert combo.isEnabled() and combo.currentData() == "loader" and combo.count() == 2
         activate_equipment_plugin_loading_method(window)
         window._start_equipment_mod_loader.assert_called_once()
         window._deploy_equipment_plugin.assert_not_called()
+        refresh_native_plugin_status(window)
         combo.setCurrentIndex(combo.findData("native-capture"))
+        window._equipment_plugin_status_label.setText("D3D")
+        loop.exec()
         activate_equipment_plugin_loading_method(window)
         window._deploy_equipment_plugin.assert_called_once()
-        assert "组件未准备好" in window._equipment_plugin_status_label.text()
+        assert len(threads) == 2 and window._equipment_plugin_status_label.text() == "D3D"
     finally:
+        controller._observer.close()
+        assert controller._observer.wait_closed()
         window.close()
         app.processEvents()
 
 
-def test_native_manual_start_uses_same_mode_owner_and_skips_legacy_workspace(tmp_path, monkeypatch):
-    from src.ui.controllers.mod_loader_controller import start_equipment_mod_loader
+@pytest.fixture
+def loader_window(tmp_path, monkeypatch):
     from src.ui.controllers import native_plugin_deployment_ui as native_ui
-    root, _ = make_bundle(tmp_path)
+    from src.ui.controllers.auto_sync_controller import AutoSyncController
+    from src.ui.controllers.inventory_sync_controller import _stop_inventory_sync
+
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
     policy = WorkModeService(tmp_path / 'mode.json')
     policy.select_mode('medium', risk_confirmed=True)
     policy.set_game_executable(str(tmp_path / 'HTGame.exe'))
     policy.set_cleanup_pending(False)
     policy.update_deployment({'loading_method': 'loader'})
-    window = SimpleNamespace(
-        app_context=SimpleNamespace(paths=SimpleNamespace(root=root)), work_mode_service=policy,
-        work_mode_runtime=SimpleNamespace(start_native_loader=Mock()),
-        _stop_inventory_sync=Mock(), character_profile_sync_controller=SimpleNamespace(request_stop=Mock()),
-        operation_entry=lambda *_args: True, operation_unavailable=Mock(),
-        _refresh_equipment_plugin_status=Mock(),
-    )
+    window.app_context = SimpleNamespace(paths=SimpleNamespace(root=tmp_path), generation=1)
+    window.work_mode_service = policy
+    window.work_mode_runtime = SimpleNamespace(start_native_loader=Mock())
+    window._inventory_sync_service = None
+    window.invalidate_inventory_sync_notifications = Mock()
+    window._stop_inventory_sync = Mock(side_effect=lambda: _stop_inventory_sync(window))
+    window.character_profile_sync_controller = SimpleNamespace(request_stop=Mock())
+    window.auto_sync_controller = AutoSyncController(window=window, policy=policy, request_check=Mock())
+    window.operation_entry = lambda *_args: True
+    window.operation_unavailable = Mock()
+    window._refresh_equipment_plugin_status = Mock()
     monkeypatch.setattr(native_ui.QMessageBox, 'information', Mock())
-    start_equipment_mod_loader(window)
-    window.work_mode_runtime.start_native_loader.assert_called_once_with()
-    window.operation_unavailable.assert_not_called()
+    monkeypatch.setattr(native_ui.QMessageBox, 'warning', Mock())
+    try:
+        yield window
+    finally:
+        window._inventory_sync_service = None
+        window.auto_sync_controller.close()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
 
 
-def test_manual_loader_wait_shows_close_launcher_prompt(monkeypatch):
+def test_native_manual_start_uses_same_mode_owner_and_skips_legacy_workspace(loader_window):
+    from src.ui.controllers.mod_loader_controller import start_equipment_mod_loader
+
+    start_equipment_mod_loader(loader_window)
+    loader_window.work_mode_runtime.start_native_loader.assert_called_once_with()
+    loader_window.operation_unavailable.assert_not_called()
+
+
+def test_manual_loader_wait_shows_close_launcher_prompt(loader_window):
     from src.ui.controllers import native_plugin_deployment_ui as native_ui
     from src.services.components.loader_service import ModPluginLoadingWaiting
-    window = SimpleNamespace(
-        _stop_inventory_sync=Mock(),
-        character_profile_sync_controller=SimpleNamespace(request_stop=Mock()),
-        work_mode_runtime=SimpleNamespace(start_native_loader=Mock(
-            side_effect=ModPluginLoadingWaiting('官方启动器仍在运行。'),
-        )),
-        _refresh_equipment_plugin_status=Mock(), operation_unavailable=Mock(),
-    )
-    warning = Mock()
-    monkeypatch.setattr(native_ui.QMessageBox, 'warning', warning)
+
+    loader_window.work_mode_runtime.start_native_loader.side_effect = ModPluginLoadingWaiting('官方启动器仍在运行。')
+    native_ui.start_native_loader_from_settings(loader_window)
+    assert '退出启动器和游戏' in native_ui.QMessageBox.warning.call_args.args[2]
+    loader_window.operation_unavailable.assert_not_called()
+
+
+def test_loader_wait_and_start_leave_ui_responsive(loader_window):
+    from src.ui.controllers import native_plugin_deployment_ui as native_ui
+
+    window = loader_window
+    gui = get_ident()
+    waiting, starting, waited, started = Event(), Event(), Event(), Event()
+    timer = QTimer(window)
+
+    def pulse():
+        if waiting.is_set():
+            waited.set()
+        if starting.is_set():
+            started.set()
+
+    def stop():
+        waiting.set()
+        assert waited.wait(2) and get_ident() != gui
+        service.is_running = False
+
+    def start():
+        assert not service.is_running
+        starting.set()
+        assert started.wait(2) and get_ident() != gui
+
+    service = SimpleNamespace(is_running=True, request_stop=Mock(), stop=stop)
+    window._inventory_sync_service = service
+    window.work_mode_runtime.start_native_loader.side_effect = start
+    replies = []
+    native_ui.QMessageBox.information.side_effect = lambda *_: replies.append(get_ident())
+    timer.timeout.connect(pulse)
+    timer.start(10)
+    try:
+        native_ui.start_native_loader_from_settings(window)
+    finally:
+        timer.stop()
+    assert waited.is_set() and started.is_set() and replies == [gui]
+    window._stop_inventory_sync.assert_called_once_with()
+
+
+@pytest.mark.parametrize("timeout", [True, False])
+def test_loader_does_not_start_after_stop_timeout_or_account_change(loader_window, timeout):
+    from src.ui.controllers import native_plugin_deployment_ui as native_ui
+
+    window = loader_window
+    context = window.app_context
+
+    def stop():
+        if timeout:
+            raise TimeoutError()
+        service.is_running = False
+        context.generation += 1
+
+    service = SimpleNamespace(is_running=True, request_stop=Mock(), stop=stop)
+    window._inventory_sync_service = service
     native_ui.start_native_loader_from_settings(window)
-    assert '退出启动器和游戏' in warning.call_args.args[2]
-    window.operation_unavailable.assert_not_called()
+    window.work_mode_runtime.start_native_loader.assert_not_called()
+    native_ui.QMessageBox.information.assert_not_called()
+    if timeout:
+        window.operation_unavailable.assert_called_once()
+        window._stop_inventory_sync.assert_not_called()
+        assert window._inventory_sync_service is service
+    else:
+        window.operation_unavailable.assert_not_called()
 
 
 def test_settings_deploy_routes_minimal_capture_bundle_without_legacy_proxy(tmp_path, monkeypatch):
@@ -164,28 +265,34 @@ def test_settings_deploy_routes_minimal_capture_bundle_without_legacy_proxy(tmp_
     deploy.assert_called_once_with(window)
 
 
-def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, monkeypatch):
+@pytest.mark.parametrize('toolkit', [True, False])
+def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, monkeypatch, toolkit):
     from src.ui.controllers import native_plugin_deployment_ui as native_ui
 
     executable = tmp_path / 'HTGame.exe'
-    (tmp_path / native_ui.SHARED_CATALOG_NAME).write_text('inert catalog marker')
-    policy = SimpleNamespace(settings=SimpleNamespace(game_executable=str(executable)))
+    executable.write_bytes(b"fixture")
+    roles = {'host': 'd3d12.dll'}
+    if toolkit:
+        roles['toolkit_profile'] = 'capture-component.json'
+    else:
+        (tmp_path / native_ui.SHARED_CATALOG_NAME).write_text('inert catalog marker')
+    policy = SimpleNamespace(settings=SimpleNamespace(game_executable=str(executable), pending_cleanup=False))
     window = SimpleNamespace(
         app_context=SimpleNamespace(paths=SimpleNamespace(root=tmp_path)),
         native_game_session=SimpleNamespace(battle_active=False, close=Mock()),
         work_mode_service=policy, operation_generation=lambda: (4, 2),
-        _mod_plugin_loading_service=SimpleNamespace(snapshot=lambda: SimpleNamespace(phase='off')),
+        _mod_plugin_loading_service=SimpleNamespace(snapshot=Mock(return_value=SimpleNamespace(phase='off'))),
     )
     monkeypatch.setattr(native_ui, 'inspect_native_plugin_bundle', lambda _root: SimpleNamespace(
-        ready=True, layout=native_ui.SPLIT_PLUGIN_LAYOUT, roles={'host': 'd3d12.dll'},
+        ready=True, layout=native_ui.SPLIT_PLUGIN_LAYOUT, roles=roles,
     ))
     monkeypatch.setattr(native_ui, 'inspect_deployed_native_plugin', lambda **_kw: SimpleNamespace(runtime_files_compatible=True))
     def no_updates(*_, prefer_packaged_upgrade):
         assert prefer_packaged_upgrade is True
         return False
     monkeypatch.setattr(native_ui, 'shared_proxy_package_changes', no_updates)
-    monkeypatch.setattr(native_ui, '_run_deployment_worker', lambda _window, target: target())
-    confirm = Mock()
+    monkeypatch.setattr(native_ui, '_run_deployment_worker', lambda _window, target, **_kw: target())
+    confirm = Mock(return_value=False)
     deploy = Mock()
     info = Mock()
     monkeypatch.setattr(native_ui, '_confirm_d3d_deployment', confirm)
@@ -199,6 +306,15 @@ def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, 
     confirm.assert_not_called()
     deploy.assert_not_called()
     window.native_game_session.close.assert_not_called()
+    if toolkit:
+        policy.settings.pending_cleanup = True
+        native_ui.deploy_native_plugin_from_settings(window)
+        confirm.assert_called_once()
+        policy.settings.pending_cleanup = False
+        monkeypatch.setattr(native_ui, "shared_proxy_package_changes", lambda *_a, **_kw: True)
+        native_ui.deploy_native_plugin_from_settings(window)
+        assert confirm.call_count == 2
+        deploy.assert_not_called()
 
 
 def test_loader_button_ignores_nested_start_and_recovers_after_failure():

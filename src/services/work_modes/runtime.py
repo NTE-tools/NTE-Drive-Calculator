@@ -13,11 +13,14 @@ from src.domain.preferences.work_mode import CheckState, WorkModeProbe
 from src.integrations.analysis_core.analysis_core_release import create_bundled_analysis_client
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.component_deployment_failure import ComponentDeploymentFailure
-from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS, SPLIT_PLUGIN_LAYOUT
+from src.integrations.components.live_loader import live_loader_files
+from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS, SPLIT_PLUGIN_LAYOUT, TOOLKIT_ROLE
 from src.integrations.components.native_update_intent import has_pending_native_update, native_update_pending_detail
 from src.integrations.components.legacy_game_proxy import legacy_game_proxy_present
 from src.integrations.game_runtime.game_path_discovery import running_game_executables
 from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
+from src.services.native_session.handoff import DpsBattlePending
+from src.services.native_session.inspection import NativePluginsStarting
 from src.integrations.game_runtime.launcher_process import LauncherProcessProbeError, selected_launcher_running
 from src.integrations.components.mod_loader import ModLoaderRuntimeError, game_launcher_candidates
 from src.integrations.native_core.nte_core import resolve_nte_core_executable
@@ -416,9 +419,6 @@ class WorkModeRuntime:
         if self.policy.deployment_record.get("loading_method") == "loader":
             self._automatic_native_loader(running)
             return
-        if self.loader.snapshot().phase == "running":
-            self.cleanup_detail = "Loader 正在运行；停止当前 Loader 后才能部署 D3D 入口。"
-            return
         deployment = self._native_deployed
         if deployment is None or deployment.files_compatible or (self._shared_proxy and self._shared_proxy.calc_files_ready):
             return
@@ -435,6 +435,9 @@ class WorkModeRuntime:
             return
         executable = self.policy.settings.game_executable
         if not executable or monotonic() - self._last_auto_attempt < 15:
+            return
+        if self.loader.snapshot().phase == "running":
+            self.cleanup_detail = "Loader 正在运行；停止当前 Loader 后才能部署 D3D 入口。"
             return
         self._last_auto_attempt = monotonic()
         eligible = automatic_proxy_write_allowed(self.root, directory, self._bundle, deployment)
@@ -470,12 +473,12 @@ class WorkModeRuntime:
         except (EquipmentPluginDeploymentError, PermissionError, OSError) as error:
             self._block_automatic_deployment("自动原生组件部署失败：" + str(error))
 
-    def _restore_native_workspace(self, record) -> None:
+    def _restore_native_workspace(self, record, *, bundle_inspection=None) -> None:
         path = record.get("native_workspace_root")
         if path:
             self.loader.restore_native_workspace_record(
                 workspace_path=path, managed_files=record.get("native_workspace_files", {}),
-                backup_path=record.get("native_workspace_backup_path"),
+                backup_path=record.get("native_workspace_backup_path"), bundle_inspection=bundle_inspection,
             )
 
     def _save_native_loader_record(self, *, executable: str, pending: bool) -> None:
@@ -526,11 +529,12 @@ class WorkModeRuntime:
                         or self.native_session.battle_active):
                     raise PermissionError("Loader 启动上下文已改变，已停止操作。")
 
-            self.loader.require_native_loader_supported()
+            # 本轮预检仅用于读取布局和进程状态；会话收尾后仍独立校验实际部署源。
+            preflight = self.loader.require_native_loader_supported()
             guard("native_load")
             record = self.policy.deployment_record
-            self._restore_native_workspace(record)
-            if (self.loader.snapshot().phase == "running" and not frozen.pending_cleanup
+            self._restore_native_workspace(record, bundle_inspection=preflight)
+            if (self.loader.snapshot(bundle_inspection=preflight).phase == "running" and not frozen.pending_cleanup
                     and (automatic or not legacy_game_proxy_present(Path(executable).parent))):
                 return None
             self.native_session.close()
@@ -609,9 +613,9 @@ class WorkModeRuntime:
         self._loader_files = False
         if (record.get("loading_method") == "loader" and record.get("native_workspace_root")
                 and self.policy.machine_revalidation_required is not True):
-            self._restore_native_workspace(record)
-            workspace = self.loader.inspect_native_workspace()
-            state = self.loader.snapshot()
+            self._restore_native_workspace(record, bundle_inspection=self._bundle)
+            workspace = self.loader.inspect_native_workspace(bundle_inspection=self._bundle)
+            state = self.loader.snapshot(bundle_inspection=self._bundle)
             self._loader_files = workspace.files_compatible and (state.phase == "running" or running)
         self._last_files, self._file_key = monotonic(), key
         return True
@@ -719,6 +723,17 @@ class WorkModeRuntime:
             shared_reuse = bool(method != "loader" and self._shared_proxy and self._shared_proxy.calc_files_ready)
             files = (self._loader_files if method == "loader" else
                      shared_reuse or bool(self._native_deployed and self._native_deployed.files_compatible))
+            # 独立于本机 Loader 的缓存和清理回执；每次观察按当前游戏重新核对。
+            live_pid = None
+            if (method == "loader" and not files and running is True and self._bundle.ready
+                    and TOOLKIT_ROLE in self._bundle.roles and not settings.pending_cleanup
+                    and self.policy.allowed("native_sync") and not self._auto_error):
+                try:
+                    pid = native_capture_game_pid()
+                except (OSError, RuntimeError):
+                    pid = None
+                if pid is not None and live_loader_files(game_path, pid):
+                    files, live_pid = True, pid
             launcher_running = None
             launcher_error = ""
             if method == "loader" and (settings.pending_cleanup or not files):
@@ -738,7 +753,7 @@ class WorkModeRuntime:
                 launcher_running=launcher_running, launcher_error=launcher_error,
                 signed_game_deployment=(self._native_deployed
                     if method != "loader" and self._bundle.layout == SPLIT_PLUGIN_LAYOUT else None),
-                text_catalog=text_catalog, shared_reuse=shared_reuse,
+                text_catalog=text_catalog, shared_reuse=shared_reuse, live_loader=live_pid is not None,
             )
             # 文件预检到此结束；inspect 即使不刷新也可能创建 Core 连接，留给显式激活。
             if preview:
@@ -751,7 +766,8 @@ class WorkModeRuntime:
                             or self.native_session.battle_active)):
                 return probe
             try:
-                pipe = native_capture_game_pid() is not None
+                current_pid = native_capture_game_pid()
+                pipe = current_pid is not None and (live_pid is None or current_pid == live_pid)
             except Exception as error:
                 return project_inspection_failure(probe, error, record=allow_connect, text_catalog=text_catalog)
             if not pipe:
@@ -762,6 +778,9 @@ class WorkModeRuntime:
                 return project_inspection_response(
                     project_transport_probe(probe, pipe=True), response, mode=settings.mode,
                 )
+            except (DpsBattlePending, NativePluginsStarting):
+                # 已确认通道存在，但让权或插件启动期间尚未完成握手，既不报组件故障也不标记就绪。
+                return project_transport_probe(probe, pipe=True)
             except Exception as error:
                 return project_inspection_failure(probe, error, record=allow_connect, pipe=True,
                                                       text_catalog=text_catalog)

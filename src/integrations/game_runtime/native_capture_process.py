@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 import ctypes
+from functools import cache
 from ctypes import wintypes
 import os
 
@@ -109,6 +110,29 @@ def reserve_native_battle() -> ExitStack:
         raise NativeBattleInUse()
     release.callback(close, handle)
     return release
+
+
+@cache
+def _dps_probe_api():
+    # 轮询只缓存 API；持有互斥量句柄会阻止异常退出后自动恢复。
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    probe = kernel.OpenMutexW
+    probe.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    probe.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    return probe, close
+
+
+def dps_battle_requested(pid: int) -> bool:
+    """只查同一游戏的 DPS 战报请求，不创建对象、不接管互斥锁。"""
+    probe, close = _dps_probe_api()
+    handle = probe(0x00100000, False, rf"Local\NTE.DpsBattle.v1.{pid}")
+    if not handle:
+        return False  # 不可核验的请求不能停止本地业务。
+    close(handle)
+    return True
 
 
 def native_capture_game_pid() -> int | None:

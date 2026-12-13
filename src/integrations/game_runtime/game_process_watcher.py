@@ -194,7 +194,8 @@ class WindowsGameProcessBackend:
             function.argtypes, function.restype = args, result
         self._kernel = kernel
 
-    def find_game(self) -> WatchedGameProcess | None:
+    def game_pids(self) -> list[int]:
+        """每次读取新快照；仅检查游戏是否在运行时不必打开进程。"""
         kernel = self._kernel
         snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
         if snapshot == ctypes.c_void_p(-1).value:
@@ -212,6 +213,10 @@ class WindowsGameProcessBackend:
                 raise OSError("读取游戏进程列表失败")
         finally:
             kernel.CloseHandle(snapshot)
+        return matches
+
+    def find_game(self) -> WatchedGameProcess | None:
+        matches = self.game_pids()
         if not matches:
             return None
         if len(matches) != 1:

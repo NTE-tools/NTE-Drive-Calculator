@@ -1,12 +1,60 @@
 # 共享同一连接的在途状态读取；只读检测不夺取业务租约，迟到结果复核原连接。
 from dataclasses import dataclass, field
 from threading import Event, Lock
-from src.integrations.native_core.nte_core_protocol import NteCoreRpcError, NteCoreTimeoutError
+from time import monotonic
+from src.integrations.native_core.nte_core_protocol import NteCoreProcessError, NteCoreRpcError, NteCoreTimeoutError
 from src.observability import OperationContext, log_event
 from src.integrations.native_core.snapshots.native_inventory_snapshot import NativeSnapshotPending
 from src.services.inventory.sync.capture_wait import InventorySyncCancelled
 from typing import Any
 from src.integrations.native_core.snapshots.native_raw_snapshot import read_native_raw_domain
+
+
+class NativePluginsStarting(NteCoreProcessError):
+    """尚未交付任何连接或业务指令，允许下一次观察重新握手。"""
+
+    def __init__(self):
+        super().__init__("等待原生插件就绪")
+
+
+class PluginStartup:
+    """仅在会话锁内检查未发布的候选连接；不持锁睡眠，也不重放业务。"""
+
+    def __init__(self):
+        self.target = None
+        self.retries = 0
+        self.next_check = 0.0
+
+    def before_connect(self, pid, context):
+        if self.target != (pid, context):
+            self.target, self.retries, self.next_check = (pid, context), 0, 0.0
+        if pid is None or monotonic() < self.next_check:
+            raise NativePluginsStarting()
+
+    def check_hello(self, client, pid):
+        if getattr(client, "native_target_pid", pid) != pid:
+            raise NativePluginsStarting()
+        expected = getattr(client, "bundle_capabilities", ())
+        if not expected:
+            return
+        # 随包声明只用于识别启动期间的缺项；可用性始终以这次真实 hello 为准。
+        caps = (client.hello_result or {}).get("capabilities", ())
+        user = ("equipment.execute.v1" in expected and not {"equipment", "native_equipment_v1"}.issubset(caps)
+                or "equipment.state_batch.v1" in expected and "native_equipment_state_batch_v1" not in caps
+                or "inventory.all_items.v1" in expected and "inventory.all_items.v1" not in caps)
+        training = "calc.quick_wheel.v2" in expected and "native_quick_wheel_v2" not in caps
+        retry = (user or training) and self.retries < 2
+        if user or training or self.retries:
+            log_event("INFO" if retry or not (user or training) else "WARNING",
+                      "native_session.plugin_hello", "Native plugin handshake",
+                      OperationContext.create("native_session"), user_missing=user, training_missing=training,
+                      attempt=self.retries + 1, retry=retry)
+        if retry:
+            self.retries += 1
+            self.next_check = monotonic() + 0.5 * self.retries
+            raise NativePluginsStarting()
+        if not user and not training:
+            self.retries = 0
 
 
 @dataclass

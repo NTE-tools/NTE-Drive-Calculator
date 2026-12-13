@@ -256,7 +256,13 @@ def test_native_sync_mode_uses_shared_lease_without_packet_fallback(notification
     entries, unavailable = [], []
     window.work_mode_service.allowed = lambda capability, **kwargs: capability == "native_sync"
     lease = object()
-    window.native_game_session = SimpleNamespace(inventory_client=lambda: lease)
+    requested = []
+
+    def inventory_client(*, automatic):
+        requested.append(automatic)
+        return lease
+
+    window.native_game_session = SimpleNamespace(inventory_client=inventory_client)
     window.operation_entry = lambda *args: entries.append(args) or False
     window.operation_unavailable = lambda *args, **kwargs: unavailable.append((args, kwargs))
     window._start_inventory_sync(automatic=automatic)
@@ -264,6 +270,7 @@ def test_native_sync_mode_uses_shared_lease_without_packet_fallback(notification
     assert entries == unavailable == []
     assert service.kwargs["capture_source"] == "native"
     assert service.kwargs["client_factory"]() is lease
+    assert requested == [automatic]
     assert service.kwargs["raw_capture_enabled"] is False
 
 

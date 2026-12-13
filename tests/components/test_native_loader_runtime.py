@@ -232,3 +232,12 @@ def test_deployment_ownership_change_after_loader_start_still_stops_it(tmp_path,
         runtime.start_native_loader()
     assert process.phase == "stopped"
     assert policy.settings.pending_cleanup
+
+
+def test_loader_rechecks_bundle_after_session_teardown(tmp_path, monkeypatch):
+    runtime, _, _, process = setup_loader(tmp_path, monkeypatch)
+    source = runtime.root / "native/nte-core.exe"
+    runtime.native_session.close.side_effect = lambda: source.write_bytes(b"x" * source.stat().st_size)
+    with pytest.raises(ModPluginLoadingError):
+        runtime.start_native_loader()
+    assert not process.calls and not runtime.loader.native_workspace_path.exists()

@@ -20,7 +20,10 @@ from src.integrations.game_runtime.launcher_process import LauncherProcessProbeE
 from src.integrations.runtime.operation_guard import require_operation
 from src.integrations.components.legacy_game_proxy import remove_legacy_game_proxy
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
-from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS, HOT_PLUGIN_LAYOUTS, HOT_PLUGIN_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS
+from src.integrations.components.native_plugin_bundle import (
+    NATIVE_PLUGIN_LAYOUTS, HOT_PLUGIN_LAYOUTS, HOT_PLUGIN_DEPLOYMENT_PATHS,
+    PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS, NativePluginBundleInspection,
+)
 from src.integrations.components.loader_workspace import (
     native_loader_payload_relative, inspect_native_loader_workspace, prepare_native_loader_workspace,
 )
@@ -131,16 +134,19 @@ class ModPluginLoadingService:
     def native_workspace_record(self) -> NativeComponentFilesDeployment | None:
         return self._native_workspace
 
-    def inspect_native_workspace(self, path: str | Path | None = None):
+    def inspect_native_workspace(self, path: str | Path | None = None, *, bundle_inspection=None):
         return inspect_native_loader_workspace(application_root=self._application_root,
-                                               workspace_path=path or self._native_workspace_root)
+                                               workspace_path=path or self._native_workspace_root,
+                                               bundle_inspection=bundle_inspection)
 
-    def restore_native_workspace_record(self, *, workspace_path, managed_files, backup_path=None) -> None:
+    def restore_native_workspace_record(self, *, workspace_path, managed_files, backup_path=None,
+                                        bundle_inspection=None) -> None:
         directory = Path(workspace_path).expanduser().resolve()
         if directory != self._native_workspace_root:
             raise ModPluginLoadingError('Loader 记录与本机专用运行目录不一致。')
         allowed_paths = {'NTE_Capture.dll'}
-        if inspect_game_component_bundle(self._application_root).layout in HOT_PLUGIN_LAYOUTS:
+        bundle = bundle_inspection or inspect_game_component_bundle(self._application_root)
+        if bundle.layout in HOT_PLUGIN_LAYOUTS:
             allowed_paths.update(HOT_PLUGIN_DEPLOYMENT_PATHS.values())
             allowed_paths.update(PERFORMANCE_DEPLOYMENT_PATHS.values())
             allowed_paths.update(HUD_DEPLOYMENT_PATHS.values())
@@ -155,7 +161,7 @@ class ModPluginLoadingService:
             dict(managed_files),
         )
 
-    def require_native_loader_supported(self) -> None:
+    def require_native_loader_supported(self) -> NativePluginBundleInspection:
         """先核对能力再移除归属旧入口；此预检不暂存文件或启动进程。"""
         self._require_load_allowed()
         bundle = inspect_game_component_bundle(self._application_root)
@@ -168,6 +174,7 @@ class ModPluginLoadingService:
                 self._runtime.require_payload_kind('nte_calc_host_v1')
         except ModLoaderRuntimeError as error:
             raise ModPluginLoadingError(str(error)) from error
+        return bundle
 
     def _retain_native_workspace(self, record: NativeComponentFilesDeployment) -> None:
         previous = self._native_workspace
@@ -189,12 +196,12 @@ class ModPluginLoadingService:
             self._active_payload_sha256 = ''
         return result
 
-    def snapshot(self) -> ModLoaderRuntimeSnapshot:
+    def snapshot(self, *, bundle_inspection=None) -> ModLoaderRuntimeSnapshot:
         try:
-            bundle = inspect_game_component_bundle(self._application_root)
+            bundle = bundle_inspection or inspect_game_component_bundle(self._application_root)
             if not bundle.ready:
                 raise ModPluginLoadingError('；'.join(bundle.issues))
-            payload = self._native_workspace_root / native_loader_payload_relative(self._application_root)
+            payload = self._native_workspace_root / native_loader_payload_relative(bundle)
             return self._runtime.snapshot(payload_path=payload)
         except (EquipmentPluginDeploymentError, ModLoaderRuntimeError) as exc:
             raise ModPluginLoadingError(str(exc)) from exc
@@ -206,7 +213,7 @@ class ModPluginLoadingService:
                      cleanup_legacy_proxy: bool = False) -> ModPluginLoaderStartResult:
         if Path(writable_workspace_path).expanduser().resolve() != self._native_workspace_root:
             raise ModPluginLoadingError('原生 Loader 必须使用本机配置的专用运行目录。')
-        self.require_native_loader_supported()
+        bundle = self.require_native_loader_supported()
         self._require_load_allowed(scoped_guard)
         executable = game_executable(game_executable_path)
         launcher = game_launcher_executable(executable)
@@ -215,7 +222,8 @@ class ModPluginLoadingService:
                 raise ModPluginLoadingWaiting("官方启动器仍在运行；请关闭启动器和游戏后再启动 Loader。")
         except (LauncherProcessProbeError, OSError) as error:
             raise ModPluginLoadingWaiting(str(error)) from error
-        payload = self._native_workspace_root / native_loader_payload_relative(self._application_root)
+        relative = native_loader_payload_relative(bundle)
+        payload = self._native_workspace_root / relative
         current = self._runtime.snapshot(payload_path=payload)
         if current.phase not in {'running', 'stopped', 'missing_payload'}:
             raise ModPluginLoadingError(current.detail or 'Loader 当前状态不可启动。')
@@ -253,7 +261,7 @@ class ModPluginLoadingService:
                                                  native_workspace=self._native_workspace) from error
         except (EquipmentPluginDeploymentError, ModLoaderRuntimeError, OSError) as error:
             raise ModPluginLoadingError(str(error)) from error
-        self._active_payload_sha256 = self._native_workspace.managed_files[native_loader_payload_relative(self._application_root)]
+        self._active_payload_sha256 = self._native_workspace.managed_files[relative]
         return ModPluginLoaderStartResult(runtime, self._native_workspace_root, native_workspace=self._native_workspace)
 
     def launcher_running(self, game_executable_path: str | Path) -> bool:

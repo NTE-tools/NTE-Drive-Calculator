@@ -8,15 +8,14 @@ from src.integrations.components import native_plugin_bundle as nb
 from src.integrations.components.inspection import inspect_deployed_native_plugin
 from src.integrations.components.loader_workspace import inspect_native_loader_workspace
 from src.integrations.components.native_files import NativeComponentExistingSetUnverified
-from src.integrations.components.shared_catalog_discovery import SHARED_CATALOG_NAME
 from tests.plugins.test_calc_private_manifest import _deploy
 from tests.plugins.test_native_performance_control import config_payload, performance_session
 from tests.plugins.test_native_plugin_bundle import make_bundle, write_manifest
-from tests.plugins.test_shared_market_offer import _calc_envelope, _sha, shared_rows
+from tests.plugins.test_shared_market_offer import _sha
 
 
 @pytest.fixture
-def toolkit(tmp_path):
+def toolkit(tmp_path, monkeypatch):
     root, p = make_bundle(tmp_path)
     p.update(layout=nb.SPLIT_PLUGIN_LAYOUT, plugin_policy=nb.TOOLKIT_POLICY)
     p["capabilities"].extend(["hud.configure.v1", "performance.overlay.v1", "calc.quick_wheel.v2"])
@@ -42,8 +41,13 @@ def toolkit(tmp_path):
             sha256=facts["sha256"], functions=1, packed=role != "host",
             receipt_sha256="e" * 64, original_sha256="f" * 64,
             profile={"name": "selected-functions-v1", "options": ["StripDebugInfo"] + ([] if role == "host" else ["Pack"])})
-    proof = shared_rows(dict(members=members, version="6.1.2", capture_capabilities=p["capabilities"]))
-    add("shared_manifest", "native/" + SHARED_CATALOG_NAME, _calc_envelope(proof))
+    def resource(path, name):
+        for role, relative in nb.TOOLKIT_PATHS.items():
+            if name == Path(relative).name and path.read_bytes() == ("fixture:" + role).encode():
+                return (6, 1, 3)
+        raise ValueError("invalid test component")
+
+    monkeypatch.setattr("src.integrations.components._toolkit_pe.read_version", resource)
     p["protection"] = dict(tool="VMProtect", policy_sha256="e" * 64, binaries=binaries)
     meta = dict(layout=p["layout"], sourceTreeSha256=p["input_digests"]["capture"],
                 sourceCommit=p["source_commits"]["capture"], configuration="Release",
@@ -68,7 +72,7 @@ def test_toolkit_delivery(tmp_path, toolkit, mode):
 
     _deploy(mode, root, dest)
     assert valid()
-    names = {*nb.TOOLKIT_PATHS.values(), SHARED_CATALOG_NAME}
+    names = {*nb.TOOLKIT_PATHS.values()}
     assert {n.relative_to(dest).as_posix() for n in dest.rglob("*") if n.is_file() and n.name not in {"HTGame.exe", ".nte-proxy.lock"}} == names
     before = {n: (dest / n).stat().st_mtime_ns for n in names}
     _deploy(mode, root, dest)
@@ -92,14 +96,14 @@ def test_toolkit_delivery(tmp_path, toolkit, mode):
     assert member.read_bytes() == b"corrupt"
 
 
-@pytest.mark.parametrize("failure", ["mixed", "no_catalog", "missing", "trace", "proof", "tampered"])
+@pytest.mark.parametrize("failure", ["mixed", "mixed_catalog", "missing", "trace", "proof", "tampered"])
 def test_toolkit_rejects_invalid_delivery(toolkit, failure):
     root, p = toolkit
     roles = p["roles"]
     if failure == "mixed":
         roles["hud_plugin"] = roles["capture_plugin"]
-    elif failure == "no_catalog":
-        del roles["shared_manifest"]
+    elif failure == "mixed_catalog":
+        roles["shared_manifest"] = roles["capture_plugin"]
     elif failure == "missing":
         del roles["training_plugin"]
     elif failure == "trace":
@@ -140,7 +144,7 @@ def test_background_cleanup_preserves_dps_installation(tmp_path, toolkit):
     receipt.write_text(json.dumps({"schema": 1, "files": [
         {"path": host, "sha256": list(bytes.fromhex(_sha(game / host)))},
     ]}), encoding="utf-8")
-    names = {*nb.TOOLKIT_PATHS.values(), SHARED_CATALOG_NAME, receipt.name}
+    names = {*nb.TOOLKIT_PATHS.values(), receipt.name}
     before = {name: (game / name).read_bytes() for name in names}
     result = cleanup_native_plugin(
         game_executable_path=game / "HTGame.exe",
@@ -148,3 +152,113 @@ def test_background_cleanup_preserves_dps_installation(tmp_path, toolkit):
     )
     assert result.status == "conflict"
     assert before == {name: (game / name).read_bytes() for name in names}
+
+
+@pytest.mark.parametrize("version,automatic,explicit", [
+    ((6, 1, 1), True, True), ((6, 1, 2), False, True),
+    ((6, 1, 3), False, False), ((6, 1, 10), False, False),
+])
+def test_peer_version_and_receipt(tmp_path, toolkit, monkeypatch, version, automatic, explicit):
+    from src.integrations.components import _toolkit_pe
+    from src.integrations.components.shared_catalog_discovery import prepare_shared_proxy_update
+
+    root, _ = toolkit
+    game = tmp_path / "peer"
+    game.mkdir()
+    _deploy("d3d12", root, game)
+    name = nb.TOOLKIT_PATHS["capture_plugin"]
+    (game / name).write_bytes(b"peer")
+    receipt = game / ".nte-proxy.json"
+    receipt.write_bytes(b"external")
+    reader = _toolkit_pe.read_version
+    monkeypatch.setattr(_toolkit_pe, "read_version",
+                        lambda p, n: version if p == game / name else reader(p, n))
+    bundle = nb.inspect_native_plugin_bundle(root)
+    plan = prepare_shared_proxy_update(root, game, bundle)
+    assert plan.changes_files == plan.waits_for_version_confirmation == automatic
+    from src.integrations.components.shared_catalog_discovery import observe_runtime_shared_catalog
+    inspection = inspect_deployed_native_plugin(
+        application_root=root, game_executable_path=game / "HTGame.exe", bundle_inspection=bundle,
+    )
+    shared = observe_runtime_shared_catalog(inspection, bundle)
+    assert not inspection.files_compatible
+    assert inspection.runtime_files_compatible == (not automatic)
+    assert bool(shared and shared.reusable and shared.calc_files_ready) == (not automatic)
+    assert prepare_shared_proxy_update(root, game, bundle, prefer_packaged_upgrade=True).changes_files == explicit
+    assert receipt.read_bytes() == b"external"
+    assert (game / name).read_bytes() == b"peer"
+
+
+def test_background_cleanup_preserves_unreceipted_replacement(tmp_path, toolkit):
+    from src.integrations.components.native_files import cleanup_native_plugin
+
+    root, _ = toolkit
+    game = tmp_path / "updated"
+    game.mkdir()
+    _deploy("d3d12", root, game)
+    managed = {name: _sha(game / name) for name in nb.TOOLKIT_PATHS.values()}
+    (game / nb.TOOLKIT_PATHS["training_plugin"]).write_bytes(b"changed")
+    before = {name: _sha(game / name) for name in managed}
+    result = cleanup_native_plugin(game_executable_path=game / "HTGame.exe",
+                                   managed_files=managed, game_running=lambda: False)
+    assert result.status == "conflict"
+    assert {name: _sha(game / name) for name in managed} == before
+
+
+def test_d3d_manual_preserves_unknown_host_before_writing_plugins(tmp_path, toolkit):
+    from src.integrations.components.native_files import deploy_native_plugin
+
+    root, _ = toolkit
+    game = tmp_path / "game"
+    game.mkdir()
+    executable = game / "HTGame.exe"
+    executable.touch()
+    host = game / "d3d12.dll"
+    host.write_bytes(b"third party proxy")
+    with pytest.raises(NativeComponentExistingSetUnverified):
+        deploy_native_plugin(application_root=root, game_executable_path=executable,
+                             operation_guard=lambda _: None, game_running=lambda: False,
+                             cleanup_legacy_proxy=True, prefer_packaged_upgrade=True)
+    assert host.read_bytes() == b"third party proxy"
+    assert not (game / "plugins").exists()
+
+
+def test_d3d_rechecks_game_before_writing(tmp_path, toolkit, monkeypatch):
+    from src.integrations.components.native_files import NativeComponentGameExitRequired, deploy_native_plugin
+    from src.integrations.game_runtime.game_process_watcher import WindowsGameProcessBackend
+
+    root, _ = toolkit
+    game = tmp_path / "game"
+    game.mkdir()
+    executable = game / "HTGame.exe"
+    executable.touch()
+    snapshots = iter(([], [123]))
+    monkeypatch.setattr(WindowsGameProcessBackend, "__init__", lambda _: None)
+    monkeypatch.setattr(WindowsGameProcessBackend, "game_pids", lambda _: next(snapshots, [123]))
+    with pytest.raises(NativeComponentGameExitRequired):
+        deploy_native_plugin(application_root=root, game_executable_path=executable,
+                             operation_guard=lambda _: None, prefer_packaged_upgrade=True)
+    assert not (game / "d3d12.dll").exists()
+    assert not (game / "plugins").exists()
+
+
+def test_large_toolkit_checks_every_member_on_each_start(toolkit):
+    root, payload = toolkit
+    for i in range(40):
+        name = f"support/{i}.txt"
+        file = root / name
+        file.parent.mkdir(exist_ok=True)
+        file.write_bytes(b"ok")
+        payload["files"][name] = _sha(file)
+        payload["file_sizes"][name] = 2
+    write_manifest(root, payload)
+    core, expected = nb.resolve_native_session_bundle(root)
+    assert core == root / payload["roles"]["core"]
+    assert expected == frozenset(payload["capabilities"])
+    (root / "support/39.txt").write_bytes(b"no")
+    (root / "support/7.txt").unlink()
+    report = nb.inspect_native_plugin_bundle(root)
+    assert not report.ready and len(report.issues) == 2
+    assert "support/7.txt" in report.issues[0] and "support/39.txt" in report.issues[1]
+    with pytest.raises(ValueError):
+        nb.resolve_native_session_bundle(root)

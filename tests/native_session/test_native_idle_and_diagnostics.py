@@ -171,3 +171,101 @@ def test_inventory_source_change_waits_without_stopping_shared_core():
     finally:
         lease.close()
         session.close()
+
+
+def test_dps_request_preserves_manual_inventory_and_active_writes(monkeypatch):
+    from tests.native_session.test_native_equipment_session import EquipmentCore
+    from src.services.native_session.session import NativeGameSession
+
+    jobs = []
+    requests = set()
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", requests.__contains__)
+    core = EquipmentCore()
+    session = NativeGameSession(lambda: core, lambda _cap: None, game_pid=lambda: 27)
+    lease = session.inventory_client()
+    requests.add(27)
+    assert not session.yield_to_dps(jobs.append)
+    lease.start()
+    lease.close()
+    requests.clear()
+    lease = session.inventory_client(automatic=True)
+    with lease.equipment_batch():
+        requests.add(27)
+        assert not session.yield_to_dps(jobs.append)
+        lease.start()
+    assert not jobs
+    lease.close()
+    assert session.yield_to_dps(jobs.append)
+    jobs.pop()()
+
+
+@pytest.mark.parametrize("owner", ["battle", "wheel", "performance", "trace", "hud"])
+def test_dps_request_never_interrupts_other_owners(owner, monkeypatch):
+    requests = set()
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", requests.__contains__)
+    jobs = []
+    session, clients = make_session()
+    session._game_pid = lambda: 88
+    session.inspect()
+    battle = None
+    if owner == "battle":
+        battle = session.battle_client()
+    elif owner == "wheel":
+        session._quick_wheel_active = True
+    elif owner == "performance":
+        session._performance_owner = (clients[0], None)
+    elif owner == "trace":
+        session._performance_trace_active = True
+    else:
+        clients[0].hello_result["capabilities"].append("native_hud_v1")
+        session.configure_hud({"cooldown": True, "enemy_bars": False}, connect=True)
+    requests.add(88)
+    assert not session.yield_to_dps(jobs.append)
+    assert not clients[0].closed and not jobs
+    if battle:
+        battle.close()
+    session.close()
+
+
+def test_dps_hud_owner_can_yield_and_manual_reconnect_waits(monkeypatch):
+    from src.integrations.native_core.nte_core_protocol import NteCoreError
+
+    session, clients = make_session()
+    requests = set()
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", requests.__contains__)
+    session._game_pid = lambda: 42
+    session.inspect()
+    clients[0].hello_result["capabilities"].append("native_hud_v1")
+    result = session.configure_hud({"cooldown": True, "enemy_bars": False}, connect=True)
+    result["controller"] = "dps"
+    requests.add(42)
+    jobs = []
+    assert session.yield_to_dps(jobs.append)
+    jobs.pop()()
+    with pytest.raises(NteCoreError):
+        session.inspect()
+    assert len(clients) == 1 and clients[0].closed
+    requests.clear()
+    assert not session.yield_to_dps(jobs.append)
+    session.inspect()
+    assert len(clients) == 2
+    session.close()
+
+
+def test_hud_wait_during_dps_battle_is_not_a_plugin_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from tests.plugins.test_plugins import make_service
+
+    service, session, core, _ = make_service(tmp_path)
+    session._game_pid = lambda: 42
+    peer = {42}
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", peer.__contains__)
+    service.update(cooldown=True)
+    service.observe(SimpleNamespace(game_running=True))
+    assert service.status_for("cooldown") == "等待战报结束"
+    assert service.status_for("enemy_bars") == "未启用"
+    assert not core.is_running
+    peer.clear()
+    service.observe(SimpleNamespace(game_running=True))
+    assert core.is_running and service.status_for("cooldown") == "运行中"
+    session.close()

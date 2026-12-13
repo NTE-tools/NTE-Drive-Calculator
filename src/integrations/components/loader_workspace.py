@@ -27,8 +27,7 @@ NATIVE_LOADER_COMPONENT_ROLES = ('capture_plugin',)
 NATIVE_LOADER_PAYLOAD_RELATIVE_PATH = NATIVE_PLUGIN_DEPLOYMENT_PATHS['capture_plugin']
 
 
-def native_loader_payload_relative(application_root) -> str:
-    bundle = inspect_native_plugin_bundle(application_root)
+def native_loader_payload_relative(bundle: NativePluginBundleInspection) -> str:
     return 'd3d12.dll' if bundle.layout in HOT_PLUGIN_LAYOUTS else NATIVE_LOADER_PAYLOAD_RELATIVE_PATH
 
 
@@ -67,7 +66,7 @@ def _workspace_mismatch(text_catalog: TextCatalog | None, relative: str) -> str:
 
 
 def _bundled_overlay_exists(root: Path, bundle: NativePluginBundleInspection) -> bool:
-    return _catalog_exists((root / bundle.roles['host']).parent / SHARED_CATALOG_NAME)
+    return TOOLKIT_ROLE in bundle.roles or _catalog_exists((root / bundle.roles['host']).parent / SHARED_CATALOG_NAME)
 
 
 def _managed_shared_files(shared: SharedProxyUpdate) -> dict[str, str]:
@@ -77,25 +76,26 @@ def _managed_shared_files(shared: SharedProxyUpdate) -> dict[str, str]:
 
 def inspect_native_loader_workspace(
     *, application_root, workspace_path, text_catalog: TextCatalog | None = None,
+    bundle_inspection: NativePluginBundleInspection | None = None,
 ) -> NativeLoaderWorkspaceInspection:
     root, directory = Path(application_root).resolve(), Path(workspace_path).resolve()
-    bundle = inspect_native_plugin_bundle(root)
+    bundle = bundle_inspection or inspect_native_plugin_bundle(root)
     if not bundle.ready:
         return NativeLoaderWorkspaceInspection(directory, {}, tuple(bundle.issues))
     if bundle.layout == SPLIT_PLUGIN_LAYOUT:
         try:
-            if _catalog_exists(directory / SHARED_CATALOG_NAME):
+            if TOOLKIT_ROLE in bundle.roles or _catalog_exists(directory / SHARED_CATALOG_NAME):
                 shared = prepare_shared_proxy_update(root, directory, bundle)
                 if shared is None or shared.previous_files is None:
                     raise ValueError('Loader shared manifest changed during inspection')
                 issues = tuple(_workspace_mismatch(text_catalog, path) for path in sorted(shared.pending_dlls or shared.previous_files))
                 return NativeLoaderWorkspaceInspection(directory, _managed_shared_files(shared), issues)
             if _bundled_overlay_exists(root, bundle):
-                return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME),))
+                return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, "d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME),))
         except (OSError, ValueError):
             if TOOLKIT_ROLE in bundle.roles and directory.is_dir() and not toolkit_directory_clear(directory):
                 return NativeLoaderWorkspaceInspection(directory, {}, (toolkit_directory_issue(text_catalog),))
-            return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME),))
+            return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, "d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME),))
     expected = {bundle.deployment_paths[role]: bundle.files[bundle.roles[role]]
                 for role in _roles(bundle)}
     issues = []
@@ -174,7 +174,7 @@ def prepare_native_loader_workspace(
         except (OSError, ValueError) as error:
             if TOOLKIT_ROLE in bundle.roles and directory.is_dir() and not toolkit_directory_clear(directory):
                 raise NativeComponentExistingSetUnverified(toolkit_directory_issue(text_catalog)) from error
-            raise NativeComponentExistingSetUnverified(_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME)) from error
+            raise NativeComponentExistingSetUnverified(_workspace_mismatch(text_catalog, "d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME)) from error
         if shared is not None:
             if not shared.changes_files:
                 return NativeComponentFilesDeployment(directory, None, _managed_shared_files(shared))
@@ -188,12 +188,12 @@ def prepare_native_loader_workspace(
             )
     current = inspect_native_loader_workspace(
         application_root=application_root, workspace_path=workspace_path,
-        text_catalog=text_catalog,
+        text_catalog=text_catalog, bundle_inspection=bundle,
     )
     if current.files_compatible:
         return NativeComponentFilesDeployment(current.workspace_path, None, current.managed_files)
     return deploy_native_component_files(
         application_root=application_root, directory_path=workspace_path,
         operation_guard=operation_guard, game_running=game_running,
-        component_roles=_roles(inspect_native_plugin_bundle(application_root)),
+        component_roles=_roles(bundle),
     )
