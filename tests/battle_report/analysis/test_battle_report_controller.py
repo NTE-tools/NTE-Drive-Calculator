@@ -1,12 +1,14 @@
 # 测试战报控制器生命周期。
 """Public lifecycle behavior for the live battle-report overlay."""
 
+from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 import pytest
 
 from src.domain.battle_report.capture.state import BattleCaptureState, EMPTY_BATTLE_CAPTURE_STATE
+from src.features.battle_report.capture.controls import BattleCaptureControlsMixin
 from src.features.battle_report.controller import BattleReportController
 from src.services.work_modes.service import WorkModeService
 
@@ -198,7 +200,11 @@ def test_start_freezes_raw_capture_setting_and_account_directory(compare: bool, 
         clear_analysis=lambda _message: None,
     )
     overlay = SimpleNamespace(clear_summary=lambda: None, show_overlay=lambda: None)
-    controller = SimpleNamespace(
+
+    class StartController(BattleCaptureControlsMixin, SimpleNamespace):
+        """保留真实启动流程，用测试对象提供页面与会话依赖。"""
+
+    controller = StartController(
         is_running=lambda: False,
         _work_mode_service=policy,
         _operation_token=0,
@@ -233,6 +239,7 @@ def test_start_freezes_raw_capture_setting_and_account_directory(compare: bool, 
     class Capture(_StartedCaptureService):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
+            assert not released
             created.append(kwargs)
 
     class Pair(_StartedCaptureService):
@@ -242,12 +249,20 @@ def test_start_freezes_raw_capture_setting_and_account_directory(compare: bool, 
             self.comparison_changed = SimpleNamespace(connect=lambda _callback: None)
             assert defer_packet_start is True
 
-    with (patch("src.features.battle_report.capture.controls.BattleCaptureService", Capture),
-          patch("src.features.battle_report.capture.controls.ComparisonCapture", Pair)):
-        BattleReportController.start(controller, preserve_inventory_pause=continuation,
-                                     continue_after_scene=continuation)
+    reservation = ExitStack()
+    released = []
+    reservation.callback(released.append, True)
+    with (
+        patch("src.features.battle_report.capture.controls.reserve_native_battle", return_value=reservation) as reserve,
+        patch("src.features.battle_report.capture.controls.BattleCaptureService", Capture),
+        patch("src.features.battle_report.capture.controls.ComparisonCapture", Pair),
+    ):
+        controller.start(preserve_inventory_pause=continuation, continue_after_scene=continuation)
 
+    reserve.assert_called_once_with()
+    assert released == [True]  # 模拟服务没有接管预留，启动入口须负责释放。
     kwargs = created[0]
+    assert kwargs["reservation"] is reservation
     expected_directory = Path("account-logs") / "nte_core" / "raw_capture"
     assert kwargs is not None
     # 诊断偏好不受模式限制；双路只由抓包侧保存，原生单路仍冻结本次明确偏好。
@@ -260,6 +275,7 @@ def test_start_freezes_raw_capture_setting_and_account_directory(compare: bool, 
     assert len(created) == (2 if compare else 1)
     if compare:
         packet = created[1]
+        assert "reservation" not in packet
         assert kwargs["required_source"] == "native"
         assert packet["required_source"] == "packet"
         assert packet["client_factory"]() == ("packet", expected_directory)

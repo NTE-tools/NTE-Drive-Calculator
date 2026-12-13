@@ -1,7 +1,12 @@
 # Native capture source
 
-Local V6 host from UETools base 1e2fe63a44b28b28e9a9cd6163a48084817c7c2a with working-tree changes. Host input snapshot digest: 1974459478a375fb4046d969440e25742e96b97a52ef5f52a6ae25ef93174bc6. Assembly evidence SHA-256: 61efa07d21ac51de9ad9e4bfc710b047d22b3c09847771d671c4db85d4290f09.
+UETools-NTE main 87f268f1d8152ebfbf56cb90eb214464985461ad; local changes to the owned-character snapshot store, its offline test and Training lease handoff; Release x64 Toolkit. Local offline delivery, not game-tested or published.
 
-Host 6.1.1 retained. Combat 6.1.0 local test rebuilt from 1e2fe63a44b28b28e9a9cd6163a48084817c7c2a with working-tree changes (input snapshot SHA-256: e8faddfead5cf727103b04490e1f455f0b595e33199b6894381ebfc359108172). Restored observed Buff metadata, isolated single notifications from snapshot limits and mirrored typed notification facts to optional raw journals. Detailed build and marker reasons do not grant compatibility. Existing layout requirements retained. Live Buff, modifier and formula coverage not verified. Four other plugins retained from input snapshot ad9469e38c22546b377346987592092972362a2b6579813e5e3705be7dfa67a2. Shared components use per-file hashes. HUD and Performance use the Calc signed manifest. Offline only.
+Combat 6.1.2 input SHA-256: e84d91b5eadd630dc364ec82ce80721f43540a51787ce3617847db3390db2328. Header SHA-256: d173e3a62ab9ea7b3a568a7b2e0c3faa1985a300c56bdf41480eb11c5054a928.
+Training 6.1.2 input SHA-256: 640050813da5fc3ce0a90216e858acae2560e6705a8a6f1163bc320d6693aeab. Runtime SHA-256: 851ab77cdad5f7db523f8fc8b32ce26be3345c39bfab77e6aafd8fa07ac2b94e.
+Host and User reused unchanged from the clean base build (input SHA-256: cd2945a1f3e8696db0e5bd3e272320287df843472899f2d2ce28f1f3a9ab947b). SDK tree SHA-256: 2850d572911cadf4017aee4212fb441d3718b9185852ceee3343eb49275fe7d5.
+Shared record SHA-256: 4ec4e3e8f466d956d5f8e3d53f877a3853dfac04407254ecc6e67548671e0d00. Four membership records with individual versions. No standalone HUD or Performance library. The Core and Loader retain their separate provenance.
 
-SDK input tree SHA-256: 1c419cdb08242ab784ca9a2b5f925bc0668cc85d3641b5cf9d3617c54b59010f (647 files; matching frozen inputs for all six binaries, legacy build_calc_host.py algorithm). This digest identifies SDK inputs, not a game build or runtime compatibility approval.
+Purpose: local gameplay analysis, equipment management and optional display. Use only in authorized environments. No cheating, circumvention, third-party data collection or unauthorized redistribution. See LICENSE.txt and Detours-LICENSE.md for license terms; the application does not grant rights to the game or its assets.
+
+The Toolkit notice is supplied here, not an embedded legacy notice. See capture-component.json for policy and per-file protection receipt digests. No live validation. Capabilities describe potential support; use the current session handshake for availability. Native detailed trace and raw evidence journal not provided.

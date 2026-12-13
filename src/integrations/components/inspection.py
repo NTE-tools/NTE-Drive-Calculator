@@ -15,6 +15,7 @@ from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANI
 from src.integrations.components._component_records import MIN_SHARED_VERSIONS
 from src.integrations.components.native_plugin_bundle import (
     NATIVE_PLUGIN_DEPLOYMENT_PATHS, NATIVE_PLUGIN_LAYOUT, SPLIT_PLUGIN_LAYOUT, NativePluginBundleInspection,
+    TOOLKIT_ROLE, TOOLKIT_PATHS, RETIRED_PATHS,
     SHARED_SIDECAR_ROLES, inspect_native_plugin_bundle, is_complete_signed_deployment_set,
 )
 from src.integrations.components.environment import EquipmentPluginDeploymentError, game_executable
@@ -186,10 +187,25 @@ class NativePluginDeploymentInspection:
         )
 
 
+def toolkit_directory_issue(text_catalog=None) -> str:
+    return localized_text(
+        text_catalog, "integration.inspection.issue.toolkit_retired",
+        "检测到旧版专用组件或路径异常。请退出游戏，核对并清理已确认归属的旧套件，再部署四组件。未知文件请保留。",
+    )
+
+
+def toolkit_directory_clear(directory: Path) -> bool:
+    """四件宿主不能与旧专用插件混装。旧件只识别，不因布局变化自动接管或删除。"""
+    stamp = _signed_disk_stamp(directory, RETIRED_PATHS)
+    return stamp is not None and not stamp.name_conflicts and not stamp.members_present(RETIRED_PATHS)
+
+
 def _deployed_layout_stamp(directory: Path, paths: tuple[str, ...]) -> _SignedDiskStamp | None:
     from src.integrations.components.shared_catalog_discovery import SHARED_CATALOG_NAME
 
     # 旧检查缓存也要感知共用清单新增、删除或替换。
+    if set(paths) == set(TOOLKIT_PATHS.values()) and not toolkit_directory_clear(directory):
+        return None
     return _signed_disk_stamp(directory, (*paths, SHARED_CATALOG_NAME))
 
 
@@ -277,6 +293,9 @@ def inspect_deployed_native_plugin(
     original_paths = paths = tuple(deployment_paths.values())
     candidate_paths = {name for cohort in bundle.upgrade_from_sets for name in cohort} if strict_names else set()
     stamp = _deployed_layout_stamp(game_directory, paths) if game_directory is not None and strict_names else None
+    if (TOOLKIT_ROLE in bundle.roles and game_directory is not None and stamp is None
+            and not toolkit_directory_clear(game_directory)):
+        issues.append(toolkit_directory_issue(text_catalog))
     shared_members: Mapping[str, tuple[int, str]] = {}
     rejected_manifest = False
     pending_signed_upgrade = False
@@ -288,7 +307,8 @@ def inspect_deployed_native_plugin(
         )
 
         installed = stamp.members_present((*paths, SHARED_CATALOG_NAME))
-        missing_catalog = bundle.individual_private_proofs and SHARED_CATALOG_NAME not in installed
+        toolkit = TOOLKIT_ROLE in bundle.roles
+        missing_catalog = (toolkit or bundle.individual_private_proofs) and SHARED_CATALOG_NAME not in installed
         private_only = (missing_catalog and CALC_PRIVATE_MANIFEST_NAME in installed
                         and installed.isdisjoint(MIN_SHARED_VERSIONS))
         if SHARED_CATALOG_NAME in installed | stamp.name_conflicts or private_only:
@@ -300,7 +320,7 @@ def inspect_deployed_native_plugin(
                 paths = tuple(deployment_paths.values())
                 stamp = _deployed_layout_stamp(game_directory, paths)
             try:
-                if CALC_PRIVATE_MANIFEST_NAME not in paths:
+                if not toolkit and CALC_PRIVATE_MANIFEST_NAME not in paths:
                     shared_members = inspect_calc_shared_directory(game_directory, bundle).members
                 else:
                     plan = prepare_shared_proxy_update(Path(application_root).resolve(), game_directory, bundle)
@@ -379,7 +399,7 @@ def inspect_deployed_native_plugin(
             bundle.ready and present and bool(actual) and actual in predecessors,
         )
     if missing_catalog and not issues:
-        for name in (SHARED_CATALOG_NAME, CALC_PRIVATE_MANIFEST_NAME):
+        for name in ((SHARED_CATALOG_NAME,) if toolkit else (SHARED_CATALOG_NAME, CALC_PRIVATE_MANIFEST_NAME)):
             if name not in installed:
                 issues.append(_text(
                     text_catalog, "issue.missing_file", "游戏目录缺少原生组件：{relative}", relative=name))

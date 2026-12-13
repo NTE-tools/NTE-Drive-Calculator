@@ -9,6 +9,8 @@ GUI 入口在账号初始化和后台线程启动前关闭控制台日志输出�
 `native_session.inspection_failed` 记录检测异常类型、RPC 数字错误码、白名单原因和 `connection_retained`。`REQUEST_IN_PROGRESS` 等明确可重试状态保留共享连接；协议或传输故障仍收尾。禁止记录完整 RPC 错误数据或任意服务端错误文本。
 原生会话取消仅说明取消来自会话链路，不能据此推断是用户点击、游戏退出或组件故障；不会记录任意取消异常正文。
 
+`quick_wheel.state`：自定义打桩在状态变化时记录阶段、白名单原因码、异常类型、RPC 数字码，以及回复中的就绪和菜单绑定标志。重点对照 `closing → stopped`（或 `stop_unconfirmed`）和下次启动的 `reconnecting → waiting → ready`。区分 `exchange_failed`（会话交换失败）、`training_error`（Training 返回错误）和 `action_failed`（轮盘动作失败）。未识别原因记为 `other`；不记录 owner、注册表、请求或任意错误原文。菜单未展开时未绑定不等同于失去控制权。
+
 ## 公共字段
 
 | 字段 | 含义 |

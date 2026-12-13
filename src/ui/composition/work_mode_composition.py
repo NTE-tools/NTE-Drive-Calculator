@@ -49,6 +49,7 @@ def initialize_mode_runtime(window):
         read_status=window.native_game_session.read_performance_status,
         control=window.native_game_session.configure_performance,
         trace_control=window.native_game_session.control_performance_trace,
+        trace_supported=window.native_game_session.supports_performance_trace,
         frames=PresentMon(window.app_context.paths.root / "third_party/presentmon/PresentMon.exe",
                           native_capture_game_pid), parent=window,
     )

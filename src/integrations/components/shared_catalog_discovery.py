@@ -19,10 +19,11 @@ from src.integrations.components._shared_market_offer import (
 )
 from src.integrations.components.inspection import (
     NativePluginDeploymentInspection, _SignedDiskStamp, _read_signed_target, _signed_disk_stamp,
-    automatic_deployment_files_ok, deployed_signed_snapshot_current,
+    automatic_deployment_files_ok, deployed_signed_snapshot_current, toolkit_directory_clear,
 )
 from src.integrations.components.native_plugin_bundle import (
     HUD_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, SPLIT_PLUGIN_LAYOUT, NativePluginBundleInspection,
+    TOOLKIT_ROLE, TOOLKIT_MINIMUMS,
 )
 from src.integrations.components.native_update_intent import has_pending_native_update
 
@@ -32,6 +33,8 @@ _CALC_PRIVATE_PATHS = (*HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_P
 
 
 def _calc_private_paths(bundle: NativePluginBundleInspection) -> tuple[str, ...]:
+    if TOOLKIT_ROLE in bundle.roles:
+        return ()
     if CALC_PRIVATE_MANIFEST_ROLE in bundle.roles:
         return (*CALC_PRIVATE_PLUGIN_PATHS, CALC_PRIVATE_MANIFEST_NAME)
     return _CALC_PRIVATE_PATHS
@@ -61,7 +64,8 @@ _RUNTIME_WATCH_PATHS = (*_SHARED_DLL_PATHS, SHARED_CATALOG_NAME)
 
 
 def _supports_calc(manifest: CalcSharedManifest, bundle: NativePluginBundleInspection) -> bool:
-    versions_ok = all(r.meets(MIN_SHARED_VERSIONS[k]) for k, r in manifest.records.items())
+    minimums = TOOLKIT_MINIMUMS if TOOLKIT_ROLE in bundle.roles else MIN_SHARED_VERSIONS
+    versions_ok = all(r.meets(minimums[k]) for k, r in manifest.records.items())
     return (versions_ok
             and manifest.protocol_version == bundle.capture_protocol_version
             and bundle.native_capabilities <= manifest.capabilities)
@@ -77,6 +81,8 @@ def inspect_calc_shared_directory(directory: Path, bundle: NativePluginBundleIns
         raise ValueError('shared component directory is not stable and canonical')
     raw = read_bounded_proof_file(directory / SHARED_CATALOG_NAME, limit=MAX_MARKET_CATALOG)
     manifest = authenticate_calc_shared_manifest(raw)
+    if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(directory):
+        raise ValueError('retired private components still present')
     if not _supports_calc(manifest, bundle) or not _host_supports_delivery(directory, bundle, manifest):
         raise ValueError('signed component manifest does not cover the Calc capabilities or interface')
     if not _matches_signed_targets(directory, dict(manifest.members)):
@@ -133,6 +139,9 @@ def prepare_shared_proxy_update(
     source = _packaged_shared_catalog(root, bundle)
     source_dir = source.parent
     catalog = directory / SHARED_CATALOG_NAME
+    toolkit = TOOLKIT_ROLE in bundle.roles
+    if toolkit and not toolkit_directory_clear(directory):
+        raise ValueError('retired private components still present')
     private_paths = _calc_private_paths(bundle)
     footprint = (*_RUNTIME_WATCH_PATHS, *private_paths)
     before = _signed_disk_stamp(directory, footprint)
@@ -239,7 +248,8 @@ def prepare_shared_proxy_update(
         else:
             # 仅余专用清单：首次核对已读取随包清单，直接沿用同一份内容。
             selected = previous
-        stale = {k for k, r in previous.records.items() if not r.meets(MIN_SHARED_VERSIONS[k])}
+        minimums = TOOLKIT_MINIMUMS if toolkit else MIN_SHARED_VERSIONS
+        stale = {k for k, r in previous.records.items() if not r.meets(minimums[k])}
         if not host_ok and 'd3d12.dll' not in missing | stale:
             raise ValueError('installed host does not support component signatures')
         if not stale and not missing:

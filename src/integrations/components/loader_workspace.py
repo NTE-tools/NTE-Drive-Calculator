@@ -8,10 +8,12 @@ from pathlib import Path
 from src.domain.localization.catalog import TextCatalog, localized_text
 from src.integrations.components.native_plugin_bundle import (
     HOT_PLUGIN_LAYOUTS, NATIVE_PLUGIN_DEPLOYMENT_PATHS, SPLIT_PLUGIN_LAYOUT,
-    SHARED_SIDECAR_ROLES, NativePluginBundleInspection, inspect_native_plugin_bundle,
+    SHARED_SIDECAR_ROLES, TOOLKIT_ROLE, NativePluginBundleInspection, inspect_native_plugin_bundle,
 )
 from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_ROLE
-from src.integrations.components.inspection import _read_signed_target, matches_native_predecessor_projection
+from src.integrations.components.inspection import (
+    _read_signed_target, matches_native_predecessor_projection, toolkit_directory_clear, toolkit_directory_issue,
+)
 from src.integrations.components.shared_catalog_discovery import (
     SHARED_CATALOG_NAME, SharedProxyUpdate, prepare_shared_proxy_update,
 )
@@ -91,6 +93,8 @@ def inspect_native_loader_workspace(
             if _bundled_overlay_exists(root, bundle):
                 return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME),))
         except (OSError, ValueError):
+            if TOOLKIT_ROLE in bundle.roles and directory.is_dir() and not toolkit_directory_clear(directory):
+                return NativeLoaderWorkspaceInspection(directory, {}, (toolkit_directory_issue(text_catalog),))
             return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME),))
     expected = {bundle.deployment_paths[role]: bundle.files[bundle.roles[role]]
                 for role in _roles(bundle)}
@@ -168,6 +172,8 @@ def prepare_native_loader_workspace(
                     ):
                         raise ValueError('shared Loader workspace contains unknown bytes')
         except (OSError, ValueError) as error:
+            if TOOLKIT_ROLE in bundle.roles and directory.is_dir() and not toolkit_directory_clear(directory):
+                raise NativeComponentExistingSetUnverified(toolkit_directory_issue(text_catalog)) from error
             raise NativeComponentExistingSetUnverified(_workspace_mismatch(text_catalog, SHARED_CATALOG_NAME)) from error
         if shared is not None:
             if not shared.changes_files:

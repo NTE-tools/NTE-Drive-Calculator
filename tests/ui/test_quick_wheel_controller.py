@@ -257,3 +257,57 @@ def test_account_stop_revokes_reply_before_generation_changes_and_reopens_menu_o
         assert s.c._retry_at > monotonic()
     finally:
         cleanup(s)
+
+
+def test_wheel_reports_training_error_once_then_recovery_without_payload(monkeypatch):
+    log = Mock()
+    monkeypatch.setattr("src.features.plugins.quick_wheel_controller.log_event", log)
+    s = make_controller()
+    try:
+        def exchange(error):
+            future = Future()
+            future.set_result({"owner": s.c._owner, "ready": True, "wooden": {
+                "ownedCount": 1, "error": error, "registrations": ["private-payload"],
+            }})
+            s.c._receive((tuple(s.context), {"enabled": True}, future, s.c._revision))
+
+        exchange("wood_wheel_stale_selection_discarded")
+        exchange("wood_wheel_stale_selection_discarded")
+        assert log.call_count == 1
+        assert log.call_args.kwargs["reason"] == "wood_wheel_stale_selection_discarded"
+        assert log.call_args.kwargs["phase"] == "training_error"
+        assert s.c.status == "wood_wheel_stale_selection_discarded"
+        exchange("wood_wheel_private_payload_123456")
+        assert log.call_args.kwargs["reason"] == "other"
+        exchange(None)
+        exchange(None)
+        assert log.call_count == 3 and log.call_args.kwargs["phase"] == "ready"
+        assert "private" not in str(log.call_args_list)
+    finally:
+        cleanup(s)
+
+
+def test_wheel_logs_owner_conflict_and_unconfirmed_stop_without_rpc_text(monkeypatch):
+    from src.integrations.native_core.nte_core_protocol import NteCoreRpcError
+
+    log = Mock()
+    monkeypatch.setattr("src.features.plugins.quick_wheel_controller.log_event", log)
+    s = make_controller()
+    try:
+        future = Future()
+        future.set_exception(NteCoreRpcError({
+            "code": -32001, "message": "private details",
+            "data": {"domain_code": "WHEEL_OWNED_BY_ANOTHER_SESSION"},
+        }))
+        s.c._receive((tuple(s.context), {"enabled": True}, future, s.c._revision - 1))
+        log.assert_not_called()
+        s.c._receive((tuple(s.context), {"enabled": True}, future, s.c._revision))
+        assert log.call_args.kwargs["reason"] == "wheel_owned_by_another_session"
+        assert log.call_args.kwargs["rpc_code"] == -32001
+        assert s.c.status.startswith("等待")
+        s.c.enabled = False
+        s.c._receive((tuple(s.context), {"enabled": False}, future, s.c._revision))
+        assert log.call_args.kwargs["phase"] == "stop_unconfirmed"
+        assert "private" not in str(log.call_args_list)
+    finally:
+        cleanup(s)

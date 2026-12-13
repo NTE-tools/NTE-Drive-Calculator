@@ -69,6 +69,20 @@ def read_performance_status(self):
     return client, status
 
 
+def supports_performance_trace(session) -> bool | None:
+    """只查看当前代次已完成的握手，UI 不等 RPC，也不为查询能力启动连接。"""
+    if not session._lock.acquire(blocking=False):
+        return None
+    try:
+        client = session._client
+        if (client is None or session._failed or session._closing or session._close_requested.is_set()
+                or not session._context_matches() or not client.is_running or not client.hello_result):
+            return None
+        return "native_performance_trace_v1" in client.hello_result.get("capabilities", ())
+    finally:
+        session._lock.release()
+
+
 def control_performance_trace(session, payload, context_key):
     if payload['action'] != 'stop':
         session._guard('native_load')

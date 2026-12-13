@@ -5,7 +5,47 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, QTimer, Signal, Qt
 from src.domain.localization.catalog import localized_text
+from src.observability import OperationContext, log_event
 from src.services.native_session.quick_wheel import QuickWheelConnectionChanged
+
+
+# 只记录已知原因码，不将 RPC 正文、菜单注册表或任意异常文本写入日志。
+_WHEEL_REASONS = frozenset("""
+wheel_owned_by_another_session stale_wheel_ack invalid_wheel_request wheel_transition_busy
+quick_wheel_busy quick_wheel_unavailable wheel_outcome_unknown_do_not_retry wheel_not_dispatched
+verified_game_context_unavailable sdk_not_ready world_changed_owned_summon_cleanup_unconfirmed
+control_function_contract_changed control_function_unavailable control_object_unregistered
+object_link_invalid object_type_or_registration_changed object_unregistered
+wood_callback_exception wood_cleanup_pending wood_cleanup_source_changed_owned_ledger_retained
+wood_cleanup_spawn_outcome_unknown wood_click_failure wood_console_busy
+wood_console_cleanup_controller_changed wood_console_cleanup_identity_ambiguous
+wood_console_cleanup_missing_registration_or_previous_unknown_no_replay
+wood_console_cleanup_not_confirmed_no_replay wood_console_cleanup_previous_unknown_no_replay
+wood_console_cleanup_world_changed wood_console_dismiss_function_changed
+wood_console_dismiss_layout_unprepared wood_console_dismiss_request_not_observed_no_replay
+wood_console_dismiss_size_changed wood_console_invalid_position wood_console_leader_world_changed
+wood_console_native_call_outcome_unknown wood_console_not_ai_class wood_console_owned_limit
+wood_console_pawn_world_changed wood_console_previous_spawn_outcome_unknown
+wood_console_registration_not_captured_no_replay wood_console_request_pending
+wood_console_returned_actor_mismatch wood_console_roots_changed
+wood_console_server_dismiss_outcome_unknown_no_replay wood_console_server_rejected_summon
+wood_console_spawn_outcome_unknown wood_console_stopping wood_console_summon_returned_no_valid_actor
+wood_console_summon_returned_null wood_console_unresolved_registration_or_cleanup
+wood_event_thread_expired wood_frame_failure wood_object_expired wood_object_identity_mismatch
+wood_registry_unavailable wood_template_dynamic_level_unsupported wood_template_index_invalid
+wood_template_level_changed_refresh_catalog wood_template_live_row_missing wood_template_path_invalid
+wood_template_row_ambiguous wood_template_table_array_changed wood_template_table_schema_changed
+wood_template_table_unreadable wood_template_tables_unavailable wood_wheel_child_limit
+wood_wheel_click_exec_decode_failed wood_wheel_click_exec_unavailable wood_wheel_click_exec_unreadable
+wood_wheel_click_override_unverified wood_wheel_click_target_not_executable
+wood_wheel_click_virtual_slot_ambiguous wood_wheel_click_virtual_slot_unavailable wood_wheel_disabled
+wood_wheel_event_class_mismatch wood_wheel_event_field_invalid wood_wheel_event_field_limit
+wood_wheel_event_hierarchy_incomplete wood_wheel_existing_instances_invalid wood_wheel_foreign_menu
+wood_wheel_holder_layout_changed wood_wheel_icon_parent_unsupported wood_wheel_index_mismatch
+wood_wheel_layout_changed wood_wheel_native_font_unavailable wood_wheel_native_gate_attach_failed
+wood_wheel_native_gate_preparing wood_wheel_requires_eight_native_slots wood_wheel_slot_type_changed
+wood_wheel_stale_selection_discarded wood_wheel_unknown_action
+""".split())
 
 
 class QuickWheelController(QObject):
@@ -22,6 +62,7 @@ class QuickWheelController(QObject):
         self.performance_state, self.change_performance = performance_state, change_performance
         self.preferences = preferences
         self.runtime_allowed = runtime_allowed or (lambda: self.policy.allowed('native_load'))
+        self._last_log_state = None
         self.enabled = False
         self.status = '未开启'
         if preferences is not None:
@@ -31,6 +72,7 @@ class QuickWheelController(QObject):
                     self.status = '等待游戏连接，恢复快捷轮盘'
             except (OSError, ValueError):
                 self.status = '轮盘偏好读取失败；请重新选择开关'
+                self._log_state('preference_failed')
         self.owned_count = 0
         self._owner = secrets.randbelow(2**53 - 1) + 1
         self._context = self.context_key()
@@ -52,6 +94,24 @@ class QuickWheelController(QObject):
         self._timer.timeout.connect(self._poll)
         if self.enabled:
             self._timer.start()
+
+    def _log_state(self, phase, *, error=None, ready=None, bound=None):
+        # 同一状态只写一次；恢复后再次出现同一错误仍会记录。
+        reason = None
+        code = getattr(error, 'code', None)
+        if error is not None:
+            candidates = (getattr(error, 'domain_code', None), getattr(error, 'message', None), str(error))
+            reason = next((v.lower() for v in candidates if isinstance(v, str)
+                           and v.lower() in _WHEEL_REASONS), 'other')
+        fields = dict(phase=phase, reason=reason, rpc_code=code if type(code) is int else None,
+                      error_type=type(error).__name__ if isinstance(error, Exception) else None,
+                      ready=ready if type(ready) is bool else None, wheel_bound=bound if type(bound) is bool else None)
+        if fields == self._last_log_state:
+            return
+        self._last_log_state = fields
+        warning = error is not None or phase in {'preference_failed', 'stop_unconfirmed', 'action_failed'}
+        log_event('WARNING' if warning else 'INFO', 'quick_wheel.state', 'Training wheel state',
+                  OperationContext.create('quick_wheel'), **fields)
 
     def _renew_owner(self):
         # 菜单租约可以恢复，旧选择不能恢复；旧 owner 的悬而未决动作靠租约到期撤销。
@@ -97,6 +157,7 @@ class QuickWheelController(QObject):
             if any(word in statuses[field] for word in ('失败', '异常', '不支持', '未确认')):
                 # ack 表示本次意图已处理，不把失败包装为开关成功，也不再次派发。
                 self.status = statuses[field]
+                self._log_state('action_failed')
                 settled = True
         if action in ('performance_on', 'performance_off'):
             performance = self.performance_state()
@@ -105,6 +166,7 @@ class QuickWheelController(QObject):
                        and performance['overlay_state'] == ('visible' if wanted else 'off'))
             error = performance.get('preference_error')
             if error or performance['overlay_state'] in ('unsupported', 'rejected', 'unconfirmed'):
+                self._log_state('action_failed')
                 self.status = error or '性能显示切换未确认，请在设置页查看状态'
                 settled = True  # 本次已处理，但失败不伪装为成功，也不重发切换。
         if settled:
@@ -120,6 +182,7 @@ class QuickWheelController(QObject):
         if self._closing and monotonic() >= self._close_deadline:
             self._needs_disable = False
             self.status = '停用未确认，原生轮盘租约将失效'
+            self._log_state('stop_unconfirmed')
             return
         if not self.enabled and not self._needs_disable:
             self._timer.stop()
@@ -168,10 +231,12 @@ class QuickWheelController(QObject):
                 self._needs_disable = self._lease_active = False
                 self._timer.stop()
                 self.status = '停用未确认，原生轮盘租约将失效'
+                self._log_state('stop_unconfirmed', error=error)
             else:
                 self._renew_owner()
                 self._needs_disable = False
                 changed = isinstance(error, QuickWheelConnectionChanged)
+                self._log_state('reconnecting' if changed else 'exchange_failed', error=None if changed else error)
                 self._retry_at = monotonic() + (0 if changed else max(5.1, self._retry_delay))
                 self._retry_delay = min(10.0, self._retry_delay * 2)
                 self.status = ('连接已恢复，正在恢复菜单' if changed else localized_text(getattr(self, 'text_catalog', None), 'auto.features.plugins.quick_wheel_controller.receive.f0d4e1b58', '等待连接恢复：{error}', error=f'{error}'))
@@ -185,16 +250,21 @@ class QuickWheelController(QObject):
             if self.enabled:
                 self._renew_owner()
             self.status = '等待当前模式允许' if self.enabled else '已关闭'
+            self._log_state('stopped')
             if not self.enabled:
                 self._timer.stop()
         elif not self.enabled or self._closing:
             self._needs_disable = True
         elif result.get('controller') == 'dps':
             self.status = '由 DPS Toolkit 控制'
+            self._log_state('dps_controlled')
         else:
             wooden = result.get('wooden', {})
             self.owned_count = wooden.get('ownedCount', 0)
             self.status = wooden.get('error') or ('已启用' if result.get('ready') else '等待可操作场景')
+            phase = 'training_error' if wooden.get('error') else ('ready' if result.get('ready') else 'waiting')
+            self._log_state(phase, error=wooden.get('error') or None, ready=result.get('ready'),
+                            bound=wooden.get('wheelBound'))
             action_id = result.get('action_id', 0)
             if type(action_id) is int and action_id > self._seen and self.runtime_allowed():
                 # 先登记已见编号；动作抛错、弹窗或异步完成都不能重放同一选择。
@@ -227,11 +297,14 @@ class QuickWheelController(QObject):
         except Exception as error:
             self._ack, self._pending = self._seen, ''
             self.status = str(error)
+            self._log_state('action_failed', error=error)
 
     def begin_close(self):
         if self._closing:
             return
         self._closing = True
+        if self.enabled or self._lease_active or self._needs_disable:
+            self._log_state('closing')
         self._revision += 1
         self._close_deadline = monotonic() + 6.0
         self._needs_disable = self._lease_active or self._future is not None or self._needs_disable

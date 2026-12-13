@@ -56,11 +56,26 @@ TRAINING_DEPLOYMENT_PATHS = {
 }
 
 SHARED_MANIFEST_ROLE = "shared_manifest"
+# 显式绑定四件交付；缺专用件不能把损坏的六件包解释成新包。
+TOOLKIT_ROLE = "toolkit_profile"
+TOOLKIT_POLICY = "toolkit-shared-v1"
+TOOLKIT_PATHS = {
+    "host": "d3d12.dll", "capture_plugin": "plugins/NTE_PluginCombat.dll",
+    "user_plugin": "plugins/NTE_PluginUser.dll", "training_plugin": "plugins/NTE_PluginTraining.dll",
+}
+# 四件版依赖 Combat 的角色快照和 Training 的过期租约交接；User 不跟随升级。
+TOOLKIT_MINIMUMS = {
+    path: "6.1.2" if role in {"host", "capture_plugin", "training_plugin"} else "6.1.1"
+    for role, path in TOOLKIT_PATHS.items()
+}
+RETIRED_PATHS = (*HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME)
 SHARED_SIDECAR_ROLES = frozenset({"user_signature", "capture_signature", "training_signature"})
 
 
 def native_deployment_paths(layout: str, roles=()) -> Mapping[str, str]:
     if layout == SPLIT_PLUGIN_LAYOUT:
+        if TOOLKIT_ROLE in roles:
+            return MappingProxyType(TOOLKIT_PATHS)
         paths = {**HOT_PLUGIN_DEPLOYMENT_PATHS, **HUD_DEPLOYMENT_PATHS, **PERFORMANCE_DEPLOYMENT_PATHS,
                  **(TRAINING_DEPLOYMENT_PATHS if set(roles) & TRAINING_DEPLOYMENT_PATHS.keys() else {})}
         if SHARED_MANIFEST_ROLE in roles:
@@ -149,6 +164,8 @@ def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], .
     if SHARED_MANIFEST_ROLE in payload.get("roles", {}):
         # 旧整套证明仍须完整，旧文件名只能出现在前驱记录中。
         targets.update(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, TRAINING_DEPLOYMENT_PATHS).values())
+        if TOOLKIT_ROLE in payload["roles"]:
+            targets.add(CALC_PRIVATE_MANIFEST_NAME)
     result: list[Mapping[str, str]] = []
     for item in declared:
         if not isinstance(item, dict) or not item.keys() <= targets or not is_complete_signed_deployment_set(item.keys()):
@@ -162,7 +179,7 @@ def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], .
     return tuple(result)
 
 
-def _validate_split_protection(root: Path, roles: dict, files: dict, digests: dict) -> None:
+def _validate_split_protection(root: Path, roles: dict, files: dict, digests: dict, payload: dict) -> None:
     """Bind every new delivery DLL to its upstream checked protection and notice."""
     relative = Path(roles["capture_source"]).with_name("capture-component.json").as_posix()
     if relative not in files:
@@ -180,6 +197,20 @@ def _validate_split_protection(root: Path, roles: dict, files: dict, digests: di
         raise ValueError("protected component policy")
     binaries = protection.get("binaries", {})
     dll_roles = ("host", "user_plugin", "capture_plugin", "hud_plugin", "performance_plugin") + (("training_plugin",) if "training_plugin" in roles else ())
+    toolkit = TOOLKIT_ROLE in roles
+    if toolkit:
+        dll_roles = tuple(TOOLKIT_PATHS)
+        base = Path(roles["host"]).parent
+        if (any(Path(roles[role]) != base / name for role, name in TOOLKIT_PATHS.items())
+                or not isinstance(metadata.get("files"), dict)
+                or set(metadata["files"]) != set(TOOLKIT_PATHS.values())):
+            raise ValueError("toolkit role paths")
+        if (roles[TOOLKIT_ROLE] != relative or metadata.get("pluginPolicy") != TOOLKIT_POLICY
+                or metadata.get("sourceCommit") != payload["source_commits"]["capture"]
+                or metadata.get("configuration") != "Release" or metadata.get("protection") != payload.get("protection")
+                or metadata.get("noticeSha256") != files[roles["capture_source"]]
+                or metadata.get("licenseSha256") != files[roles["capture_license"]]):
+            raise ValueError("toolkit release provenance")
     expected_names = {Path(roles[role]).name for role in dll_roles}
     if not isinstance(binaries, dict) or set(binaries) != expected_names:
         raise ValueError("all delivery DLLs require protection")
@@ -190,10 +221,22 @@ def _validate_split_protection(root: Path, roles: dict, files: dict, digests: di
         if not isinstance(record, dict):
             raise ValueError("DLL protection record")
         options = ["StripDebugInfo"]
+        if toolkit and role != "host":
+            options.append("Pack")
         profile = "selected-functions-v1"
         if (record.get("sha256") != files[path] or type(record.get("functions")) is not int or
                 record["functions"] <= 0 or record.get("profile") != {"name": profile, "options": options}):
             raise ValueError("DLL protection identity/profile")
+        if toolkit:
+            # 上游 Toolkit 将授权说明随包交付，不冒充旧版嵌入式声明；逐件核对保护回执。
+            if (record.get("packed") is not (role != "host")
+                    or not _HASH.fullmatch(record.get("receipt_sha256", ""))
+                    or not _HASH.fullmatch(record.get("original_sha256", ""))
+                    or record["original_sha256"] == files[path]
+                    or metadata["files"].get(TOOLKIT_PATHS[role]) != {
+                        "size": payload["file_sizes"][path], "sha256": files[path]}):
+                raise ValueError("toolkit protected file")
+            continue
         notice = record.get("notice", {})
         if not isinstance(notice, dict):
             raise ValueError("DLL embedded notice")
@@ -203,7 +246,7 @@ def _validate_split_protection(root: Path, roles: dict, files: dict, digests: di
             raise ValueError("DLL embedded notice identity")
 
 
-def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities) -> None:
+def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities, commit) -> None:
     from src.integrations.components._component_records import MIN_SHARED_VERSIONS
     from src.integrations.components._shared_approval_binding import (
         authenticate_calc_shared_manifest, read_bounded_proof_file,
@@ -222,6 +265,12 @@ def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities) ->
         raise ValueError("missing shared component records or capabilities")
     expected = {path: (sizes[roles[role]], files[roles[role]]) for role, path in paths.items()
                 if path in MIN_SHARED_VERSIONS}
+    if TOOLKIT_ROLE in roles:
+        if (set(manifest.members) != set(TOOLKIT_MINIMUMS)
+                or any(not r.meets(TOOLKIT_MINIMUMS[k]) for k, r in manifest.records.items())
+                or any(r.source_commit != commit for r in manifest.records.values())
+                or manifest.capabilities != capabilities):
+            raise ValueError("toolkit capability or version mismatch")
     if manifest.members != expected or not all(
         r.meets(MIN_SHARED_VERSIONS[k]) for k, r in manifest.records.items()
     ):
@@ -264,7 +313,12 @@ def _inspect_native_plugin_payload(
         layout = payload["layout"]
         deployment_paths = native_deployment_paths(layout, payload.get("roles", {}))
         required_roles = REQUIRED_NATIVE_PLUGIN_ROLES | deployment_paths.keys()
-        if layout in HOT_PLUGIN_LAYOUTS and payload.get("plugin_policy") != "calc-publisher-rsa3072-sha256-v1":
+        toolkit = TOOLKIT_ROLE in payload.get("roles", {})
+        if toolkit:
+            required_roles = required_roles | {TOOLKIT_ROLE, SHARED_MANIFEST_ROLE}
+            if layout != SPLIT_PLUGIN_LAYOUT or payload.get("plugin_policy") != TOOLKIT_POLICY:
+                raise ValueError("toolkit layout and policy")
+        elif layout in HOT_PLUGIN_LAYOUTS and payload.get("plugin_policy") != "calc-publisher-rsa3072-sha256-v1":
             raise ValueError("publisher policy")
         predecessors = native_upgrade_predecessors(payload)
         predecessor_sets = native_upgrade_predecessor_sets(payload)
@@ -296,7 +350,13 @@ def _inspect_native_plugin_payload(
             raise ValueError("required capabilities")
         capabilities = frozenset(raw_capabilities)
         shared_manifest = SHARED_MANIFEST_ROLE in declared_roles
-        if shared_manifest and (layout != SPLIT_PLUGIN_LAYOUT or CALC_PRIVATE_MANIFEST_ROLE not in declared_roles
+        if toolkit:
+            private = {CALC_PRIVATE_MANIFEST_ROLE, *HUD_DEPLOYMENT_PATHS, *PERFORMANCE_DEPLOYMENT_PATHS}
+            retired = {Path(n).name.casefold() for n in RETIRED_PATHS}
+            if (private.intersection(declared_roles) or any(Path(p).name.casefold() in retired for p in declared)
+                    or not {"hud.configure.v1", "performance.overlay.v1", "calc.quick_wheel.v2"} <= capabilities):
+                raise ValueError("mixed toolkit delivery")
+        if shared_manifest and (layout != SPLIT_PLUGIN_LAYOUT or (not toolkit and CALC_PRIVATE_MANIFEST_ROLE not in declared_roles)
                                 or SHARED_SIDECAR_ROLES & declared_roles.keys()):
             raise ValueError("conflicting shared plugin delivery formats")
         training_roles = {"training_plugin"} if shared_manifest else TRAINING_DEPLOYMENT_PATHS.keys()
@@ -350,9 +410,9 @@ def _inspect_native_plugin_payload(
             if Path(relative).name != Path(filename).name or sizes[relative] <= 0:
                 raise ValueError("program identity")
         if layout == SPLIT_PLUGIN_LAYOUT:
-            _validate_split_protection(root, roles, files, digests)
+            _validate_split_protection(root, roles, files, digests, payload)
         if shared_manifest:
-            _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities)
+            _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities, commits["capture"])
         if private_manifest:
             individual_private_proofs = _validate_private_manifest(root, roles, sizes, files, deployment_paths)
     except (OSError, UnicodeError, ValueError, TypeError):

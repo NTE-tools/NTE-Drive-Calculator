@@ -17,7 +17,9 @@ from src.services.native_session.inventory import require_current_sync_revision
 from src.services.native_session.inspection import _inspect_snapshot
 from src.services.native_session.inspection import NativeStatusQueries
 from src.services.native_session.quick_wheel import exchange_quick_wheel
-from src.services.native_session.performance_control import configure_performance, read_performance_status, control_performance_trace
+from src.services.native_session.performance_control import (
+    configure_performance, read_performance_status, control_performance_trace, supports_performance_trace,
+)
 from src.observability import OperationContext, log_event
 from src.integrations.native_core.native_transport_diagnostics import (
     RuntimeCostLog, SnapshotReadLog, archive_failed, archive_unavailable,
@@ -74,6 +76,9 @@ class NativeGameSession:
 
     def configure_performance(self, payload, context_key):
         return configure_performance(self, payload, context_key)
+
+    def supports_performance_trace(self) -> bool | None:
+        return supports_performance_trace(self)
 
     def control_performance_trace(self, payload, context_key):
         return control_performance_trace(self, payload, context_key)

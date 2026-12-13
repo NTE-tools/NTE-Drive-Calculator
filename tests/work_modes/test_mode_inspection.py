@@ -234,9 +234,13 @@ def test_component_guides_to_selected_deployment_instead_of_forcing_d3d(conflict
     try:
         dialog.begin('medium')
         dialog.set_report(report)
+        # 报告在对话框显示后才添加按钮，先让 Qt 处理新控件的显示事件。
+        app.processEvents()
         buttons = [button for button in dialog.findChildren(QPushButton)
                    if button.isVisible() and button.text().startswith("前往")]
         assert [button.text() for button in buttons] == [title]
+        assert buttons[0].isEnabled()
+        controller.open_settings.assert_not_called()
         buttons[0].click()
         app.processEvents()
         controller.open_settings.assert_called_once_with('deployment')

@@ -1,53 +1,37 @@
 {
   "schemaVersion": 1,
-  "component": "calc-plugin-host",
+  "component": "toolkit-host",
   "layout": "native-plugins-v3",
-  "sourceCommit": "1e2fe63a44b28b28e9a9cd6163a48084817c7c2a",
-  "sourceState": "working-tree",
-  "sourceTreeSha256": "61efa07d21ac51de9ad9e4bfc710b047d22b3c09847771d671c4db85d4290f09",
-  "pluginPolicy": "calc-publisher-rsa3072-sha256-v1",
+  "sourceCommit": "87f268f1d8152ebfbf56cb90eb214464985461ad",
+  "sourceState": "modified",
+  "sourceTreeSha256": "640050813da5fc3ce0a90216e858acae2560e6705a8a6f1163bc320d6693aeab",
+  "pluginPolicy": "toolkit-shared-v1",
   "configuration": "Release",
-  "sdkTreeSha256": "1c419cdb08242ab784ca9a2b5f925bc0668cc85d3641b5cf9d3617c54b59010f",
+  "sdkTreeSha256": "2850d572911cadf4017aee4212fb441d3718b9185852ceee3343eb49275fe7d5",
   "files": {
     "d3d12.dll": {
-      "size": 7284736,
-      "sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130"
-    },
-    "plugins/NTE_PluginUser.dll": {
-      "size": 1119232,
-      "sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347"
+      "size": 6248448,
+      "sha256": "66f169e0d6a46830fec0e0317681cf0485dfe3fc16893d15bb74d549bed29a0a"
     },
     "plugins/NTE_PluginCombat.dll": {
-      "size": 3825152,
-      "sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b"
+      "size": 11018410,
+      "sha256": "252ff3582f20dbe9fb6bb687cf7a708aca29c080e19e9f8bc5576abe96f1c423"
     },
-    "plugins/NTE_PluginHUD.dll": {
-      "size": 17408,
-      "sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3"
-    },
-    "plugins/NTE_PluginPerformance.dll": {
-      "size": 2101760,
-      "sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53"
+    "plugins/NTE_PluginUser.dll": {
+      "size": 8840977,
+      "sha256": "7bd295798e99c8f062f3d7fca8bca869dc98658f237e4f746179703385efb5a0"
     },
     "plugins/NTE_PluginTraining.dll": {
-      "size": 486400,
-      "sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac"
-    },
-    ".nte-shared-market.json": {
-      "size": 2513,
-      "sha256": "3b5a5e6f9dd1c01f7430826f1f90b77feecad40c3a9a1c93fcc18c130a2616cb"
-    },
-    ".nte-calc-plugins.json": {
-      "size": 1885,
-      "sha256": "082fb56c7a890a8260edb7aac1c3c02e2eb5b0c99d13e27516d298d5120796ec"
+      "size": 8584603,
+      "sha256": "f3d4820ac57c81cfd39e207cb0074c7a71d1711addcec82ab9001471362c39cf"
     }
   },
   "protection": {
     "tool": "VMProtect",
-    "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+    "policy_sha256": "bcd3d6884fb272f70dee4108de1311f635c82f00c6c3b3b2d588162a62030be7",
     "binaries": {
       "d3d12.dll": {
-        "sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130",
+        "sha256": "66f169e0d6a46830fec0e0317681cf0485dfe3fc16893d15bb74d549bed29a0a",
         "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
@@ -55,173 +39,55 @@
             "StripDebugInfo"
           ]
         },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "d3d12",
-          "build_target": "nte_host",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
-      },
-      "NTE_PluginUser.dll": {
-        "sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347",
-        "functions": 4,
-        "profile": {
-          "name": "selected-functions-v1",
-          "options": [
-            "StripDebugInfo"
-          ]
-        },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "NTE_PluginUser",
-          "build_target": "nte_plugin_user",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
+        "packed": false,
+        "receipt_sha256": "a7b47728eecf1e2278b7e3612df597f954c8819e345253ee5b4a55f730b3678e",
+        "original_sha256": "3b42fb92571bc22f64b370c5caf1b2329fa3e2110c434ad32a5de6fa8fba5acf"
       },
       "NTE_PluginCombat.dll": {
-        "sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b",
+        "sha256": "252ff3582f20dbe9fb6bb687cf7a708aca29c080e19e9f8bc5576abe96f1c423",
         "functions": 5,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
-            "StripDebugInfo"
+            "StripDebugInfo",
+            "Pack"
           ]
         },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "NTE_PluginCombat",
-          "build_target": "nte_plugin_combat",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
+        "packed": true,
+        "receipt_sha256": "59b0f33dd154f16207466e45aa52ced22b1abc1c7e6b4aa537bcbfc21314d27e",
+        "original_sha256": "3613c9b753e4ae73bd4e59550fc4a79baa2ff1a604bdd4fa31606f8a504bda01"
       },
-      "NTE_PluginHUD.dll": {
-        "sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3",
-        "functions": 1,
+      "NTE_PluginUser.dll": {
+        "sha256": "7bd295798e99c8f062f3d7fca8bca869dc98658f237e4f746179703385efb5a0",
+        "functions": 4,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
-            "StripDebugInfo"
+            "StripDebugInfo",
+            "Pack"
           ]
         },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "NTE_PluginHUD",
-          "build_target": "nte_plugin_hud",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
-      },
-      "NTE_PluginPerformance.dll": {
-        "sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53",
-        "functions": 1,
-        "profile": {
-          "name": "selected-functions-v1",
-          "options": [
-            "StripDebugInfo"
-          ]
-        },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "NTE_PluginPerformance",
-          "build_target": "nte_plugin_performance",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
+        "packed": true,
+        "receipt_sha256": "8b7a27ed18b43b25021d2fe226abf40dabf3476927a01006d3a91fed9c837e9a",
+        "original_sha256": "4a2c0c47acdbde70628ab821eef130e583a96219917b365a2934679e60ece2b4"
       },
       "NTE_PluginTraining.dll": {
-        "sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac",
+        "sha256": "f3d4820ac57c81cfd39e207cb0074c7a71d1711addcec82ab9001471362c39cf",
         "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
-            "StripDebugInfo"
+            "StripDebugInfo",
+            "Pack"
           ]
         },
-        "notice": {
-          "schema": "nte.component-notice/1",
-          "component": "NTE_PluginTraining",
-          "build_target": "nte_plugin_training",
-          "project": "UETools-NTE",
-          "declaration_version": 1,
-          "purpose": "本组件用于装备计算、游戏理解和经授权的诊断与数据采集。",
-          "authorization": "使用、修改、分析和分发应遵守适用法律、组件许可证及有效授权；私有材料访问仅限被明确授权的范围。",
-          "prohibited_use": "本方不授权将本组件用于外挂、破坏游戏公平性、绕过未获授权的限制，或侵害游戏运营方、玩家及其他相关权利人的合法权益。",
-          "license_boundary": "本声明说明本方用途及授权边界，不替换第三方许可证，不撤销已经合法授予的权利；具体权限以适用许可证及有效授权为准。",
-          "identity_binding": "组件文件哈希、源码提交、构建输入及保护回执以随附组件清单为准。",
-          "data_kind": "authorization_notice"
-        }
+        "packed": true,
+        "receipt_sha256": "c33a43195b88124c5c543e229da7e71d5925a80456faee76823c5ad5d4ff0cca",
+        "original_sha256": "edea20fd4c8e3fa3ec7766f3dcd82349ee548d29b364c625788881f0a063a6b6"
       }
     }
   },
-  "gameValidation": "not_run",
-  "localAssembly": {
-    "shared_source_commit": "1e2fe63a44b28b28e9a9cd6163a48084817c7c2a",
-    "shared_manifest_sha256": "3b5a5e6f9dd1c01f7430826f1f90b77feecad40c3a9a1c93fcc18c130a2616cb",
-    "private_proof": "082fb56c7a890a8260edb7aac1c3c02e2eb5b0c99d13e27516d298d5120796ec",
-    "protection_receipts": {
-      "d3d12.dll": {
-        "receipt_sha256": "b99010cfed46b06af8b514b2c1a29b08bd6d1063ccaf750524d72807e972d806",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 10
-      },
-      "NTE_PluginCombat.dll": {
-        "receipt_sha256": "d4f4137103fd3adae57f199057655306b23c2783368894d30752bb803e7b1dbf",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 5
-      },
-      "NTE_PluginUser.dll": {
-        "receipt_sha256": "c917a4d22eb04e4127959520fcd9f79596ba4aedd342e0cabf99a560570503c3",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 4
-      },
-      "NTE_PluginTraining.dll": {
-        "receipt_sha256": "f22cef0e715a76d803590bdba667288ab5dfca019f6f0d549444147a385b66b1",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 10
-      },
-      "NTE_PluginHUD.dll": {
-        "receipt_sha256": "40a2db1fd4ad4f211166e98b5f5b4183616b8f8a9f334df23d2afebbebad6274",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 1
-      },
-      "NTE_PluginPerformance.dll": {
-        "receipt_sha256": "274c279571fb6639cc3a7a3aa4e39419706ea0731dda4c0fb2dcfef629832dd3",
-        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
-        "functions": 1
-      }
-    }
-  }
+  "noticeSha256": "22957a66619be1b75827eeaa53a17f4b143a4b694da16e30ab7aa8da6b06e486",
+  "licenseSha256": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809",
+  "gameValidation": "not_run"
 }

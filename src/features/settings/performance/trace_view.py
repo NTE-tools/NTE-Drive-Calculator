@@ -65,13 +65,15 @@ class PerformanceTraceView(QWidget):
         self.start.setEnabled(value.get('allowed', False) and not running)
         self.stop.setEnabled(running)
         for box in self.choices:
-            box.setEnabled(not running)
+            box.setEnabled(not running and not value.get("unsupported"))
         state = {'off': '尚未采样', 'starting': '正在开启', 'collecting': '正在采样',
                  'saved': '已停止并保存', 'failed': '采样未完整完成', 'unconfirmed': '停止未确认'}.get(value.get('state'), '等待组件')
         if running and value.get('stopping'):
             state = '正在停止并落盘'
         catalog = getattr(self, 'text_catalog', None)
         text = resolve_text_catalog(catalog).render('frontend.settings.performance.trace_view.render.text', state=f'{ui_enum_text(catalog, state)}', value=f"{value.get('written', 0)}", value_2=f"{value.get('dropped', 0)}")
+        if value.get("unsupported"):
+            text = resolve_text_catalog(catalog).render("frontend.settings.performance.trace_view.unsupported")
         if value.get('error'):
             text += '\n' + ui_enum_text(catalog, value['error'])
         if value.get('log_path'):

@@ -9,13 +9,15 @@ from src.integrations.performance.preferences import PerformancePreferences
 class PerformanceController(QObject):
     changed = Signal()
 
-    def __init__(self, *, context, policy, read_status, control=None, frames=None, trace_control=None, parent=None):
+    def __init__(self, *, context, policy, read_status, control=None, frames=None, trace_control=None,
+                 trace_supported=None, parent=None):
         super().__init__(parent)
         self.context, self.policy = context, policy
         self.store = PerformancePreferences(context.paths.config_dir / "performance.json")
         self.preferences = self.store.load()
         self.monitor = PerformanceMonitor(read_status, control=control, frames=frames)
         self.trace = PerformanceTrace(trace_control)
+        self._trace_supported = trace_supported
         self.monitor.set_linked(self.preferences["linked"])
         self.preference_error = ""
         self._closed = False
@@ -69,7 +71,10 @@ class PerformanceController(QObject):
         self.changed.emit()
 
     def snapshot(self):
-        return {**self.monitor.snapshot(), "preference_error": self.preference_error, 'trace': self.trace.snapshot()}
+        trace = self.trace.snapshot()
+        if self._trace_supported and not trace["running"] and self._trace_supported() is False:
+            trace.update(allowed=False, unsupported=True)
+        return {**self.monitor.snapshot(), "preference_error": self.preference_error, "trace": trace}
 
     def start_trace(self, services):
         self.refresh()

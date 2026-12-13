@@ -673,16 +673,15 @@ class WorkModeRuntimeTests(unittest.TestCase):
     def test_automatic_management_preserves_unknown_file_but_can_upgrade_reviewed_predecessor(self):
         self.enable_auto()
         self.deploy.return_value = self.deployment()
-        self.deployed_value.files = {
-            "d3d12.dll": SimpleNamespace(present=True, sha256="b" * 64,
-                matches_bundle=False, matches_record=False, matches_predecessor=False),
-            "NTE_Capture.dll": SimpleNamespace(present=False, sha256=None,
-                matches_bundle=False, matches_record=False, matches_predecessor=False),
-        }
+        unmatched = dict(matches_bundle=False, matches_record=False, matches_predecessor=False)
+        proxy = SimpleNamespace(present=True, sha256="b" * 64, **unmatched)
+        missing = SimpleNamespace(present=False, sha256=None, **unmatched)
+        self.deployed_value.files = {"d3d12.dll": proxy, "NTE_Capture.dll": missing}
         self.runtime._automatic_deploy(False)
         self.deploy.assert_not_called()
         self.assertIn("不会覆盖", self.runtime.cleanup_detail)
-        self.deployed_value.files["d3d12.dll"].matches_predecessor = True
+        proxy.matches_predecessor = True
+        self.clock.return_value += 15  # 未核验时的检查也占用一次后台重试间隔。
         self.runtime._automatic_deploy(False)
         self.deploy.assert_called_once()
         self.assertEqual({"d3d12.dll": "b" * 64, "NTE_Capture.dll": None},

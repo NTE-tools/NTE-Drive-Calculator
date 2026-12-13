@@ -18,12 +18,13 @@ from src.integrations.components.shared_catalog_discovery import (
     SHARED_CATALOG_NAME, SharedProxyUpdate, prepare_shared_proxy_update,
 )
 from src.integrations.components.inspection import (
-    automatic_deployment_files_ok, inspect_deployed_native_plugin, signed_layout_conflicts,
+    automatic_deployment_files_ok, inspect_deployed_native_plugin, signed_layout_conflicts, toolkit_directory_clear,
+    toolkit_directory_issue,
 )
 from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
 from src.integrations.components.native_plugin_bundle import (
     HOT_PLUGIN_LAYOUTS, NATIVE_PLUGIN_DEPLOYMENT_PATHS, HOT_PLUGIN_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS,
-    SHARED_SIDECAR_ROLES, SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle,
+    SHARED_SIDECAR_ROLES, SPLIT_PLUGIN_LAYOUT, TOOLKIT_ROLE, inspect_native_plugin_bundle,
 )
 from src.integrations.components.native_update_intent import (
     BACKUP_PREFIX, INTENT_FILE, NativeDirectoryBusy, has_pending_native_update, native_directory_busy_detail,
@@ -243,6 +244,8 @@ def deploy_native_component_files(
     if has_pending_native_update(directory):
         raise EquipmentPluginDeploymentError(native_update_pending_detail(directory))
     paths = bundle.deployment_paths
+    if TOOLKIT_ROLE in bundle.roles and shared_update is None:
+        raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME))
     # 手动部署也有整套回退责任；退役旧入口的选项不改变签名文件的事务边界。
     frozen_signed = (
         component_roles is None and bundle.layout == SPLIT_PLUGIN_LAYOUT
@@ -325,6 +328,8 @@ def deploy_native_component_files(
                 raise EquipmentPluginDeploymentError(native_update_pending_detail(directory))
         if frozen_signed:
             # Windows 能以另一种大小写打开同一文件；冻结字节前先核对目录中的实际名称。
+            if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(directory):
+                raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME))
             _require_signed_layout_paths(directory, targets)
             if preserved:
                 _verify_signed_footprint(directory, preserved)
@@ -502,6 +507,8 @@ def deploy_native_plugin(
             return NativePluginDeployment(executable, executable.parent / NATIVE_PLUGIN_DEPLOYMENT_PATHS['host'],
                                           '', executable.parent, None, {}, deployment_layout=bundle.layout)
     except (OSError, ValueError) as error:
+        if TOOLKIT_ROLE in bundle.roles and not toolkit_directory_clear(executable.parent):
+            raise NativeComponentExistingSetUnverified(toolkit_directory_issue()) from error
         raise NativeComponentExistingSetUnverified(_unknown_component_detail(SHARED_CATALOG_NAME)) from error
 
     def wrap(record: NativeComponentFilesDeployment) -> NativePluginDeployment:
@@ -575,6 +582,16 @@ def cleanup_native_plugin(
         with native_directory_lease(directory):
             if has_pending_native_update(directory):
                 return NativePluginCleanupResult('conflict', native_update_pending_detail(directory))
+            # 旧的 Calc 记录不能授权后台删除 DPS 仍在管理的宿主或插件。
+            if managed_files:
+                try:
+                    (directory / '.nte-proxy.json').lstat()
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    raise EquipmentPluginDeploymentError(_unknown_component_detail('.nte-proxy.json')) from error
+                else:
+                    return NativePluginCleanupResult('conflict', _unknown_component_detail('.nte-proxy.json'))
             return cleanup_native_component_files(
                 directory_path=directory, managed_files=managed_files, game_running=game_running,
             )
