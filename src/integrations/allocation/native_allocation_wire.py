@@ -4,7 +4,7 @@ from __future__ import annotations
 from src.integrations.scoring.equipment_scoring import freeze_scoring_catalog
 
 
-def freeze(request, scorer, *, weighted=False):
+def freeze(request, scorer, *, include_drive_blocks=False):
     """No scoring/search in Python: only names, immutable source data and indices."""
     from src.domain.equipment.properties.suit_identity import normalized_suit_name, suit_id_for_target
 
@@ -63,7 +63,7 @@ def freeze(request, scorer, *, weighted=False):
             'target_label': str(target or ''), 'mains': list(dict.fromkeys(mains)),
             'main_labels': list(request.core_main_filters.get(role, ())),
         })
-    if not weighted and any(request.property_limits.values()):
+    if any(request.property_limits.values()):
         raise ValueError('allocation_v1 is the Calc button path; generic property_limits are not supported')
     if request.strategy != 'role_priority':
         raise ValueError('allocation_v1 requires role_priority')
@@ -76,4 +76,6 @@ def freeze(request, scorer, *, weighted=False):
         'suit_bucket_keys': {name: normalized_suit_name(name) for name in suit_names},
         'drive_limit': request.drive_screen_limit, 'tape_limit': request.tape_screen_limit,
         'combo_limit': request.blueprint_combo_limit,
+        **({'placement_shapes': {key: shape.matrix for key, shape in request.shapes_db.items()
+                                  if key != 'TAPE_15'}} if include_drive_blocks else {}),
     }}

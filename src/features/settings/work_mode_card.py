@@ -420,9 +420,11 @@ class ModeReportDialog(QDialog):
         self._set_result(report_text(report, text_catalog=getattr(self, 'text_catalog', None)))
         self._render_report(report)
         available = {action for item in report.features for action in item.actions}
-        if "manual_deploy" in available and not self._preview:
+        if not self._preview and available.intersection({"manual_deploy", "open_deployment_settings"}):
             self._settings_target = "deployment"
-            self._add_action(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.settings.set_report.self'), self._open_environment_settings)
+            key = ("ui.settings.report.go_to_deployment" if "open_deployment_settings" in available
+                   else "ui.settings.set_report.self")
+            self._add_action(self.text_catalog.render(key), self._open_environment_settings)
             self.settings_button.hide()
         elif "download_npcap" in available:
             def download():

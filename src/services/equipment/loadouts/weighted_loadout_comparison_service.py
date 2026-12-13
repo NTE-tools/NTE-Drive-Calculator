@@ -1,20 +1,17 @@
-# 冻结词条配装结果与各已保存槽位之间的装备差异。
-"""Qt-free saved-slot comparison projections for weighted allocation results."""
+# 冻结正式配装计算所用的各槽位装备比较基线。
+"""Qt-free frozen comparison baselines for saved loadout slots."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from src.domain.equipment.scoring.allocation_rating import allocation_grade
-from src.optimizer.scoring import ScoringEngine
 from src.services.allocation.results.comparison_scoring import (
     FrozenComparisonScorer,
-    freeze_comparison_scorers,
     score_comparison_batches,
     persist_comparison_diff,
 )
-from src.services.allocation.inputs.inventory import legacy_stat_name
 from src.optimizer.contracts import (
     DIFF_ADDED,
     DIFF_ADDED_UIDS,
@@ -144,44 +141,6 @@ def _old_item_snapshot(
     }
 
 
-def _new_item_snapshots(context: Any, option: Any, labels: Mapping[str, str], suit_names: Mapping[str, str], shape_names: Mapping[str, str]) -> tuple[dict[str, Any], ...]:
-    candidates = {candidate.uid: candidate for candidate in context.candidates}
-    rows = []
-    for assignment in option.assignments:
-        candidate = candidates.get(assignment.uid)
-        kind = str(assignment.kind)
-        area = 15 if kind == "core" else int(assignment.grid_count or getattr(candidate, "grid_count", 0) or 0)
-        quality = _quality(getattr(candidate, "quality", "orange"))
-        sub_stats = {
-            labels.get(str(stat.property_id), str(stat.property_id)):
-            float(stat.value) * (100.0 if stat.percent else 1.0)
-            for stat in (getattr(candidate, "sub_stats", ()) or ())
-        }
-        common = {
-            EQUIP_UID: _uid(kind, assignment.uid[0], assignment.uid[1]),
-            EQUIP_TYPE: "tape" if kind == "core" else "drive",
-            EQUIP_QUALITY: quality,
-            EQUIP_SCORE: float(assignment.score),
-            EQUIP_SCORE_AREA: area,
-            EQUIP_AREA: area,
-            EQUIP_GRADE: allocation_grade(float(assignment.score), area) if area else "D",
-            EQUIP_SUB_STATS: sub_stats,
-            "virtual": bool(getattr(assignment, "virtual", False)),
-        }
-        if kind == "core":
-            main = next(iter(getattr(candidate, "main_stats", ()) or ()), None)
-            main_name = labels.get(str(getattr(main, "property_id", "") or ""), str(getattr(main, "property_id", "") or "未知主词条"))
-            set_id = str(getattr(candidate, "suit_id", None) or assignment.suit_id or "")
-            set_name = suit_names.get(set_id, set_id or "空空幕")
-            main_value = float(main.value) * (100 if main.percent else 1) if main is not None else None
-            rows.append({**common, EQUIP_SET_NAME: set_name, EQUIP_MAIN_STATS: main_name,
-                         "main_value": main_value, EQUIP_DISPLAY_NAME: f"{set_name}-{main_name}"})
-        else:
-            shape_name = _shape_name(assignment.geometry, shape_names)
-            rows.append({**common, EQUIP_SHAPE_ID: shape_name, EQUIP_DISPLAY_NAME: shape_name})
-    return tuple(rows)
-
-
 def _diff(old_items: Sequence[Mapping[str, Any]], new_items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     old = {str(item[EQUIP_UID]): dict(item) for item in old_items}
     new = {str(item[EQUIP_UID]): dict(item) for item in new_items}
@@ -299,43 +258,6 @@ def freeze_loadout_comparison_batches(user_dao, static_dao, batches, *, checkpoi
     return results
 
 
-def freeze_weighted_loadout_comparisons(user_dao: Any, static_dao: Any, context: Any, options: Sequence[Any], *, checkpoint=lambda: None, slot_ids_by_character=None, static_release=None) -> dict[int, tuple[WeightedLoadoutComparison, ...]]:
-    """Freeze the solver's base-weight policy, including blacklist normalization."""
-    checkpoint()
-    engine = ScoringEngine(stat_catalog=context.scoring_rules.to_stat_catalog(), roles_db={})
-    attributes = static_dao.list_equipment_attributes()
-    names = {row.property_id: legacy_stat_name(row.property_id) or row.scoring_name
-             for row in context.attributes}
-    requests = []
-    for role in context.roles:
-        checkpoint()
-        slots = list(user_dao.list_loadout_slots(int(role.character_id)))
-        selected_slot = (slot_ids_by_character[int(role.character_id)]
-                         if slot_ids_by_character is not None else None)
-        if selected_slot is not None:
-            slots = [slot for slot in slots if int(slot["slot_id"]) == int(selected_slot)]
-        zeros = (tuple(names.get(pid, pid) for pid in role.substat_blacklist)
-                 if role.blacklist_zero_weight and context.allocation_strategy == "role_priority" else ())
-        requests.append((role, slots, dict(
-            character_id=role.character_id,
-            weights={names.get(pid, pid): weight for pid, weight in role.effective_property_weights},
-            main_weights={names.get(pid, pid): weight for pid, weight in role.effective_main_property_weights},
-            zero_weight_stats=zeros,
-        )))
-    selected = [(role, slots, spec) for role, slots, spec in requests if slots]
-    scorers = freeze_comparison_scorers(engine, [spec for _, _, spec in selected],
-        attributes=attributes, dataset_id=context.static_dataset.dataset_id,
-        static_release=static_release, checkpoint=checkpoint)
-    frozen = freeze_loadout_comparison_batches(user_dao, static_dao,
-        [(scorer, slots) for scorer, (_, slots, _) in zip(scorers, selected)], checkpoint=checkpoint)
-    rows = {int(role.character_id): () for role, _, _ in requests}
-    for (role, _, _), comparisons in zip(selected, frozen):
-        rows[int(role.character_id)] = comparisons
-        for row in comparisons:
-            row.diff["calculation_snapshot_id"] = context.snapshot.snapshot_id
-    return refresh_weighted_loadout_comparisons(rows, context, options) if options else rows
-
-
 def select_frozen_comparison(rows, slot_id):
     if slot_id is None:
         return persist_comparison_diff(dict(comparison_version=1, score_basis="calculation_weights",
@@ -344,22 +266,3 @@ def select_frozen_comparison(rows, slot_id):
     if row is None:
         raise RuntimeError("目标配装槽位已改变，请重新计算。")
     return persist_comparison_diff(row.diff)
-
-
-def refresh_weighted_loadout_comparisons(comparisons: Mapping[int, Sequence[WeightedLoadoutComparison]], context: Any, options: Sequence[Any]) -> dict[int, tuple[WeightedLoadoutComparison, ...]]:
-    """Rebuild diffs after an in-preview manual replacement."""
-
-    option_map = {int(option.character_id): option for option in options}
-    labels = {str(row.property_id): legacy_stat_name(row.property_id) or str(row.scoring_name)
-              for row in getattr(context, "attributes", ())}
-    result = {}
-    for character_id, rows in comparisons.items():
-        option = option_map.get(int(character_id))
-        if option is None:
-            continue
-        new_items = _new_item_snapshots(context, option, labels, {}, {})
-        result[int(character_id)] = tuple(replace(row, diff={**row.diff, **_diff(
-            row.old_items,
-            tuple(row.scorer.verify_result_score(dict(item)) for item in new_items) if row.scorer else new_items,
-        )}) for row in rows)
-    return result

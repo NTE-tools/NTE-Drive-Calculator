@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from src.integrations.allocation.native_allocation import create_allocation_executor, restore
 from src.integrations.allocation.native_allocation_wire import freeze
 from src.integrations.analysis_core.nte_analysis_core import NativeAnalysisError, NteAnalysisCoreClient
-from src.models.equipment import Drive
+from src.models.equipment import Drive, DriveShape
 from src.optimizer.allocation_kernel import AllocationKernel, AllocationKernelRequest
 from src.optimizer.scoring import ScoringEngine
 
@@ -27,8 +27,9 @@ def inputs():
                             set_name="Set", main_stats={"攻击力": 42, "生命值": 560},
                             sub_stats={"攻击力%": value}) for index, value in enumerate((6.0, 3.0, 1.0)))
     request = AllocationKernelRequest(
-        inventory=inventory, roles_db=roles, sets_db={"Set": {"shapes": ["X"]}}, shapes_db={},
-        blueprints_db={name: [{"set_pieces": [], "extra_pieces": ["X"], "board": [],
+        inventory=inventory, roles_db=roles, sets_db={"Set": {"shapes": ["X"]}},
+        shapes_db={"X": DriveShape(shape_id="X", label="one", matrix=[[1]], area=1)},
+        blueprints_db={name: [{"set_pieces": [], "extra_pieces": ["X"], "board": [["X"]],
                                "set_effect_mode": "none"}] for name in roles},
         role_order=tuple(roles), strategy="role_priority", module_set_targets={}, set_effect_modes={},
         core_main_filters={}, core_set_targets={}, stat_priority_configs={}, property_limits={},
@@ -283,7 +284,7 @@ class NativeAllocationTests(unittest.TestCase):
         request, _ = inputs()
         orchestrator = NTEPipelineOrchestrator.from_frozen_inputs(
             roles_db={name: {**role, "extra_shape_label": "one"} for name, role in request.roles_db.items()},
-            sets_db=request.sets_db, shapes_db={}, config_dir=ROOT / "config",
+            sets_db=request.sets_db, shapes_db=request.shapes_db, config_dir=ROOT / "config",
         )
         facade = NTEAppFacade(config_dir=ROOT / "config", user_config_dir=ROOT / "config",
                               user_database_path=ROOT / "unused.sqlite3",
@@ -298,6 +299,9 @@ class NativeAllocationTests(unittest.TestCase):
             )
         used = [item.uid for plan in plans.values() for item in plan["assigned_extra_drives"]]
         self.assertEqual(set(used), {"public-1", "public-2"})
+        for plan in plans.values():
+            self.assertEqual(plan["drive_blocks"], [{"uid": plan["assigned_extra_drives"][0].uid,
+                                                     "shape_id": "X", "cells": [[1, 1]]}])
 
 
 if __name__ == "__main__":

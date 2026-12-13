@@ -33,6 +33,10 @@ class FakeNativeCore:
             self.on_call(method, params)
         if method == 'core.status':
             return self.status()
+        if method == "native.hud.configure":
+            bits = {"cooldown": 1, "enemy_bars": 2, "hp": 8, "unbalance": 16}
+            return {"options": sum(bit for key, bit in bits.items() if params.get(key)),
+                    "installed": bool(params["cooldown"] or params["enemy_bars"]), "rejected": False}
         return {"domains": []}
 
     def start_capture(self, **kwargs):

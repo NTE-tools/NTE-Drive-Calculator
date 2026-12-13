@@ -304,24 +304,20 @@ def _calculate_replacement_values(detail, context_key, target, values, calculato
         main_property_weights=final_weights["main_property_weights"],
     )
     ranked: list[dict[str, Any]] = []
+    # 目标始终是同一件冻结装备；仅确定一次位置，候选各自保留独立上下文。
+    positions = tuple(index for index, item in enumerate(items) if _same_inventory_item(item, projected_target))
     candidate_details = []
+    contexts = full_level_detail["equipment_contexts"]
     for candidate in projected_candidates:
-        replaced = tuple(
-            candidate if _same_inventory_item(item, projected_target) else item
-            for item in items
-        )
-        candidate_detail = {
+        replaced = list(items)
+        for index in positions:
+            replaced[index] = candidate
+        frozen = tuple(replaced)
+        replacement = {**full_level_context, "items": frozen, "calculation_items": frozen}
+        candidate_details.append({
             **full_level_detail,
-            "equipment_contexts": {
-                **(full_level_detail.get("equipment_contexts") or {}),
-                context_key: {
-                    **full_level_context,
-                    "items": replaced,
-                    "calculation_items": replaced,
-                },
-            },
-        }
-        candidate_details.append(candidate_detail)
+            "equipment_contexts": {**contexts, context_key: replacement},
+        })
     candidate_damages = calculate_official_role_damage_batch(candidate_details, context_key, calculator=calculator)
     for candidate, candidate_detail, candidate_damage in zip(projected_candidates, candidate_details, candidate_damages, strict=True):
         damage = float(candidate_damage or 0.0)

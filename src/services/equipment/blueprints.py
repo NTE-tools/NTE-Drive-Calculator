@@ -161,7 +161,7 @@ def solve_blueprints_from_static(
     """Read frozen board definitions and delegate all blueprint search to Rust."""
     def checkpoint():
         if cancel_check is not None and cancel_check():
-            raise CancelledError("图纸生成已取消")
+            raise CancelledError("图纸生成已取消")  # ui-text: internal
 
     checkpoint()
     module_items = static_dao.list_equipment_items("module")
@@ -263,7 +263,7 @@ def solve_blueprints_from_static(
     try:
         execute = create_bundled_blueprint_executor(static_dao.database_path, cancel_check=cancel_check)
     except NativeAnalysisCancelled:
-        raise CancelledError("图纸生成已取消") from None
+        raise CancelledError("图纸生成已取消") from None  # ui-text: internal
     shapes = [shape.model_dump() for shape in shape_models.values() if shape.shape_id != "TAPE_15"]
     results: dict[str, dict] = {}
     for start in range(0, len(roles), 8):

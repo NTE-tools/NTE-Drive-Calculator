@@ -2,64 +2,52 @@
   "schemaVersion": 1,
   "component": "calc-plugin-host",
   "layout": "native-plugins-v3",
-  "sourceCommit": "f2763e4aab676c613dbfe51fb1877aba9d13ec1b",
+  "sourceCommit": "1e2fe63a44b28b28e9a9cd6163a48084817c7c2a",
   "sourceState": "working-tree",
-  "sourceTreeSha256": "5c03199eb92ce3db615938e6f7fb5bc216b4569e0cc7254411d4cf8aeb11727c",
+  "sourceTreeSha256": "61efa07d21ac51de9ad9e4bfc710b047d22b3c09847771d671c4db85d4290f09",
   "pluginPolicy": "calc-publisher-rsa3072-sha256-v1",
   "configuration": "Release",
-  "sdkTreeSha256": "5dbee82ef510d0922d330e982e63e8a9e39fa2cbb86d6f0220be658bf36553b7",
+  "sdkTreeSha256": "1c419cdb08242ab784ca9a2b5f925bc0668cc85d3641b5cf9d3617c54b59010f",
   "files": {
     "d3d12.dll": {
-      "sha256": "880fb8f28e2c9ebcf0857e66aeed9aa88b30f3e7351ba0f1a57614aaecefc514",
-      "size": 7466496
+      "size": 7284736,
+      "sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130"
     },
     "plugins/NTE_PluginUser.dll": {
-      "sha256": "14f709259d73767f5e93d05cd42dbe8eaa90bcd6b786d47ec3f89bc3e21d4675",
-      "size": 780800
-    },
-    "plugins/NTE_PluginUser.dll.sig": {
-      "sha256": "fa7305e3b639ab06a567ce77d329d95058c5c0e48f05b8faf816a886ad7eea2e",
-      "size": 384
+      "size": 1119232,
+      "sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347"
     },
     "plugins/NTE_PluginCombat.dll": {
-      "sha256": "9861802cef4eedf42b35610e1351fb8fde3cc345219aaa99fde0a34b699c1843",
-      "size": 5578240
-    },
-    "plugins/NTE_PluginCombat.dll.sig": {
-      "sha256": "fbfeafc349158fce6429ce1294af33a2229161196b29346934694f5f3495a74c",
-      "size": 384
+      "size": 3825152,
+      "sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b"
     },
     "plugins/NTE_PluginHUD.dll": {
-      "sha256": "01956a828c32b0520eae0555edbbf26f7fd40f0b82d3e2ee9daa0febe57acf80",
-      "size": 3617792
-    },
-    "plugins/NTE_PluginHUD.dll.sig": {
-      "sha256": "f5181785841fc2c34e6975c4bbe37fb1eb4e2f1498fb11fd64cd4ee1b319b26f",
-      "size": 384
+      "size": 17408,
+      "sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3"
     },
     "plugins/NTE_PluginPerformance.dll": {
-      "sha256": "d0a42cb1fe9e5fc65f128d1afa52da8a1d4cad7ba0d2eeda93bfc0f47b5a4e89",
-      "size": 5360128
-    },
-    "plugins/NTE_PluginPerformance.dll.sig": {
-      "sha256": "8435af92e7f1419d0d084e2f05f903f8beca027e0ca596f709cf630c2f94de76",
-      "size": 384
+      "size": 2101760,
+      "sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53"
     },
     "plugins/NTE_PluginTraining.dll": {
-      "sha256": "ec664bc92e21d457f6b0b0158ef83ace83079524f99a2dd56172f4aa1bad3c76",
-      "size": 420352
+      "size": 486400,
+      "sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac"
     },
-    "plugins/NTE_PluginTraining.dll.sig": {
-      "sha256": "3ba15ec409038412539904d704d9bdcc9c7f2771a432b218dfa6f96e4324ee77",
-      "size": 384
+    ".nte-shared-market.json": {
+      "size": 2513,
+      "sha256": "3b5a5e6f9dd1c01f7430826f1f90b77feecad40c3a9a1c93fcc18c130a2616cb"
+    },
+    ".nte-calc-plugins.json": {
+      "size": 1885,
+      "sha256": "082fb56c7a890a8260edb7aac1c3c02e2eb5b0c99d13e27516d298d5120796ec"
     }
   },
   "protection": {
     "tool": "VMProtect",
-    "policy_sha256": "ee10451eee34d2471e59b8c870d0ff1a7264fcd9aa26f7d3a8a6bf0aeda7ba3a",
+    "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
     "binaries": {
       "d3d12.dll": {
-        "sha256": "880fb8f28e2c9ebcf0857e66aeed9aa88b30f3e7351ba0f1a57614aaecefc514",
+        "sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130",
         "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
@@ -82,8 +70,8 @@
         }
       },
       "NTE_PluginUser.dll": {
-        "sha256": "14f709259d73767f5e93d05cd42dbe8eaa90bcd6b786d47ec3f89bc3e21d4675",
-        "functions": 1,
+        "sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347",
+        "functions": 4,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -105,8 +93,8 @@
         }
       },
       "NTE_PluginCombat.dll": {
-        "sha256": "9861802cef4eedf42b35610e1351fb8fde3cc345219aaa99fde0a34b699c1843",
-        "functions": 6,
+        "sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b",
+        "functions": 5,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -128,7 +116,7 @@
         }
       },
       "NTE_PluginHUD.dll": {
-        "sha256": "01956a828c32b0520eae0555edbbf26f7fd40f0b82d3e2ee9daa0febe57acf80",
+        "sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3",
         "functions": 1,
         "profile": {
           "name": "selected-functions-v1",
@@ -151,7 +139,7 @@
         }
       },
       "NTE_PluginPerformance.dll": {
-        "sha256": "d0a42cb1fe9e5fc65f128d1afa52da8a1d4cad7ba0d2eeda93bfc0f47b5a4e89",
+        "sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53",
         "functions": 1,
         "profile": {
           "name": "selected-functions-v1",
@@ -174,8 +162,8 @@
         }
       },
       "NTE_PluginTraining.dll": {
-        "sha256": "ec664bc92e21d457f6b0b0158ef83ace83079524f99a2dd56172f4aa1bad3c76",
-        "functions": 6,
+        "sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac",
+        "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -198,5 +186,42 @@
       }
     }
   },
-  "gameValidation": "not_run"
+  "gameValidation": "not_run",
+  "localAssembly": {
+    "shared_source_commit": "1e2fe63a44b28b28e9a9cd6163a48084817c7c2a",
+    "shared_manifest_sha256": "3b5a5e6f9dd1c01f7430826f1f90b77feecad40c3a9a1c93fcc18c130a2616cb",
+    "private_proof": "082fb56c7a890a8260edb7aac1c3c02e2eb5b0c99d13e27516d298d5120796ec",
+    "protection_receipts": {
+      "d3d12.dll": {
+        "receipt_sha256": "b99010cfed46b06af8b514b2c1a29b08bd6d1063ccaf750524d72807e972d806",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 10
+      },
+      "NTE_PluginCombat.dll": {
+        "receipt_sha256": "d4f4137103fd3adae57f199057655306b23c2783368894d30752bb803e7b1dbf",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 5
+      },
+      "NTE_PluginUser.dll": {
+        "receipt_sha256": "c917a4d22eb04e4127959520fcd9f79596ba4aedd342e0cabf99a560570503c3",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 4
+      },
+      "NTE_PluginTraining.dll": {
+        "receipt_sha256": "f22cef0e715a76d803590bdba667288ab5dfca019f6f0d549444147a385b66b1",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 10
+      },
+      "NTE_PluginHUD.dll": {
+        "receipt_sha256": "40a2db1fd4ad4f211166e98b5f5b4183616b8f8a9f334df23d2afebbebad6274",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 1
+      },
+      "NTE_PluginPerformance.dll": {
+        "receipt_sha256": "274c279571fb6639cc3a7a3aa4e39419706ea0731dda4c0fb2dcfef629832dd3",
+        "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
+        "functions": 1
+      }
+    }
+  }
 }

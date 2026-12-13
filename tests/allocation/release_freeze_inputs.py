@@ -3,7 +3,6 @@ from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
-from src.features.weighted_allocation.save_owner import WeightedOwnerIdentity, WeightedSaveOwner
 from src.storage.sqlite.user_data_dao import UserDataDao
 
 from tools.game_data.static_database_build_support import SCHEMA_PATHS
@@ -115,7 +114,7 @@ class PublicReleaseInputs:
                         'main_stats':[{'property_id':'AtkUp','value':.05,'percent':True}],
                         'sub_stats':[{'property_id':'AtkUp','value':.02,'percent':True}]})
             self.raw={'complete':True,'generation':91,'sequence':2,'item_count':len(items),'items':items}
-            with UserDataDao(self.database,account_id='weighted-byte-fixture') as user:
+            with UserDataDao(self.database,account_id='release-freeze-fixture') as user:
                 self.snapshot=user.import_inventory_snapshot(self.raw,source='nte_core')
                 self.profile=user.create_optimization_profile('fixture',allocation_strategy='role_priority',
                     characters=[{'character_id':cid,'ordinal':i,'priority_group':i,'ignore_grade_limit':True}
@@ -127,5 +126,3 @@ class PublicReleaseInputs:
                         assignments=[{'kind':'core','uid_slot':22,'uid_serial':cid}],
                         payload={'schema':'allocation-official-snapshot-v1','source_role_name':str(cid),
                                  'assignment_scores':{f'nte-core-22-{cid}':12}})
-            self.current=[WeightedOwnerIdentity('weighted-byte-fixture',7,self.database.resolve())]
-            self.owner=WeightedSaveOwner(lambda:self.current[0])

@@ -9,6 +9,7 @@ from loguru import logger
 from src.integrations.analysis_core.analysis_core_release import create_bundled_analysis_client
 from src.integrations.allocation.native_allocation_wire import freeze
 from src.integrations.analysis_core.nte_analysis_core import NativeAnalysisCancelled, NativeAnalysisError
+from src.domain.equipment.geometry.native_drive_blocks import CAPABILITY, validate_drive_blocks
 from src.models.equipment import Drive, Tape
 from src.optimizer.allocation_kernel import execute_with_soft_main_fallback
 
@@ -26,7 +27,8 @@ def create_allocation_executor(*, static_database_path, cancel_check=None, analy
         identity = client.version()
     except NativeAnalysisCancelled:
         raise CancelledError("分配计算已取消") from None
-    if "allocation_v2" not in identity.get("capabilities", []):
+    capabilities = identity.get("capabilities", [])
+    if "allocation_v2" not in capabilities:
         raise NativeAnalysisError("分析组件实际能力与空幕分配清单不匹配")
 
     def execute(request, scorer):
@@ -40,8 +42,9 @@ def create_allocation_executor(*, static_database_path, cancel_check=None, analy
             if (any(role.get("suit_permanent_properties") for role in frozen_request.roles_db.values())
                     and not getattr(client, "supports_allocation_suit_crit", False)):
                 raise NativeAnalysisError("分析组件实际能力与空幕分配清单不匹配")
-            plans = client.allocate(freeze(frozen_request, scorer), checkpoint=checkpoint)
-            result = restore(plans, frozen_request)
+            wire = freeze(frozen_request, scorer, include_drive_blocks=CAPABILITY in capabilities)
+            plans = client.allocate(wire, checkpoint=checkpoint)
+            result = restore(plans, frozen_request, placement_shapes=wire["request"].get("placement_shapes"))
             checkpoint()
             return result
 
@@ -72,45 +75,26 @@ def create_allocation_executor(*, static_database_path, cancel_check=None, analy
     return execute
 
 
-def restore(plans, request, *, frozen_models=False, originals=None):
+def restore(plans, request, *, placement_shapes=None):
     """Validate identities and decode wire data before rendering or saving."""
     try:
         if set(plans) != set(request.role_order):
             raise ValueError("role mismatch")
-        if originals is None:
-            originals = {item.uid: item for item in request.inventory}
+        originals = {item.uid: item for item in request.inventory}
         used = set()
         immutable = ("item_type", "item_id", "area", "shape_id", "quality", "set_name",
                      "sub_stats", "main_stats", "main_value", "suit_id", "discarded",
                      "is_duplicate_drive", "duplicate_group_id", "duplicate_index", "duplicate_count")
-        def decode(raw, model):
-            if not frozen_models:
-                return model(**raw)
-            original = originals.get(raw["uid"])
-            if not isinstance(original, model):
-                raise ValueError("equipment kind mismatch")
-            # Weighted inputs were already validated by the context builder.
-            # Preserve that projection, including incomplete historic main-stat data.
-            if any(raw.get(key) != getattr(original, key, None) for key in immutable):
-                raise ValueError("equipment identity mismatch")
-            scores = raw["role_scores"]
-            if not isinstance(scores, dict) or any(
-                type(score) not in (int, float) or not isfinite(score)
-                for score in scores.values()
-            ):
-                raise ValueError("invalid equipment scores")
-            return original.model_copy(update={"role_scores": scores})
-
         for role, plan in plans.items():
             if not isinstance(plan, dict) or type(plan.get("valid")) is not bool:
                 raise ValueError("invalid plan")
             if isinstance(plan.get("assigned_tape"), dict):
-                plan["assigned_tape"] = decode(plan["assigned_tape"], Tape)
+                plan["assigned_tape"] = Tape(**plan["assigned_tape"])
             elif plan.get("assigned_tape") is not None:
                 raise ValueError("invalid tape")
             for field in ("assigned_set_drives", "assigned_extra_drives"):
                 if field in plan:
-                    plan[field] = [decode(item, Drive) for item in plan[field]]
+                    plan[field] = [Drive(**item) for item in plan[field]]
             if "stat_priority_key" in plan:
                 plan["stat_priority_key"] = tuple(plan["stat_priority_key"])
             items = [*plan.get("assigned_set_drives", []), *plan.get("assigned_extra_drives", [])]
@@ -126,6 +110,13 @@ def restore(plans, request, *, frozen_models=False, originals=None):
             blueprint = plan.get("blueprint")
             if blueprint not in request.blueprints_db.get(role, ()):
                 raise ValueError("blueprint mismatch")
+            if placement_shapes is not None or "drive_blocks" in plan:
+                validate_drive_blocks(
+                    plan.get("drive_blocks"), blueprint["board"],
+                    {drive.uid: drive.shape_id for drive in
+                     (*plan.get("assigned_set_drives", ()), *plan.get("assigned_extra_drives", ()))},
+                    placement_shapes,
+                )
             for field, shapes in (("assigned_set_drives", "set_pieces"),
                                   ("assigned_extra_drives", "extra_pieces")):
                 if Counter(item.shape_id for item in plan.get(field, ())) != Counter(blueprint[shapes]):

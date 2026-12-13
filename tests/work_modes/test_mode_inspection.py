@@ -212,7 +212,8 @@ def test_missing_package_does_not_offer_unusable_deployment():
     assert 'manual_deploy' not in checks['native_load'].actions
 
 
-def test_missing_component_guides_to_selected_deployment_instead_of_forcing_d3d():
+@pytest.mark.parametrize("conflict, title", [(False, "前往部署组件"), (True, "前往部署")])
+def test_component_guides_to_selected_deployment_instead_of_forcing_d3d(conflict, title):
     from tests.support.auto_sync_ui_fixture import application
     from tests.support.auto_sync_ui_fixture import dispose
     from PySide6.QtWidgets import QPushButton, QWidget
@@ -225,15 +226,18 @@ def test_missing_component_guides_to_selected_deployment_instead_of_forcing_d3d(
     report = build_work_mode_report(
         WorkModeSettings(mode=WorkMode.MEDIUM, risk_confirmed=True, pending_cleanup=False),
         WorkModeProbe(game_path_valid=True, core_available=True,
+                      component_update_state=CheckState.WARNING if conflict else CheckState.MISSING,
+                      component_deployment_conflict=conflict,
                       native_load=NativeFeatureProbe(files=False)),
     )
     dialog = ModeReportDialog(parent, controller)
     try:
         dialog.begin('medium')
         dialog.set_report(report)
-        buttons = {button.text(): button for button in dialog.findChildren(QPushButton)}
-        assert '前往部署组件' in buttons
-        buttons['前往部署组件'].click()
+        buttons = [button for button in dialog.findChildren(QPushButton)
+                   if button.isVisible() and button.text().startswith("前往")]
+        assert [button.text() for button in buttons] == [title]
+        buttons[0].click()
         app.processEvents()
         controller.open_settings.assert_called_once_with('deployment')
     finally:

@@ -248,6 +248,11 @@ Windows 静态读取先检查原始路径及祖先的重解析属性，再统一
 
 普通角色优先要求 `allocation_v2`，交付冻结库存、角色配置、图纸、评分目录与组合上限，由 Rust 执行基础分配；
 普通图纸经 `allocation_blueprints_v1` 生成；独立工具保留各自正式入口，不作为失败回退。
+鉴定及套装匹配把本次有效角色与套装组合一起提交，默认和额外套装使用同一批次。
+批次错误或截断标为未完成，不把它解释成无合法图纸，也不逐个重跑。
+组件声明 `allocation_drive_blocks_v1` 时，普通配装随冻结请求提交形状矩阵，
+有效配装结果直接回传逐 UID 的独立占用格；Calc 核对正式形状和完整覆盖再展示、保存，
+不另发摆盘请求。仅旧组件结果和已有历史方案保留旧读取路径。
 直伤与轴伤策略要求 `damage_allocation_v1`：一次冻结作业内生成图纸、计算候选池上限、原角色优先 B0、
 有界整轮软主词条回退、正式落位、标准直伤/完整轴评价与有预算的联合搜索。
 `equipment_scoring_v1` 是公共基础分数、评级和别名查询矩阵；ScoringEngine 仅适配和缓存同一 Rust 核，
@@ -584,8 +589,8 @@ close API、不将清引用当作强制中断，也不据此承诺全部旧截�
 `third_party/native-capture/component-bundle.json` → 打包暂存 → 游戏部署 → 实机验收。
 静态导出与分析组件分别走本节以外的独立入口，不混入这条原生组件链。
 
-UETools 的 `tools/build_calc_host.py` 构建受限宿主及签名插件候选；独立旧布局使用
-`tools/build_native_capture_bundle.ps1`。Calc 的 `tools/counterfactual/package_rust_core.py`
+V6 宿主和插件按 UETools 的 docs/shared-components.md 选择共用构建配置，交付范围见[共用组件](reference/shared-components.md)。
+Calc 的 `tools/counterfactual/package_rust_core.py`
 核对独立分析构建记录后交付分析组件；`tools/release/game_component_bundle_build.py` 与
 `native_component_bundle_build.py` 只按已批准清单核对、映射和暂存，不负责从私有源码重建组件。
 发布准备入口见 `tools/release/prepare_release.py`。
@@ -596,14 +601,15 @@ UETools 的 `tools/build_calc_host.py` 构建受限宿主及签名插件候选�
 
 ### DLL 保护与发布签名
 
-VMP 保护策略、精确函数选择与构建失败条件由 UETools 的 `docs/vmprotect_release.md`、
-`build/vmprotect_functions.json` 和 `tools/protect_release.py` 维护；Calc 不复制另一份函数名单。
+构建 V6 DLL 时按[逐件版本规则](reference/shared-components.md#v6-组件版本)区分本地开发和正式发布。仅为 Calc 专用件签发新记录；共用件按各自最终文件填写大小和 SHA-256。
+
+构建策略和失败条件以 UETools 的 `build/vmprotect_functions.json` 和 `tools/protect_release.py` 为准，Calc 不复制另一份函数名单。
 普通 Release 对本方交付 DLL 按其配置执行保护，Debug 与 DeveloperRelease 不执行。当前 v3 交付策略要求全部声明的 DLL 均按精确函数清单保护并移除调试信息；D3D 不启用整文件打包与资源保护。具体文件身份与验证状态以随附组件清单和配套说明为准。
 
-每个 DLL 编入标准 JSON 授权声明；中文为 Unicode 转义，组件身份及声明副本由保护回执和整包哈希绑定。它不是只供 AI 解读的编码，也不代替运行权限。精确字段和读取边界见 UETools 的 `docs/component_notice.md`。
+V6 组件声明由 UETools 的 `src/platform/component_notice.cpp` 提供。声明不代替运行权限或来源校验。
 
 策略不全面虚拟化高频分发或绘制，也不启用反调试、反虚拟机或独立 ImportProtection。整文件打包会改变磁盘上的解包入口，运行时恢复原导入契约；它不等于无法逆向，保护后的功能及性能仍需实机验证。
-插件发布签名用于身份和完整字节校验，与函数保护、Windows 代码签名及实机正确性分别核对。
+专用件分件记录的发布者签名用于身份和完整字节校验，与函数保护、Windows 代码签名及实机正确性分别核对。
 采集 Core、分析 Core 和 Loader 不因源码私有、Release 优化或去符号而获得 VMP 保护声明。
 
 交付核对须匹配实际 DLL、组件清单与私有保护回执的 SHA-256，同时复核保护策略、驱动和工具身份、
@@ -620,9 +626,8 @@ VMP 保护策略、精确函数选择与构建失败条件由 UETools 的 `docs/
 根目录旧 Core 仍可能进入开发解析后备路径；字节不同是待整理线索，不是无用证明。
 账号、日志、截图、抓包、静态来源和保护原件分别归其所有者，禁止以统一缓存清理扩大删除范围。
 
-本期原生组件采用采集 DLL 与最小 D3D 入口；可选 Loader 直接标准加载同一个采集 DLL。
-采集默认不显示界面，可由 Calc 显式开启原生 Canvas 显示插件。
-Toolkit 负责与 Core 成套核对后交付，Calc 不引入开发工具 UI、MCP、SDK 或内部构建明细。
+当前宿主与插件可在游戏目录或 Loader 独立目录中使用。两类清单、共用与专用边界及更新依据见[共用组件](reference/shared-components.md)。
+Calc 通过随包采集 Core 使用对应业务接口，不引入开发工具 UI、MCP、SDK 或内部构建明细。
 旧 Mods 脚本链不再提供部署、加载、检测或打包入口，仅保留旧安装残留的单向清理。当前整包、加载入口、授权和清理的唯一契约见
 [工作模式](reference/work-modes.md)与[组件包格式及生命周期](reference/game-component-bundle.md)。
 游戏已加载的 DLL 需退出游戏后才能由 Calc 更新；Calc 不增加文件监视或热重载编排。
@@ -681,6 +686,8 @@ Integration 从所选 `HTGame.exe` 的安装根定位官方启动器，明确传
 不以固定运行时 SHA 白名单阻断替换。详细参数、文件布局与失败重试规则由组件包契约维护。
 
 ### 插件发行基线与升级复核
+
+先按[组件更新维护](reference/shared-components.md#更新维护)复核各 DLL 的版本和最低要求。下面的应用测试包日期编号不用于 DLL。
 
 安装器保持既有 `installer/output` 输出位置。安装器必须以管理员身份构建：正式编译前检查构建进程完整性，低于 High 的进程先于任何打包步骤请求一次系统管理员确认（UAC），在新的管理员控制台窗口重跑同一命令并在结束时停留以便查看结果（该窗口关闭快速编辑，误点不会进入“选择”模式挂起构建输出）；用户取消则明确失败，不创建输出目录、不改系统临时目录；构建进程只将该输出目录的 Low 标签修正为可继承的 Medium，不抬高整个目录或工作区。管理员安装器的当次成品至少为 High（防止普通权限进程篡改，Windows 只允许管理员进程设置该标签），不能将显式 Medium 当作已满足管理员执行等级；编译后修正该成品的 mandatory label 并回读，失败不报告 `Installer complete`。修复不改 EXE 字节、DACL、所有者或其他产物。维护者的虚拟环境入口若受低等级标签限制，须在本机构建环境维护其入口后重启构建；运行时源码不调整解释器权限。未知发布者的签名提示与此门禁独立。
 

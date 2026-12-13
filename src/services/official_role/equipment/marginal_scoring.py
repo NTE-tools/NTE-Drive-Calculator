@@ -212,7 +212,7 @@ def calculate_official_role_final_weights(
 
     Formula properties use current marginal direct-damage ratios; properties
     absent from the formula retain the account's base weight.  Both role-page
-    and weighted-allocation replacement flows call this function so their
+    and saved-loadout replacement flows call this function so their
     hidden candidate score cannot drift from the visible table.
     """
 

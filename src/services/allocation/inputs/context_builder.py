@@ -211,7 +211,7 @@ def _role_equipment_constraints(
 
     The remaining plan fields are recommendations, not game rules.  Validating
     or retaining their templates here made a Context construction depend on data
-    the weighted allocation solver must deliberately ignore.
+    the frozen allocation request must deliberately ignore.
     """
 
     character_id = int(role["character_id"])

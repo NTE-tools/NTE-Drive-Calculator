@@ -22,7 +22,10 @@ from src.integrations.game_runtime.launcher_process import LauncherProcessProbeE
 from src.integrations.components.mod_loader import ModLoaderRuntimeError, game_launcher_candidates
 from src.integrations.native_core.nte_core import resolve_nte_core_executable
 from src.integrations.components.inspection import inspect_deployed_native_plugin
-from src.integrations.components.shared_catalog_discovery import automatic_proxy_write_allowed, observe_runtime_shared_catalog, shared_runtime_snapshot_current
+from src.integrations.components.shared_catalog_discovery import (
+    automatic_proxy_write_allowed, observe_runtime_shared_catalog, shared_runtime_snapshot_current,
+    shared_version_upgrade_pending,
+)
 from src.integrations.components.native_files import (
     deploy_native_plugin, cleanup_native_plugin, cleanup_manual_native_plugin, NativePluginCleanupResult,
     PluginDeploymentPendingCleanup,
@@ -575,6 +578,11 @@ class WorkModeRuntime:
         if monotonic() - self._last_auto_attempt < 15:
             return
         self._last_auto_attempt = monotonic()
+        directory = getattr(self.loader, "native_workspace_path", None)
+        if directory is not None and self._bundle is not None and shared_version_upgrade_pending(
+            self.root, directory, self._bundle,
+        ):
+            return
         try:
             self.start_native_loader(automatic=True)
         except ModPluginLoadingWaiting as error:

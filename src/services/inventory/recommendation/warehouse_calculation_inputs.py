@@ -94,7 +94,7 @@ def warehouse_scoring(inputs, static_database, config_dir, cancel_check):
     orchestrator = warehouse_orchestrator(inputs, static_database, config_dir, cancel_check)
     settings = inputs.values()['matching']
     context = build_equipment_match_context(orchestrator, settings,
-                                           cancel_check=cancel_check, batch_defaults=True)
+                                           cancel_check=cancel_check)
     context = replace(context, settings_identity=matching_settings_identity(settings, scope=MatchingScope.WAREHOUSE))
     scoring = ScoringEngine(config_dir, roles_db=orchestrator.roles_db,
         static_database_path=static_database, stat_catalog=StatCatalog.from_config_dir(config_dir))

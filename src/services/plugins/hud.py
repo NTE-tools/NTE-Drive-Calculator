@@ -3,6 +3,7 @@ from dataclasses import replace
 from threading import RLock
 
 from src.domain.preferences.plugin_settings import PluginSettings
+from src.integrations.native_core.nte_core_protocol import hud_receipt_matches
 
 
 _PLUGIN_FIELDS = {
@@ -79,11 +80,13 @@ class PluginService:
         self.apply_mode_policy()
         with self._lock:
             settings = self.settings
+            previous = self._statuses.copy()
         allowed = self.policy.allowed("native_load") and not self.policy.settings.paused
         statuses = {key: "未启用" for key in _PLUGIN_FIELDS}
         if not allowed or not settings.enabled:
             try:
-                self.session.configure_hud(PluginSettings().payload(), connect=False)
+                options = PluginSettings().payload()
+                result = self.session.configure_hud(options, connect=False)
                 status = "未启用" if allowed else "当前模式不可启用" if not self.policy.allowed("native_load") else "连接已暂停"
             except Exception:
                 status = "关闭显示未确认，等待连接恢复"
@@ -91,6 +94,8 @@ class PluginService:
                 if (status == "关闭显示未确认，等待连接恢复" or self._plugin_enabled(settings, key)
                         or not self.policy.allowed("native_load")):
                     statuses[key] = status
+            if allowed and status == "未启用":
+                self._mark_unconfirmed(statuses, options, result, previous)
         elif game_running is False:
             status = "等待游戏"
             for key in statuses:
@@ -98,7 +103,8 @@ class PluginService:
                     statuses[key] = status
         else:
             try:
-                result = self.session.configure_hud(settings.payload(), connect=connect)
+                options = settings.payload()
+                result = self.session.configure_hud(options, connect=connect)
                 status = ("当前游戏版本不支持此显示组件" if result.get("rejected") else
                           "运行中" if result.get("installed") else "等待可操作场景")
             except Exception as error:
@@ -106,8 +112,10 @@ class PluginService:
                 for key in statuses:
                     if not self._plugin_enabled(settings, key):
                         statuses[key] = "关闭显示未确认，等待连接恢复"
+            else:
+                self._mark_unconfirmed(statuses, options, result, previous)
             for key in statuses:
-                if self._plugin_enabled(settings, key):
+                if self._plugin_enabled(settings, key) and statuses[key] == "未启用":
                     statuses[key] = status
         with self._lock:
             # 两卡只回填本次设置快照，新的并发修改保留独立待应用状态。
@@ -116,6 +124,17 @@ class PluginService:
                 self._refresh_aggregate_status(settings)
         if not settings.enabled and not self.policy.allowed("native_sync", automatic=True):
             self.session.close_if_idle()
+
+    @staticmethod
+    def _mark_unconfirmed(statuses, options, result, previous):
+        if result.get("controller") == "dps":
+            statuses.update(dict.fromkeys(_PLUGIN_FIELDS, "由 DPS Toolkit 控制"))
+            return
+        for key, matches in hud_receipt_matches(options, result).items():
+            if not matches and (result or options[key] or previous[key] in {
+                "关闭显示待确认", "关闭显示未确认，等待连接恢复", "显示未确认",
+            }):
+                statuses[key] = "显示未确认"
 
     def apply_mode_policy(self):
         """降级先撤销启用开关，保留显示选项；保存失败不伪报完成。"""

@@ -46,7 +46,7 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
         default = orchestrator.roles_db[role]['default_set']
         default_id = str(orchestrator.sets_db[default]['suit_id'])
         set_matching_suits(matching,1036,default_id,(*effective_matching_suits(matching,1036,default_id),'Suit6'))
-    context = timed_call(timings, "quality.matching", build_equipment_match_context,orchestrator, matching, cancel_check=cancel_check, batch_defaults=True)
+    context = timed_call(timings, "quality.matching", build_equipment_match_context,orchestrator, matching, cancel_check=cancel_check)
     if context.errors or context.missing_character_ids:
         raise ValueError('角色评分资料不完整，暂不能自动推荐评级；请补齐资料或手动添加评级保护规则。')
     scorer = ScoringEngine(config_dir, static_database_path=static_database,

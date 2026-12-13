@@ -20,8 +20,10 @@ from src.integrations.components.shared_catalog_discovery import (
 from src.integrations.components.inspection import (
     automatic_deployment_files_ok, inspect_deployed_native_plugin, signed_layout_conflicts,
 )
+from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
 from src.integrations.components.native_plugin_bundle import (
-    HOT_PLUGIN_LAYOUTS, NATIVE_PLUGIN_DEPLOYMENT_PATHS, HOT_PLUGIN_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS, SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle,
+    HOT_PLUGIN_LAYOUTS, NATIVE_PLUGIN_DEPLOYMENT_PATHS, HOT_PLUGIN_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, HUD_DEPLOYMENT_PATHS, TRAINING_DEPLOYMENT_PATHS,
+    SHARED_SIDECAR_ROLES, SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle,
 )
 from src.integrations.components.native_update_intent import (
     BACKUP_PREFIX, INTENT_FILE, NativeDirectoryBusy, has_pending_native_update, native_directory_busy_detail,
@@ -37,7 +39,7 @@ from src.integrations.components.environment import (
 
 _GAME_CLEANUP_PATHS = frozenset((*NATIVE_PLUGIN_DEPLOYMENT_PATHS.values(), *HOT_PLUGIN_DEPLOYMENT_PATHS.values(),
                                  *PERFORMANCE_DEPLOYMENT_PATHS.values(), *HUD_DEPLOYMENT_PATHS.values(),
-                                 *TRAINING_DEPLOYMENT_PATHS.values()))
+                                 *TRAINING_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME))
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,7 @@ def _manual_cleanup_target(directory: Path, relative: str) -> Path:
 
 
 def _replace_file(
-    source: Path, target: Path, digest: str, require_idle, *,
+    source: Path | bytes, target: Path, digest: str, require_idle, *,
     suffix: str, expected_target: str | None, create_only: bool = False,
     before_commit: Callable[[], None] | None = None,
 ) -> None:
@@ -131,7 +133,10 @@ def _replace_file(
     temporary = Path(temporary_name)
     failure = None
     try:
-        shutil.copy2(source, temporary)
+        if isinstance(source, bytes):
+            temporary.write_bytes(source)
+        else:
+            shutil.copy2(source, temporary)
         if _digest(temporary) != digest:
             raise EquipmentPluginDeploymentError('组件临时文件校验失败，未替换目标文件。')
         require_idle()
@@ -244,21 +249,18 @@ def deploy_native_component_files(
         and (game_executable_file is not None or expected_existing_files is not None)
     )
     if shared_update is not None:
-        if shared_update.catalog_only and shared_update.previous_files is None:
-            # 新清单首装只写四个共用 DLL、清单和 Calc 专用件；保留现场的旧旁签。
-            component_roles = tuple(role for role in paths if role not in {
-                'user_signature', 'capture_signature', 'training_signature',
-            } and (component_roles is None or role in component_roles))
+        if shared_update.previous_files is None:
+            # 清单首装不写旧共用旁签，现场同名旁签也不归本次部署接管。
+            component_roles = tuple(role for role in paths if role not in SHARED_SIDECAR_ROLES
+                                    and (component_roles is None or role in component_roles))
             if expected_existing_files is not None:
-                expected_existing_files = {
-                    path: hash_value for path, hash_value in expected_existing_files.items()
-                    if path in {paths[role] for role in component_roles}
-                }
-        if shared_update.previous_files is not None:
+                selected_paths = {paths[role] for role in component_roles}
+                expected_existing_files = {path: digest for path, digest in expected_existing_files.items()
+                                           if path in selected_paths}
+                expected_existing_files[SHARED_CATALOG_NAME] = None
+        else:
             component_roles = tuple(role for role in paths if paths[role] in shared_update.previous_files)
             expected_existing_files = shared_update.previous_files
-        elif expected_existing_files is not None:
-            expected_existing_files = {**expected_existing_files, SHARED_CATALOG_NAME: None}
         cleanup_legacy_proxy = False
     component_roles = tuple(paths) if component_roles is None else component_roles
     if ((not component_roles and shared_update is None) or len(set(component_roles)) != len(component_roles)
@@ -292,7 +294,8 @@ def deploy_native_component_files(
     require_idle()
     for relative, source in sources.items():
         require_idle()
-        if _digest(source) != expected[relative]:
+        digest = hashlib.sha256(source).hexdigest() if isinstance(source, bytes) else _digest(source)
+        if digest != expected[relative]:
             raise EquipmentPluginDeploymentError('随附组件在部署前发生变化，已停止部署。')
     host_relative = paths['host']
     preserved = shared_update.preserved_files if shared_update is not None else {}
@@ -485,12 +488,16 @@ def deploy_native_plugin(
     expected_existing_files: Mapping[str, str | None] | None = None,
     cleanup_legacy_proxy: bool = False,
     deployment_record: Mapping[str, object] | None = None,
+    prefer_packaged_upgrade: bool = False,
 ) -> NativePluginDeployment:
     require_operation(operation_guard, 'native_load')
     executable = game_executable(game_executable_path)
     bundle = inspect_native_plugin_bundle(application_root)
     try:
-        shared_update = prepare_shared_proxy_update(Path(application_root).expanduser().resolve(), executable.parent, bundle)
+        shared_update = prepare_shared_proxy_update(
+            Path(application_root).expanduser().resolve(), executable.parent, bundle,
+            prefer_packaged_upgrade=prefer_packaged_upgrade,
+        )
         if shared_update is not None and not shared_update.changes_files:
             return NativePluginDeployment(executable, executable.parent / NATIVE_PLUGIN_DEPLOYMENT_PATHS['host'],
                                           '', executable.parent, None, {}, deployment_layout=bundle.layout)

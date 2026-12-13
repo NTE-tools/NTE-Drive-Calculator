@@ -90,11 +90,13 @@ class SceneComparisonIntegrationTests(unittest.TestCase):
             controller.start = next_pair
             owner.add_state_handler(lambda state: BattleReportController._apply_state(controller, 7, state))
             module = 'src.services.battle_report.persistence'
-            with patch(module + '.StaticGameDataDao') as static, \
+            with patch(module + '.static_catalog_read_unit') as unit, \
+                    patch(module + '.StaticGameDataDao') as static, \
                     patch.object(BattleReportPersistenceService, '_load_effective_profiles',
                         return_value={1072: _profile(1072, 'fork_Test')}), \
                     patch.object(BattleReportPersistenceService, '_resolve_character_stat_snapshots',
                         return_value={}):
+                unit.return_value.__enter__.return_value.dao = static.return_value.__enter__.return_value
                 static.return_value.__enter__.return_value.summary.return_value = {
                     'dataset': {'dataset_id': 'fixture'}, 'schema_version': 32}
                 try:

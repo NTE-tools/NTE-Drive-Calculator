@@ -3,13 +3,13 @@
   "capture_protocol_version": 1,
   "layout": "native-plugins-v3",
   "source_commits": {
-    "capture": "f2763e4aab676c613dbfe51fb1877aba9d13ec1b",
-    "core": "cc0604c94dab31c0730092b1f7208cbe764e5c73",
+    "capture": "1e2fe63a44b28b28e9a9cd6163a48084817c7c2a",
+    "core": "82fb34da0aec2e7384e248b8dbf015f151e701ff",
     "loader": "3974e6ec1875b94320c9511860f27c809c060722"
   },
   "input_digests": {
-    "capture": "5c03199eb92ce3db615938e6f7fb5bc216b4569e0cc7254411d4cf8aeb11727c",
-    "core": "60c0d9117d6dc3b378f4c3d424b8393b28fe90ca8dbb24c8fd41fe8d33d648c3"
+    "capture": "61efa07d21ac51de9ad9e4bfc710b047d22b3c09847771d671c4db85d4290f09",
+    "core": "9dd68e199e814ffec94b5983973c68cf46c3610374bc8c8b465cc29be4d6c06f"
   },
   "capabilities": [
     "hud.configure.v1",
@@ -55,14 +55,11 @@
     "loader_license": "third_party/mod-loader/LICENSE",
     "loader_source": "third_party/mod-loader/SOURCE.md",
     "user_plugin": "third_party/native-capture/capture/plugins/NTE_PluginUser.dll",
-    "user_signature": "third_party/native-capture/capture/plugins/NTE_PluginUser.dll.sig",
-    "capture_signature": "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll.sig",
     "performance_plugin": "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll",
-    "performance_signature": "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll.sig",
     "hud_plugin": "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll",
-    "hud_signature": "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll.sig",
     "training_plugin": "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll",
-    "training_signature": "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll.sig"
+    "calc_private_manifest": "third_party/native-capture/capture/.nte-calc-plugins.json",
+    "shared_manifest": "third_party/native-capture/capture/.nte-shared-market.json"
   },
   "files": {
     "third_party/mod-loader/COMPONENT.md": "44f6677bcbe51ad1ba939d82f2d0df1e21b6e68da5d5d09184fbd97b2553c4fd",
@@ -74,18 +71,16 @@
     "third_party/mod-loader/licenses/MinHook-LICENSE.txt": "4f21f857550d7be854da6ea5f2da4e6775ca4e3fbb535e4f3d961c47d0bf3335",
     "third_party/native-capture/capture/Detours-LICENSE.md": "f854ae8aabc0404652b48a2b3bf7f21ec174c69d73f5596934c20884eb0639ef",
     "third_party/native-capture/capture/LICENSE.txt": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809",
-    "third_party/native-capture/capture/SOURCE.md": "efbd847e2c7e7fa157beabf51b26b8216fdcc7d778e854d76fe5925abee3cf7f",
-    "third_party/native-capture/capture/capture-component.json": "bfdac228f49ebd1feaf6f6221223ddae52f0114ff19dedd2ba9cb78148e9e10e",
-    "third_party/native-capture/capture/d3d12.dll": "880fb8f28e2c9ebcf0857e66aeed9aa88b30f3e7351ba0f1a57614aaecefc514",
-    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll": "9861802cef4eedf42b35610e1351fb8fde3cc345219aaa99fde0a34b699c1843",
-    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll.sig": "fbfeafc349158fce6429ce1294af33a2229161196b29346934694f5f3495a74c",
-    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll": "14f709259d73767f5e93d05cd42dbe8eaa90bcd6b786d47ec3f89bc3e21d4675",
-    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll.sig": "fa7305e3b639ab06a567ce77d329d95058c5c0e48f05b8faf816a886ad7eea2e",
-    "third_party/native-capture/compatibility.json": "9d8cb608029872ededb0b7f82a0c9010e79d6018aec7df5e7212e825eb645217",
+    "third_party/native-capture/capture/SOURCE.md": "cd2bd88ceed2b32a0269495dd09660db67772ae0c6474fa6c698d4112a13c49a",
+    "third_party/native-capture/capture/capture-component.json": "95789fd135c589d5f81adb797ff9d0aa7c5f970bdbe240bf751ed76ab05d61bf",
+    "third_party/native-capture/capture/d3d12.dll": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130",
+    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b",
+    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347",
+    "third_party/native-capture/compatibility.json": "8d7cf2400b30d475022eddc69b09c6e826b1db51cc428f668e439bce33bef136",
     "third_party/native-capture/core/LICENSE": "e0eedba615d5cd1b986afb6c5b3a4b1ae33713e7e9dc74d19daec5e3221f9d2e",
     "third_party/native-capture/core/LICENSING.md": "7e83c455171b2136f989916e0ad51c9dcb5362903b174a54b70859cf6f1654b8",
     "third_party/native-capture/core/NOTICE.md": "ff43855bc4c61098c737b38e6b22d5b53f4461984ac96daccfd4883e0eb049e4",
-    "third_party/native-capture/core/SOURCE.md": "80d1c3efb27d394e6a51c4e95f245d6193cb3c2af65465c608be1c98efedf2db",
+    "third_party/native-capture/core/SOURCE.md": "054a63949c29afc9dd0a2eb957134dcb40ed87b33574a7aeb128196cbd230db9",
     "third_party/native-capture/core/THIRD_PARTY_LICENSES.md": "8f5e17c16517c7132005ece9e77a6eecd0ec1583d79998bd325e35b14a4673e1",
     "third_party/native-capture/core/licenses/aes-0.8.4/LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
     "third_party/native-capture/core/licenses/aes-0.8.4/LICENSE-MIT": "f7e8ab639afef15573680c97f796166835cbeb3865175882fea41c60d106b733",
@@ -184,13 +179,10 @@
     "third_party/native-capture/core/licenses/winresource-0.1.31/LICENSE": "3564da09711c475669c15346bb25a1530a7de683c13f4a51489c15a6d74438fa",
     "third_party/native-capture/core/licenses/zlib-rs-0.6.6/LICENSE": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba",
     "third_party/native-capture/core/licenses/zmij-1.0.21/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
-    "third_party/native-capture/core/nte-core.exe": "03f778f2308db4e94efb08351d628af669edc121a287e535da94a8152203b787",
-    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll": "d0a42cb1fe9e5fc65f128d1afa52da8a1d4cad7ba0d2eeda93bfc0f47b5a4e89",
-    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll.sig": "8435af92e7f1419d0d084e2f05f903f8beca027e0ca596f709cf630c2f94de76",
-    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll": "01956a828c32b0520eae0555edbbf26f7fd40f0b82d3e2ee9daa0febe57acf80",
-    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll.sig": "f5181785841fc2c34e6975c4bbe37fb1eb4e2f1498fb11fd64cd4ee1b319b26f",
-    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll": "ec664bc92e21d457f6b0b0158ef83ace83079524f99a2dd56172f4aa1bad3c76",
-    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll.sig": "3ba15ec409038412539904d704d9bdcc9c7f2771a432b218dfa6f96e4324ee77",
+    "third_party/native-capture/core/nte-core.exe": "ac3eba8b1a1751c0f1456c7e509a7a11f29f6a90b2dde9c24ed30f6508d28f97",
+    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53",
+    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3",
+    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac",
     "third_party/native-capture/core/licenses/aes-0.8.4/package-license.json": "550945b2d774d637b9bc454778bcc17854b5493a11997607241a62b670eced25",
     "third_party/native-capture/core/licenses/anyhow-1.0.104/package-license.json": "1b44d32452827c65449ea3585cc0ffa24a48834daff911e5b15c8cf37cc85c33",
     "third_party/native-capture/core/licenses/autocfg-1.5.1/package-license.json": "b0c803b82ecdd80bef8100f281472303d0bc6c3d29567f9b82b2cc6d5cf41322",
@@ -278,7 +270,9 @@
     "third_party/native-capture/core/licenses/winnow-1.0.3/package-license.json": "92b089055686d7d4806d23fb4e735890b1ea61aecc0101619c7c63177af610b7",
     "third_party/native-capture/core/licenses/winresource-0.1.31/package-license.json": "942e706b83a8aa89c1f80a6280e4c77fc3b5e76088983902950498792d715171",
     "third_party/native-capture/core/licenses/zlib-rs-0.6.6/package-license.json": "d3dfe5dec43a166e677bf5bcbfa7f3b1f22c45edce8d92777a11a2cd8f9d07e8",
-    "third_party/native-capture/core/licenses/zmij-1.0.21/package-license.json": "5b0b25a1a45ef2de51c726925f4d31c28c408d121b9e0ea031c6724b3703dd37"
+    "third_party/native-capture/core/licenses/zmij-1.0.21/package-license.json": "5b0b25a1a45ef2de51c726925f4d31c28c408d121b9e0ea031c6724b3703dd37",
+    "third_party/native-capture/capture/.nte-shared-market.json": "3b5a5e6f9dd1c01f7430826f1f90b77feecad40c3a9a1c93fcc18c130a2616cb",
+    "third_party/native-capture/capture/.nte-calc-plugins.json": "082fb56c7a890a8260edb7aac1c3c02e2eb5b0c99d13e27516d298d5120796ec"
   },
   "file_sizes": {
     "third_party/mod-loader/COMPONENT.md": 1003,
@@ -290,18 +284,16 @@
     "third_party/mod-loader/licenses/MinHook-LICENSE.txt": 4446,
     "third_party/native-capture/capture/Detours-LICENSE.md": 1122,
     "third_party/native-capture/capture/LICENSE.txt": 35823,
-    "third_party/native-capture/capture/SOURCE.md": 534,
-    "third_party/native-capture/capture/capture-component.json": 10783,
-    "third_party/native-capture/capture/d3d12.dll": 7466496,
-    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll": 5578240,
-    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll.sig": 384,
-    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll": 780800,
-    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll.sig": 384,
-    "third_party/native-capture/compatibility.json": 3693,
+    "third_party/native-capture/capture/SOURCE.md": 1323,
+    "third_party/native-capture/capture/capture-component.json": 11927,
+    "third_party/native-capture/capture/d3d12.dll": 7284736,
+    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll": 3825152,
+    "third_party/native-capture/capture/plugins/NTE_PluginUser.dll": 1119232,
+    "third_party/native-capture/compatibility.json": 3849,
     "third_party/native-capture/core/LICENSE": 35184,
     "third_party/native-capture/core/LICENSING.md": 3650,
     "third_party/native-capture/core/NOTICE.md": 1733,
-    "third_party/native-capture/core/SOURCE.md": 942,
+    "third_party/native-capture/core/SOURCE.md": 575,
     "third_party/native-capture/core/THIRD_PARTY_LICENSES.md": 3265,
     "third_party/native-capture/core/licenses/aes-0.8.4/LICENSE-APACHE": 10849,
     "third_party/native-capture/core/licenses/aes-0.8.4/LICENSE-MIT": 1057,
@@ -400,13 +392,10 @@
     "third_party/native-capture/core/licenses/winresource-0.1.31/LICENSE": 1049,
     "third_party/native-capture/core/licenses/zlib-rs-0.6.6/LICENSE": 856,
     "third_party/native-capture/core/licenses/zmij-1.0.21/LICENSE-MIT": 1023,
-    "third_party/native-capture/core/nte-core.exe": 2821120,
-    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll": 5360128,
-    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll.sig": 384,
-    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll": 3617792,
-    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll.sig": 384,
-    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll": 420352,
-    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll.sig": 384,
+    "third_party/native-capture/core/nte-core.exe": 2822656,
+    "third_party/native-capture/capture/plugins/NTE_PluginPerformance.dll": 2101760,
+    "third_party/native-capture/capture/plugins/NTE_PluginHUD.dll": 17408,
+    "third_party/native-capture/capture/plugins/NTE_PluginTraining.dll": 486400,
     "third_party/native-capture/core/licenses/aes-0.8.4/package-license.json": 139,
     "third_party/native-capture/core/licenses/anyhow-1.0.104/package-license.json": 134,
     "third_party/native-capture/core/licenses/autocfg-1.5.1/package-license.json": 134,
@@ -494,7 +483,9 @@
     "third_party/native-capture/core/licenses/winnow-1.0.3/package-license.json": 120,
     "third_party/native-capture/core/licenses/winresource-0.1.31/package-license.json": 132,
     "third_party/native-capture/core/licenses/zlib-rs-0.6.6/package-license.json": 136,
-    "third_party/native-capture/core/licenses/zmij-1.0.21/package-license.json": 115
+    "third_party/native-capture/core/licenses/zmij-1.0.21/package-license.json": 115,
+    "third_party/native-capture/capture/.nte-shared-market.json": 2513,
+    "third_party/native-capture/capture/.nte-calc-plugins.json": 1885
   },
   "source_modified": true,
   "upgrade_from": {
@@ -576,17 +567,9 @@
       "d2f6450f770b89f8e07f8687dac1fbe59737a5b35c59953a9319b3249e9b2bb6",
       "2381e663102847cdcabf8d165aeed93d13de6eb1c334a3308c18f5b804e24891"
     ],
-    "plugins/NTE_PluginHUD.dll.sig": [
-      "745909b35763050486efa0246f7d8100fcdb03514d55a464eababd1a9d88e2c4",
-      "18e2aae26c99cf13155acd1e94e0a6c8497b70e95aba1cb1f5f33ff0a1ffd959"
-    ],
     "plugins/NTE_PluginPerformance.dll": [
       "3de555f6dfe3c14ac2b532065f7986d324990e7aa6e926790ff91331c5d1e28f",
       "4444734766e77065e89fa982859c0d7610536968e554f01833e901c1bc5dabd1"
-    ],
-    "plugins/NTE_PluginPerformance.dll.sig": [
-      "1a1ac01cc93e5f2a426944c75166a7eaaddff61a10586acee197f080e349bc04",
-      "6986c286f2b5b1a92d1c36212ce50de8d5a65c025466ad6a34035a20e0a9bc26"
     ],
     "plugins/NTE_PluginTraining.dll": [
       "67db29cb7b087247f000818d6bbe1d79e2fa4640b9b584460cfcdadf5b77e1a8",
@@ -600,10 +583,10 @@
   "plugin_policy": "calc-publisher-rsa3072-sha256-v1",
   "protection": {
     "tool": "VMProtect",
-    "policy_sha256": "ee10451eee34d2471e59b8c870d0ff1a7264fcd9aa26f7d3a8a6bf0aeda7ba3a",
+    "policy_sha256": "303cce8805dc878b4548a86d7aadd03ee8182cad2ec8ef6fabb8cffd0e0d74e2",
     "binaries": {
       "d3d12.dll": {
-        "sha256": "4980e8bbdfa6fda55d05f6cd697df8d102e055aaa8f0831d5d2d76c52d0f5fa8",
+        "sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130",
         "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
@@ -626,8 +609,8 @@
         }
       },
       "NTE_PluginUser.dll": {
-        "sha256": "afdae5118e174c6942537275e957a5f59f1e81c4f30f380d20a13b90f35209e9",
-        "functions": 1,
+        "sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347",
+        "functions": 4,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -649,8 +632,8 @@
         }
       },
       "NTE_PluginCombat.dll": {
-        "sha256": "a7a176c196778f8818be2e006c6fa1613cc447e997685473dc19ffb7d11d67f4",
-        "functions": 6,
+        "sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b",
+        "functions": 5,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -672,7 +655,7 @@
         }
       },
       "NTE_PluginHUD.dll": {
-        "sha256": "bb30625a651256d5ec31eb7ec35acc66ec1e5237f255646ba9fe1cd5a3746a96",
+        "sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3",
         "functions": 1,
         "profile": {
           "name": "selected-functions-v1",
@@ -695,7 +678,7 @@
         }
       },
       "NTE_PluginPerformance.dll": {
-        "sha256": "0340dfc28dfc90666a869a5d88fbaad3a1050f779766cda41437733ed19637b8",
+        "sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53",
         "functions": 1,
         "profile": {
           "name": "selected-functions-v1",
@@ -718,8 +701,8 @@
         }
       },
       "NTE_PluginTraining.dll": {
-        "sha256": "361529bd98f1620da1a0bfbbbe55e953b21fd461e5e04af6a89184aa4eb20bc4",
-        "functions": 6,
+        "sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac",
+        "functions": 10,
         "profile": {
           "name": "selected-functions-v1",
           "options": [
@@ -741,5 +724,20 @@
         }
       }
     }
-  }
+  },
+  "upgrade_from_sets": [
+    {
+      "plugins/NTE_PluginUser.dll": "14f709259d73767f5e93d05cd42dbe8eaa90bcd6b786d47ec3f89bc3e21d4675",
+      "plugins/NTE_PluginUser.dll.sig": "fa7305e3b639ab06a567ce77d329d95058c5c0e48f05b8faf816a886ad7eea2e",
+      "plugins/NTE_PluginCombat.dll": "9861802cef4eedf42b35610e1351fb8fde3cc345219aaa99fde0a34b699c1843",
+      "plugins/NTE_PluginCombat.dll.sig": "fbfeafc349158fce6429ce1294af33a2229161196b29346934694f5f3495a74c",
+      "d3d12.dll": "880fb8f28e2c9ebcf0857e66aeed9aa88b30f3e7351ba0f1a57614aaecefc514",
+      "plugins/NTE_PluginHUD.dll": "01956a828c32b0520eae0555edbbf26f7fd40f0b82d3e2ee9daa0febe57acf80",
+      "plugins/NTE_PluginHUD.dll.sig": "f5181785841fc2c34e6975c4bbe37fb1eb4e2f1498fb11fd64cd4ee1b319b26f",
+      "plugins/NTE_PluginPerformance.dll": "d0a42cb1fe9e5fc65f128d1afa52da8a1d4cad7ba0d2eeda93bfc0f47b5a4e89",
+      "plugins/NTE_PluginPerformance.dll.sig": "8435af92e7f1419d0d084e2f05f903f8beca027e0ca596f709cf630c2f94de76",
+      "plugins/NTE_PluginTraining.dll": "ec664bc92e21d457f6b0b0158ef83ace83079524f99a2dd56172f4aa1bad3c76",
+      "plugins/NTE_PluginTraining.dll.sig": "3ba15ec409038412539904d704d9bdcc9c7f2771a432b218dfa6f96e4324ee77"
+    }
+  ]
 }

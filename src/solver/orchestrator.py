@@ -226,30 +226,67 @@ class NTEPipelineOrchestrator:
 
         return real_blueprints_db
 
+    def _blueprint_role(self, name, set_name, mode):
+        return {"role": name, "board": copy.deepcopy(self._board_matrices[name]),
+                "set_shapes": list(self.sets_db[self._resolve_set_name(set_name)]["shapes"]),
+                "extra_label": self.roles_db[name]["extra_shape_label"],
+                "set_effect_mode": normalize_set_effect_mode(mode)}
+
     def blueprint_request(self, roles, custom_sets, modes, include_layout_variants=False):
         """只投影冻结盘面和正式形状；搜索、排序和合法摆盘由注入的计算核拥有。"""
         return {
             "version": 1, "include_layout_variants": include_layout_variants,
-            "roles": [{"role": name, "board": copy.deepcopy(self._board_matrices[name]),
-                       "set_shapes": list(self.sets_db[self._resolve_set_name(
-                           custom_sets.get(name, self.roles_db[name]["default_set"]))]["shapes"]),
-                       "extra_label": self.roles_db[name]["extra_shape_label"],
-                       "set_effect_mode": normalize_set_effect_mode(modes.get(name))} for name in roles],
+            "roles": [self._blueprint_role(name, custom_sets.get(name, self.roles_db[name]["default_set"]),
+                                           modes.get(name)) for name in roles],
             "shapes": [shape.model_dump() for shape in self.shapes_db.values() if shape.shape_id != "TAPE_15"],
         }
 
+    def solve_matching_blueprints(self, pairs, *, cancel_check=None):
+        """多套装可共用一个角色盘面；线上的批内键只用于把结果还给原角色/套装。"""
+        from src.integrations.allocation.native_blueprints import create_bundled_blueprint_executor
+
+        request = self.blueprint_request((), {}, {})
+        identities, result = {}, {}
+        for index, (role, suit) in enumerate(dict.fromkeys(pairs)):
+            if cancel_check is not None and cancel_check():
+                raise CancelledError("分配图纸生成已取消")
+            try:
+                row = self._blueprint_role(role, suit, None)
+            except (KeyError, ValueError):
+                result[role, suit] = None
+                continue
+            key = f"match:{index}"
+            identities[key] = (role, suit)
+            request["roles"].append({**row, "role": key})
+        if identities:
+            executor = self._blueprint_executor or create_bundled_blueprint_executor(
+                self.static_database_path, cancel_check=cancel_check,
+            )
+            rows = self._solve_native_blueprint_request(
+                request, cancel_check, executor=executor,
+                logical_roles={key: pair[0] for key, pair in identities.items()},
+            )
+            result.update((pair, rows[key]) for key, pair in identities.items())
+        return result
+
     def _solve_native_blueprints(self, roles, custom_sets, modes, variants, cancelled, *, executor=None):
+        return self._solve_native_blueprint_request(
+            self.blueprint_request(roles, custom_sets, modes, variants), cancelled,
+            executor=executor or self._blueprint_executor,
+        )
+
+    def _solve_native_blueprint_request(self, request, cancelled, *, executor, logical_roles=None):
         if cancelled is not None and cancelled():
             raise CancelledError("分配图纸生成已取消")
-        request = self.blueprint_request(roles, custom_sets, modes, variants)
         result, missing, keys = {}, [], {}
         for row in request["roles"]:
             if cancelled is not None and cancelled():
                 raise CancelledError("分配图纸生成已取消")
             # key 含形状顺序、盘面和模式；与 Python 缓存隔离，不接受截断或失败的响应。
             name = row["role"]
-            keys[name] = "native:" + json.dumps({"role": row, "shapes": request["shapes"],
-                                               "variants": variants}, ensure_ascii=False)
+            keys[name] = "native:" + json.dumps({"role": {**row, "role": (logical_roles or {}).get(name, name)},
+                                               "shapes": request["shapes"],
+                                               "variants": request["include_layout_variants"]}, ensure_ascii=False)
             if self._timings is not None:
                 self._timings.note("blueprints.native_cache", cache_hit_count=int(keys[name] in self._blueprint_cache),
                                    cache_miss_count=int(keys[name] not in self._blueprint_cache))
@@ -258,15 +295,14 @@ class NTEPipelineOrchestrator:
             else:
                 missing.append(row)
         if missing:
-            generated = timed_call(self._timings, "blueprints.native_generate", executor or self._blueprint_executor,
-                                   {**request, "roles": missing})
+            generated = timed_call(self._timings, "blueprints.native_generate", executor, {**request, "roles": missing})
             if cancelled is not None and cancelled():
                 raise CancelledError("分配图纸生成已取消")
             for row in missing:
                 name = row["role"]
                 result[name] = copy.deepcopy(generated[name])
                 self._remember_blueprint_cache(keys[name], result[name])
-        return {name: result[name] for name in roles}
+        return {row["role"]: result[row["role"]] for row in request["roles"]}
 
     def _blueprint_cache_key(
         self,

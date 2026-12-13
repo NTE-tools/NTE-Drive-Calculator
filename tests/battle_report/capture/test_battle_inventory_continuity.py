@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.domain.battle_report.capture.state import BattleCaptureState
+from src.features.battle_report.capture.controls import BattleCaptureControlsMixin
 from src.features.battle_report.controller import BattleReportController
 from src.services.work_modes.service import WorkModeService
 
@@ -44,7 +45,10 @@ def session(tmp_path, monkeypatch):
     context = SimpleNamespace(account=account, generation=1,
         account_settings=SimpleNamespace(load=lambda _: {}),
         paths=SimpleNamespace(static_database_path=Path("static.sqlite3")))
-    owner = SimpleNamespace(is_running=lambda: False, _work_mode_service=policy,
+    class CaptureOwner(BattleCaptureControlsMixin, SimpleNamespace):
+        pass
+
+    owner = CaptureOwner(is_running=lambda: False, _work_mode_service=policy,
         _operation_token=0, _app_context=context, _closing=False, _dialog_parent=None,
         _invalidate_analysis_loading=lambda: None,
         _inventory_sync_is_running=lambda: inventory.running,

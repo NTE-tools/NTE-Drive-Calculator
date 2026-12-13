@@ -122,6 +122,8 @@ class PluginsPage(QWidget):
             return "关闭待确认", "warning"
         if not checked and raw in {"未开启", "已关闭"}:
             return "已关闭", "neutral"
+        if checked and raw == "由 DPS Toolkit 控制":
+            return raw, "warning"
         if checked and raw == "已启用":
             return "已启用", "success"
         if raw == "正在启用":
@@ -184,6 +186,8 @@ class PluginsPage(QWidget):
 
     @staticmethod
     def _status_presentation(raw: str, checked: bool) -> tuple[str, str]:
+        if raw in {"显示未确认", "由 DPS Toolkit 控制"}:
+            return raw, "warning"
         if not checked:
             if raw == "关闭显示待确认":
                 return "正在关闭", "active"
@@ -244,7 +248,7 @@ class PluginsPage(QWidget):
         ]
         known_statuses = {
             "", "未启用", "等待游戏", "运行中", "等待可操作场景",
-            "设置已保存，等待应用", "当前模式不可启用", "连接已暂停",
+            "设置已保存，等待应用", "当前模式不可启用", "连接已暂停", "由 DPS Toolkit 控制",
         }
         self.notice.setText(
             self.service.load_error

@@ -116,14 +116,18 @@ class TeamReportMatchingService:
                     hashlib.sha256(self.semantics_path.read_bytes()).hexdigest(),
                     client.engine_version, tuple(sorted(client.component_provenance.items())))
                 formal_ids = {row["character_id"] for row in unit.dao.list_characters()}
-                for candidate in candidates:
-                    self.checkpoint(cancelled)
-                    if not set(team.character_ids) <= formal_ids or len(team.character_ids) != 4:
-                        result = TeamReportMatch(team, candidate, MatchStatus.INSUFFICIENT,
-                                                 "请补齐四名正式成员；自建或缺目录身份的成员保留未知")
-                    else:
-                        result = self._match_one(team, candidate, client, identity, cancelled)
-                    emit(result)
+                valid_team = len(team.character_ids) == 4 and set(team.character_ids) <= formal_ids
+                if valid_team and len(candidates) > 1 and getattr(client, "supports_battle_axis_team_batch", False):
+                    self._match_page_rows(team, candidates, client, identity, cancelled, emit)
+                else:
+                    for candidate in candidates:
+                        self.checkpoint(cancelled)
+                        if not valid_team:
+                            result = TeamReportMatch(team, candidate, MatchStatus.INSUFFICIENT,
+                                                     "请补齐四名正式成员；自建或缺目录身份的成员保留未知")
+                        else:
+                            result = self._match_one(team, candidate, client, identity, cancelled)
+                        emit(result)
         except (CancelledError, NativeAnalysisCancelled):
             raise
         except (OSError, ValueError, RuntimeError, LookupError, sqlite3.Error) as error:
@@ -131,6 +135,41 @@ class TeamReportMatchingService:
             for candidate in candidates[len(results):]:
                 emit(TeamReportMatch(team, candidate, MatchStatus.UNAVAILABLE, str(error)))
         return tuple(results)
+
+    def _match_page_rows(self, team, candidates, client, identity, cancelled, emit):
+        def check():
+            self.checkpoint(cancelled)
+
+        with self._database(cancelled) as dao:
+            available = {rid for rid in dict.fromkeys(c.range.record_id for c in candidates)
+                         if dao.load_battle_record(rid) is not None}
+        selectors = [self._selector(c) for c in candidates if c.range.record_id in available]
+        members = tuple(sorted(team.character_ids))
+        # 摘要与队伍证据来自同一份 Rust Context，无须为了查缓存再逐场启动组件。
+        rows = iter(client.resolve_battle_axis_team_batch(selectors, members, checkpoint=check) if selectors else ())
+        check()
+        unchanged = hashlib.sha256(self.semantics_path.read_bytes()).hexdigest() == identity[2]
+        for candidate in candidates:
+            check()
+            if candidate.range.record_id not in available:
+                emit(TeamReportMatch(team, candidate, MatchStatus.INSUFFICIENT, "战报已删除，请刷新列表"))
+                continue
+            evidence = next(rows)
+            if not unchanged:
+                emit(TeamReportMatch(team, candidate, MatchStatus.ERROR, "核验期间语义配置已变化，请重新核验"))
+            elif isinstance(evidence, Exception):
+                emit(TeamReportMatch(team, candidate, MatchStatus.ERROR, str(evidence)))
+            else:
+                key = identity, candidate.range, members, evidence["source_input_digest"]
+                emit(self._classify(team, candidate, evidence, identity, key))
+
+    def _classify(self, team, candidate, evidence, identity, key):
+        result = classify_evidence(team, candidate, evidence, input_identity=identity)
+        if key[-1] is not None:
+            self._cache[key] = result
+            while len(self._cache) > 128:
+                self._cache.popitem(last=False)
+        return result
 
     def _match_one(self, team, candidate, client, identity, cancelled):
         def check():
@@ -153,12 +192,7 @@ class TeamReportMatchingService:
                 return TeamReportMatch(team, candidate, MatchStatus.ERROR, "核验期间语义配置已变化，请重新核验")
             if digest is not None and evidence["source_input_digest"] != digest:
                 return TeamReportMatch(team, candidate, MatchStatus.ERROR, "核验期间战报输入已变化，请重试")
-            result = classify_evidence(team, candidate, evidence, input_identity=identity)
-            if digest is not None:
-                self._cache[key] = result
-                while len(self._cache) > 128:
-                    self._cache.popitem(last=False)
-            return result
+            return self._classify(team, candidate, evidence, identity, key)
         except (CancelledError, NativeAnalysisCancelled):
             raise
         except (OSError, ValueError, RuntimeError, LookupError, sqlite3.Error) as error:

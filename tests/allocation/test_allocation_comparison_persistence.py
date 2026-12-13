@@ -1,13 +1,11 @@
 # 验证同权重对比的原子保存、旧评分保护和槽位基线防漂移。
 from copy import deepcopy
-from types import SimpleNamespace
 
 import pytest
 
 from src.services.allocation.results.slot_comparisons import refresh_legacy_slot_comparisons
 from src.services.equipment.loadouts.weighted_loadout_comparison_service import (
     freeze_role_loadout_comparisons,
-    refresh_weighted_loadout_comparisons,
 )
 from src.storage.sqlite.user_data_dao import UserDataDao, UserDataValidationError
 from tests.allocation.test_allocation_comparison_scoring import StaticDao, UserDao, item, scorer
@@ -120,18 +118,15 @@ def test_changed_drives_compare_at_one_weight_and_retain_freeze_on_refresh():
     basis = scorer()
     frozen = freeze_role_loadout_comparisons(UserDao(), StaticDao(), 1003, basis)
     expected = basis.score_inventory_item(item())
-    candidate = SimpleNamespace(uid=(2, 20), kind="module", quality="orange", grid_count=2,
-                                geometry="EquipmentGeometry_Hen2", sub_stats=(SimpleNamespace(
-                                    property_id="AtkAdd", value=12, percent=False),), main_stats=())
-    option = SimpleNamespace(character_id=1003, assignments=(SimpleNamespace(
-        uid=(2, 20), kind="module", score=expected, grid_count=2, geometry="EquipmentGeometry_Hen2"),))
-    context = SimpleNamespace(candidates=(candidate,), attributes=(SimpleNamespace(property_id="AtkAdd", scoring_name="攻击力"),))
-    updated = refresh_weighted_loadout_comparisons({1003: frozen}, context, (option,))[1003][0]
+    def plan(uid, score):
+        drive = {"uid": uid, "area": 2, "quality": "Gold", "shape_id": "H_2",
+                 "sub_stats": {"攻击力": 12}, "role_scores": {"测试": score}}
+        return {"测试": {"valid": True, "assigned_set_drives": [drive]}}
+
+    updated = refresh_legacy_slot_comparisons({"测试": frozen}, plan("nte-module-2-20", expected))["测试"][0]
     assert updated.diff["removed"][0]["score"] == expected
     assert updated.diff["added"][0]["score"] == expected
     assert updated.diff["baseline_plan_id"] == 8
     # Pure weight-score differences on an unchanged UID never become equipment swaps.
-    kept_assignment = SimpleNamespace(
-        uid=(1, 10), kind="module", score=expected, grid_count=2, geometry="EquipmentGeometry_Hen2")
-    unchanged = SimpleNamespace(character_id=1003, assignments=(kept_assignment,))
-    assert not refresh_weighted_loadout_comparisons({1003: frozen}, context, (unchanged,))[1003][0].diff["changed"]
+    unchanged = refresh_legacy_slot_comparisons({"测试": frozen}, plan("nte-module-1-10", expected + 1))
+    assert not unchanged["测试"][0].diff["changed"]

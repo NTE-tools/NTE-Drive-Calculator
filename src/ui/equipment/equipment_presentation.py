@@ -509,7 +509,16 @@ class EquipmentPresentation(EquipmentLoadoutComparisonPresentationMixin):
     def render(self, plan: dict) -> None:
         if self.result_card is None or self.result_content_layout is None:
             raise RuntimeError("allocation result widgets have not been bound")
-        self._render_results(plan)
+        # 整页角色卡组装完成再刷新，保留外层已暂停更新的状态。
+        card = self.result_card
+        enabled = card.updatesEnabled()
+        if enabled:
+            card.setUpdatesEnabled(False)
+        try:
+            self._render_results(plan)
+        finally:
+            if enabled:
+                card.setUpdatesEnabled(True)
 
     def equipment_card(self, *args, **kwargs):
         return self._equip_card(*args, **kwargs)

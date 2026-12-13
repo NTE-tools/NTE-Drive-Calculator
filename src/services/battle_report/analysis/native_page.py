@@ -173,16 +173,20 @@ class BattleNativePageService:
                 payload, input_digest=input_digest, files=frozen_identity,
                 engine_version=self._client.engine_version, dataset_version=self._client.dataset_version,
             )
-            if request.detail_level in {'overview', 'composition'}:
-                def detail_key(level):
-                    return page_cache_key(
-                        {**payload, 'detail_level': level}, input_digest=input_digest,
-                        files=frozen_identity, engine_version=self._client.engine_version,
-                        dataset_version=self._client.dataset_version,
-                    )
-                overview_key = detail_key('overview')
-                # 倾陷结果包含同范围概览，可复用为概览；反向和逐击结果均不复用。
-                raw = timed_call(timings, 'battle_page.cache_decode', self._page_cache.get, detail_key('composition'))
+            if request.detail_level == 'overview':
+                # 倾陷包含同范围概览；倾陷自身只按当前键查一次。
+                composition_key = page_cache_key(
+                    {**payload, 'detail_level': 'composition'}, input_digest=input_digest,
+                    files=frozen_identity, engine_version=self._client.engine_version,
+                    dataset_version=self._client.dataset_version,
+                )
+                raw = timed_call(timings, 'battle_page.cache_decode', self._page_cache.get, composition_key)
+            elif request.detail_level == 'composition':
+                overview_key = page_cache_key(
+                    {**payload, 'detail_level': 'overview'}, input_digest=input_digest,
+                    files=frozen_identity, engine_version=self._client.engine_version,
+                    dataset_version=self._client.dataset_version,
+                )
             if raw is None:
                 raw = timed_call(timings, 'battle_page.cache_decode', self._page_cache.get, cache_key)
             checkpoint()

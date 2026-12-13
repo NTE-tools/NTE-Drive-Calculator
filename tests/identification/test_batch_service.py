@@ -28,8 +28,8 @@ class Orchestrator:
     def _resolve_set_name(value):
         return "套装"
 
-    def solve_blueprints(self, roles, **kwargs):
-        return {role: [{"set_pieces": ["H_2"]}] for role in roles}
+    def solve_matching_blueprints(self, pairs, **kwargs):
+        return {pair: [{"set_pieces": ["H_2"]}] for pair in pairs}
 
 
 def request(items):

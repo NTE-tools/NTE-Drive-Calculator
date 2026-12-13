@@ -80,6 +80,67 @@ def test_failed_hud_disable_is_not_reported_as_closed(tmp_path):
     session.close()
 
 
+@pytest.mark.parametrize(("key", "enabled", "bad", "good", "other"), [
+    ("cooldown", False, 27, 26, "enemy_bars"),
+    ("cooldown", True, 26, 27, "enemy_bars"),
+    ("enemy_bars", False, 27, 25, "cooldown"),
+    ("enemy_bars", True, 25, 27, "cooldown"),
+    ("enemy_bars", True, 19, 27, "cooldown"),  # HP 位没有按设置生效
+])
+def test_hud_checks_each_receipt_and_rechecks_mismatched_options(tmp_path, key, enabled, bad, good, other):
+    from src.features.plugins.page import PluginsPage
+    service, session, core, _ = make_service(tmp_path)
+    call = core.call
+
+    def reply(method, params=None, **kwargs):
+        result = call(method, params, **kwargs)
+        return {**result, "options": mask} if method == "native.hud.configure" else result
+
+    core.call = reply
+    mask = bad
+    service.update(**{key: enabled, other: True})
+    service.observe(SimpleNamespace(game_running=True))
+    assert PluginsPage._status_presentation(service.status_for(key), enabled) == ("显示未确认", "warning")
+    assert service.status_for(other) == "运行中"
+
+    mask = good
+    service.apply_current()
+    assert service.status_for(key) == ("运行中" if enabled else "未启用")
+    assert [method for method, _ in core.calls].count("native.hud.configure") == 2
+    session.close()
+
+
+def test_hud_dps_priority_preserves_calc_switches_and_refreshes_ownership(tmp_path):
+    from src.features.plugins.page import PluginsPage
+    service, session, core, _ = make_service(tmp_path)
+    original = core.call
+    controller = "dps"
+
+    def reply(method, params=None, **kwargs):
+        result = original(method, params, **kwargs)
+        if method != "native.hud.configure":
+            return result
+        # DPS can explicitly close both displays while Calc wants cooldown.
+        return {**result, "controller": controller, "options": 0 if controller == "dps" else 25}
+
+    core.call = reply
+    service.update(cooldown=True)
+    service.observe(SimpleNamespace(game_running=True))
+    assert service.store.load().cooldown is True
+    assert service.store.load().enemy_bars is False
+    for name, checked in (("cooldown", True), ("enemy_bars", False)):
+        assert PluginsPage._status_presentation(service.status_for(name), checked) == ("由 DPS Toolkit 控制", "warning")
+
+    controller = "calc"
+    service.apply_current()
+    assert service.status_for("cooldown") == "运行中"
+    assert service.status_for("enemy_bars") == "未启用"
+    controller = "dps"
+    service.apply_current()
+    assert service.status_for("cooldown") == "由 DPS Toolkit 控制"
+    session.close()
+
+
 def test_global_preferences_and_independent_switches(tmp_path):
     service, _, _, _ = make_service(tmp_path)
     service.update(cooldown=True, enemy_bars=True, hp=False)

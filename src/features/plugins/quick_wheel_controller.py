@@ -189,6 +189,8 @@ class QuickWheelController(QObject):
                 self._timer.stop()
         elif not self.enabled or self._closing:
             self._needs_disable = True
+        elif result.get('controller') == 'dps':
+            self.status = '由 DPS Toolkit 控制'
         else:
             wooden = result.get('wooden', {})
             self.owned_count = wooden.get('ownedCount', 0)

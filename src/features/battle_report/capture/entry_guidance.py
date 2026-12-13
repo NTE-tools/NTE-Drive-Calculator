@@ -1,6 +1,34 @@
 # 为实时战报入口区分工作模式引导与真实连接故障。
 from __future__ import annotations
 
+from PySide6.QtCore import QSize
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout
+
+from src.app.window_geometry import fit_dialog_to_available_screen
+from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
+
+
+def show_battle_in_use(controller) -> None:
+    catalog = resolve_text_catalog(getattr(controller, "text_catalog", None))
+    dialog = QDialog(controller._dialog_parent)
+    dialog.setWindowTitle(catalog.render("battle.capture.busy.title"))
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(22, 20, 22, 16)
+    layout.setSpacing(18)
+    detail = plain_label(catalog.render("battle.capture.busy.detail"), dialog)
+    detail.setWordWrap(True)
+    layout.addWidget(detail)
+    actions = QHBoxLayout()
+    actions.addStretch()
+    dismiss = TextActionButton(catalog.render("common.close"), dialog)
+    dismiss.clicked.connect(dialog.accept)
+    actions.addWidget(dismiss)
+    layout.addLayout(actions)
+    fit_dialog_to_available_screen(dialog, QSize(430, 155))
+    dialog.exec()
+    dialog.deleteLater()
+
+
 CONNECTION_ERROR_CODES = frozenset({
     "NPCAP_NOT_FOUND", "GAME_PROCESS_NOT_FOUND", "CAPTURE_DEVICE_NOT_FOUND",
     "CAPTURE_START_FAILED", "CAPTURE_FAILED", "PROTOCOL_VERSION_MISMATCH", "HANDSHAKE_REQUIRED",

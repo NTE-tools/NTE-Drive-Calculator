@@ -581,5 +581,55 @@ class WarehouseStateManagementTests(unittest.TestCase):
         self.assertEqual(("finish", sync.guards[0][3], 90.0), sync.guards[1])
 
 
+def test_saved_snapshot_confirms_without_notification(tmp_path):
+    from src.services.inventory.management.warehouse_state_management import WarehouseStateManagementService
+    from src.storage.sqlite.user_data_dao import UserDataDao
+    from tests.storage.test_user_data_inventory_dao import item, snapshot
+
+    path = tmp_path / "account.sqlite3"
+    row = item(11, 1)
+    with UserDataDao(path, account_id="fixture") as dao:
+        before = dao.import_inventory_snapshot(snapshot(1, [row]))
+        saved = dao.import_inventory_snapshot(snapshot(2, [dict(row, discarded=True)]))
+
+    calls = []
+
+    def wait_for_snapshot(*, after_snapshot_id, timeout):
+        calls.append(after_snapshot_id)
+        raise TimeoutError("notification not published yet")
+
+    service = WarehouseStateManagementService(path, SimpleNamespace(wait_for_snapshot=wait_for_snapshot))
+    changes = ({"equipment": {"slot": 1, "serial": 11}, "target_state": "discarded"},)
+
+    assert service._wait_for_confirmation(before, changes, timeout=1, progress_callback=None) == (saved, True, None)
+    assert calls == [before]
+    assert service._wait_for_confirmation(before, changes, timeout=0, progress_callback=None) == (saved, True, None)
+    assert calls == [before]
+
+
+def test_saved_snapshot_does_not_confirm_mismatches_or_visual_data(tmp_path):
+    from src.services.inventory.management.warehouse_state_management import WarehouseStateManagementService
+    from src.storage.sqlite.user_data_dao import UserDataDao
+    from tests.storage.test_user_data_inventory_dao import item, snapshot
+
+    path = tmp_path / "account.sqlite3"
+    with UserDataDao(path, account_id="fixture") as dao:
+        row = item(11, 1)
+        before = dao.import_inventory_snapshot(snapshot(1, [row]))
+        saved = dao.import_inventory_snapshot(snapshot(2, [row]))
+
+    service = WarehouseStateManagementService(path, SimpleNamespace())
+    changes = ({"equipment": {"slot": 1, "serial": 11}, "target_state": "discarded"},)
+    latest, verified, detail = service._wait_for_confirmation(before, changes, timeout=0, progress_callback=None)
+    assert latest == saved and not verified
+    assert "1 件状态尚未确认" in detail
+
+    with UserDataDao(path) as dao:
+        dao.import_inventory_snapshot(snapshot(3, [dict(row, discarded=True)]), source="vision")
+    latest, verified, detail = service._wait_for_confirmation(saved, changes, timeout=0, progress_callback=None)
+    assert latest is None and not verified
+    assert "未在限定时间" in detail and "nte-core" not in detail
+
+
 if __name__ == "__main__":
     unittest.main()

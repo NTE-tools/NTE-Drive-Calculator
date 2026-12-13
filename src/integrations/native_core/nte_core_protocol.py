@@ -142,6 +142,22 @@ def is_mods_plugin_unavailable_error(error: object) -> bool:
     )
 
 
+def hud_receipt_matches(options: dict[str, bool], result: dict) -> dict[str, bool]:
+    """分别确认回执中的两个 HUD；V6 不回显旧就绪位，敌人栏关闭时不核对子选项。"""
+    mask = result.get("options")
+    if type(mask) is not int or not 0 <= mask <= 31 or any(
+        type(result.get(key)) is not bool for key in ("installed", "rejected")
+    ):
+        return {"cooldown": False, "enemy_bars": False}
+    enemy = options["enemy_bars"]
+    return {
+        "cooldown": bool(mask & 1) == options["cooldown"],
+        "enemy_bars": bool(mask & 2) == enemy and (not enemy or (
+            bool(mask & 8) == options["hp"] and bool(mask & 16) == options["unbalance"]
+        )),
+    }
+
+
 def is_mods_plugin_busy_error(error: object) -> bool:
     return nte_core_error_has_domain_code(error, MODS_PLUGIN_BUSY_CODES)
 

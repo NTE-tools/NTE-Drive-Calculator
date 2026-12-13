@@ -467,7 +467,7 @@ def _optimize_saved_equipment(
         else (
         localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.equipment.optimization.plan_optimizer.optimize_saved_equipment.f51ff334d', '当前直伤收益：{current_margin}%（候选按直伤收益排序）', current_margin=f'{current_margin:+.2f}')
         if rank_by_damage and current_margin is not None
-        else "候选按当前词条配装权重评分排序"
+        else "候选按当前装备权重评分排序"
         )
     )
     summary = plain_label(

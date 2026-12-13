@@ -287,7 +287,6 @@ Rust 迁移须有小输入等价与完整调用链证据，不能只检查“请
 | 鉴定、仓库快捷鉴定、弃置锁定评分 | 公共 ScoringEngine → `equipment_scoring_v1`，各入口共用匹配上下文 | 基础评分/评级已迁入 Rust，批量化避免逐件进程；套装匹配和基础分语义不变 |
 | 角色页边际、装备收益与替换 | 冻结有效面板 → `RoleDamageCalculator` → 正式 analysis `direct_damage_v1` | 连续未取整乘区已批量接入；Python 仅投影候选、比值和展示。静态构建/离线差分保留纯值参考，与逐击取整协议独立；进程与能力边界见 [分析组件](../integrations.md#11-nte-analysis-core) |
 | 养成材料与体力 | `src/services/progression/planner_service.py` → `src/domain/progression/materials.py`、`src/services/progression/stamina_planner.py` | 仍有 Python 材料分配/换算算法；不是本轮两种伤害策略的一部分，不在本轮改动 |
-| 存量独立加权分配入口 | `src/features/weighted_allocation/runner.py` → `solve_allocation_context` → `src/services/allocation/execution/legacy_adapter.py` → `AllocationKernel` / `DispatcherEngine` | 存在 Python 求解路径；本轮引用搜索未发现主 UI 直接调用该 runner，不能称为主计算页回退，也不能未经动态入口/测试核查就删除 |
 
 当前正式轴链在冻结队伍与固定 A 后验证完整 S，先于 B0；低层选择器保留记录选择职责，不单凭“出现过的伤害角色”证明 T。
 审计中的“仍为 Python”只适用于明确列出的其他功能/旧独立调用，不再据旧入口推断当前伤害主链。

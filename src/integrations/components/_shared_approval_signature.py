@@ -1,4 +1,4 @@
-# 使用 Calc 共用套发布者公钥核验兼容证明，独立于逐插件签名。
+# 仅供 Calc 专用组件的发布者签名核验。
 from __future__ import annotations
 
 import ctypes
@@ -7,14 +7,12 @@ import hashlib
 import sys
 
 
-APPROVAL_SCHEMA = 'nte.shared-component-approval/1'
-MANIFEST_SCHEMA = 'nte.shared-component-approval/2'
 MAX_APPROVAL_PAYLOAD = 64 * 1024
 APPROVAL_SIGNATURE_BYTES = 384
 _SYSTEM32 = 0x00000800  # LOAD_LIBRARY_SEARCH_SYSTEM32
 _PKCS1 = 0x00000002  # BCRYPT_PAD_PKCS1
 
-# 与 UETools 的 calc_shared_v6_publisher_key.h 同一公钥；不改变旧插件或市场验签。
+# 与 UETools 的 calc_shared_v6_publisher_key.h 同一公钥；不参与共用记录或市场验签。
 _CALC_PUBLISHER_KEY = bytes.fromhex(
     '52534131000c000003000000800100000000000000000000010001c6fb8f7b5d0728647a40107f4b723c'
     '895ce602fde1ad93130b7db64c531cc868a9d994cf65961316b3660ca2f39b479d110ac5c3d0f9bc9157'
@@ -68,16 +66,6 @@ def _cng_verify(digest: bytes, signature: bytes) -> bool:
             bcrypt.BCryptDestroyKey(key)
     finally:
         bcrypt.BCryptCloseAlgorithmProvider(provider, 0)
-
-
-def verify_approval_signature(payload: bytes, signature: bytes) -> bool:
-    """只认证原始字节和旧证明用途，不改变旧签名口径。"""
-    return _verify_publisher_signature(APPROVAL_SCHEMA, payload, signature)
-
-
-def verify_manifest_signature(payload: bytes, signature: bytes) -> bool:
-    """清单签名使用独立用途前缀，旧审批和插件签名不能跨用途使用。"""
-    return _verify_publisher_signature(MANIFEST_SCHEMA, payload, signature)
 
 
 def _verify_publisher_signature(schema: str, payload: bytes, signature: bytes) -> bool:

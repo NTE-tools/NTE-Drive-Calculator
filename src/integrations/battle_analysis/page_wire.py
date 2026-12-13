@@ -25,14 +25,25 @@ def _dataclass_fields(cls):
 
 def decode(value: object, annotation: Any):
     """Read known fields from extensible objects; missing values never become zero."""
-    origin, args = get_origin(annotation), get_args(annotation)
     if annotation is Any:
         return value
     if annotation is type(None):
         if value is None:
             return None
         raise NativeAnalysisError('分析核心未知值格式无效')
+    if annotation is float:
+        if type(value) in (int, float) and math.isfinite(value):
+            return float(value)
+        raise NativeAnalysisError('分析核心数值无效')
+    if annotation is str or annotation is int or annotation is bool:
+        if type(value) is annotation:
+            return value
+        raise NativeAnalysisError('分析核心字段类型无效')
+    # 逐击明细的标量无需反复解析 typing；可空字段直接接受明确的空值。
+    origin, args = get_origin(annotation), get_args(annotation)
     if origin in (UnionType, Union):
+        if value is None and type(None) in args:
+            return None
         for member in args:
             try:
                 return decode(value, member)
@@ -43,14 +54,6 @@ def decode(value: object, annotation: Any):
         if value in args:
             return value
         raise NativeAnalysisError('分析核心状态值无效')
-    if annotation is float:
-        if type(value) in (int, float) and math.isfinite(value):
-            return float(value)
-        raise NativeAnalysisError('分析核心数值无效')
-    if annotation in (str, int, bool):
-        if type(value) is annotation:
-            return value
-        raise NativeAnalysisError('分析核心字段类型无效')
     if origin is tuple:
         if not isinstance(value, list):
             raise NativeAnalysisError('分析核心列表格式无效')

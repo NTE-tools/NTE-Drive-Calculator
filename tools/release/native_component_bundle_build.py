@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path, PurePosixPath
 
+from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME, CALC_PRIVATE_MANIFEST_ROLE
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.native_plugin_bundle import (
     native_upgrade_predecessors, native_upgrade_predecessor_sets, native_deployment_paths,
@@ -38,6 +39,8 @@ NATIVE_DISTRIBUTION_FILES = {
     **NATIVE_PROGRAMS,
     **HOT_NATIVE_PROGRAMS,
     "third_party/native-capture/capture/.nte-shared-market.json": NATIVE_PAYLOAD_DIRECTORY + "/.nte-shared-market.json",
+    "third_party/native-capture/capture/" + CALC_PRIVATE_MANIFEST_NAME:
+        NATIVE_PAYLOAD_DIRECTORY + "/" + CALC_PRIVATE_MANIFEST_NAME,
 }
 NATIVE_NOTICES = frozenset({
     "capture/LICENSE.txt", "capture/SOURCE.md", "capture/Detours-LICENSE.md",
@@ -85,6 +88,10 @@ def _validate_native_contract(payload: dict) -> None:
     native_upgrade_predecessors(payload)
     native_upgrade_predecessor_sets(payload)
     files, roles = payload["files"], payload["roles"]
+    if CALC_PRIVATE_MANIFEST_ROLE in roles and any(
+        PurePosixPath(path).name in {"NTE_PluginHUD.dll.sig", "NTE_PluginPerformance.dll.sig"} for path in files
+    ):
+        raise ValueError("Calc private delivery still includes legacy signatures")  # ui-text: internal
     if payload.get("development_profile") or any(role.startswith("mcp_") for role in roles):
         raise ValueError("私人开发组件不能进入普通发行安装包；请使用私人开发源码工作区。")
     mandatory = {"third_party/native-capture/" + name for name in NATIVE_NOTICES}

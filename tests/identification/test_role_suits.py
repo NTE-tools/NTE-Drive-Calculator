@@ -25,19 +25,22 @@ class Catalog:
     def _resolve_set_name(self, name):
         return name
 
-    def solve_blueprints(self, roles, *, custom_sets, cancel_check=None):
-        role = roles[0]
-        name = custom_sets[role]
-        self.calls.append((role, name))
-        return {role: [] if name == "无解套装" else [{
-            "set_pieces": ["H_2" if name == "默认套装" else "V_2"], "extra_pieces": ["H_3"]}]}
+    def solve_matching_blueprints(self, pairs, *, cancel_check=None):
+        self.calls.append(tuple(pairs))
+        return {
+            (role, name): [] if name == "无解套装" else [{
+                "set_pieces": ["H_2" if name == "默认套装" else "V_2"], "extra_pieces": ["H_3"],
+            }]
+            for role, name in pairs
+        }
+
 
 
 def test_extra_suit_matching_is_shared_deduplicated_and_does_not_mutate_role():
     catalog = Catalog()
     before = deepcopy(catalog.roles_db)
     context = build_equipment_match_context(catalog, {"version": 1, "extra_suits": {"1001": ["A", "B", "B"]}})
-    assert len(catalog.calls) == 2
+    assert catalog.calls == [(("测试角色", "默认套装"), ("测试角色", "额外套装"))]
     scoring = ScoringEngine("config", roles_db=catalog.roles_db)
     service = EquipmentIdentificationService(catalog, context, scoring)
     tape = Tape(uid="tape", quality="Gold", area=15, suit_id="B", set_name="额外套装",
@@ -378,3 +381,14 @@ def test_bad_scores_are_not_zero_and_evaluation_failure_does_not_block_independe
     assert result.state_changes[0]["target_state"] == "locked"
     assert result.filter_summary["post_action_incomplete_count"] == 1
     assert result.matching_errors
+
+def test_blueprint_batch_failure_does_not_retry_or_claim_no_layout():
+    class FailedBatch(Catalog):
+        def solve_matching_blueprints(self, pairs, *, cancel_check=None):
+            self.calls.append(tuple(pairs))
+            raise RuntimeError("fixture batch failure")
+    catalog = FailedBatch()
+    context = build_equipment_match_context(catalog, {"version": 1, "extra_suits": {"1001": ["B"]}})
+    assert len(catalog.calls) == 1
+    assert not context.matches and not context.unavailable
+    assert {suit for _, suit, _ in context.errors} == {"A", "B"}

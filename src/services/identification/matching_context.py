@@ -13,7 +13,7 @@ from src.services.identification.matching_settings import (
 
 
 def build_equipment_match_context(orchestrator, settings=None, *, cancel_check=None, role_names=None,
-                                  batch_defaults=False, text_catalog=None):
+                                  text_catalog=None):
     settings = normalize_matching_settings(settings)
     projected, missing_characters = project_matching_settings(
         orchestrator.roles_db, settings, getattr(orchestrator, "static_database_path", None))
@@ -21,17 +21,7 @@ def build_equipment_match_context(orchestrator, settings=None, *, cancel_check=N
     sets = orchestrator.sets_db
     # 目录中的名称只用来调用已有图纸适配器，保存与匹配均以正式套装 ID 为准。
     names_by_id = {str(row["suit_id"]): name for name, row in sets.items() if row.get("suit_id")}
-    if batch_defaults:
-        # 原生进程按请求退出；先批量准备实际参与的默认套装，避免逐角色反复启动和验组件。
-        # 异常／预算截断直接交给本次任务处理，不把失败重试成另一份局部输入。
-        defaults = [role for role, data in orchestrator.roles_db.items()
-                    if (role_names is None or role in role_names)
-                    and type(data.get("character_id")) is int
-                    and data["character_id"] > 0
-                    and (default_id := suit_id_for_target(data.get("default_set"), sets)) in names_by_id
-                    and default_id in effective_matching_suits(projected, data["character_id"], default_id)]
-        if defaults:
-            orchestrator.solve_blueprints(defaults, cancel_check=cancel_check)
+    pairs = []
     for role, data in orchestrator.roles_db.items():
         if role_names is not None and role not in role_names:
             continue
@@ -50,26 +40,36 @@ def build_equipment_match_context(orchestrator, settings=None, *, cancel_check=N
                     text_catalog, "identification.matching_context.error.suit_data_missing",
                     "套装资料缺失")))
                 continue
-            name = names_by_id[suit_id]
-            try:
-                blueprints = orchestrator.solve_blueprints(
-                    [role], custom_sets={role: name}, cancel_check=cancel_check).get(role, [])
-            except CancelledError:
-                raise
-            except (ValueError, KeyError, RuntimeError):
-                errors.append((role, suit_id, localized_text(
-                    text_catalog, "identification.matching_context.error.blueprint_failed",
-                    "图纸准备失败")))
-                continue
-            if not blueprints:
-                unavailable.append((role, suit_id, localized_text(
-                    text_catalog, "identification.matching_context.unavailable.no_blueprint",
-                    "没有合法图纸")))
-                continue
-            matches.append(RoleSuitMatch(
-                role, character_id, suit_id, name, suit_id == default_id,
-                frozenset(shape for bp in blueprints for shape in bp.get("set_pieces", ())),
-                frozenset(shape for bp in blueprints for shape in bp.get("extra_pieces", ())),
-            ))
+            pairs.append((role, character_id, suit_id, names_by_id[suit_id], suit_id == default_id))
+    if cancel_check and cancel_check():
+        raise CancelledError("角色匹配套装准备已取消")
+    try:
+        batch = orchestrator.solve_matching_blueprints(
+            [(role, name) for role, _, _, name, _ in pairs], cancel_check=cancel_check,
+        ) if pairs else {}
+    except CancelledError:
+        raise
+    except (ValueError, KeyError, RuntimeError):
+        # 原生批次失败不重发成单角色，也不把不完整结果误报为没有图纸。
+        batch = {}
+    for role, character_id, suit_id, name, is_default in pairs:
+        if cancel_check and cancel_check():
+            raise CancelledError("角色匹配套装准备已取消")
+        blueprints = batch.get((role, name))
+        if blueprints is None:
+            errors.append((role, suit_id, localized_text(
+                text_catalog, "identification.matching_context.error.blueprint_failed",
+                "图纸准备失败")))
+            continue
+        if not blueprints:
+            unavailable.append((role, suit_id, localized_text(
+                text_catalog, "identification.matching_context.unavailable.no_blueprint",
+                "没有合法图纸")))
+            continue
+        matches.append(RoleSuitMatch(
+            role, character_id, suit_id, name, is_default,
+            frozenset(shape for bp in blueprints for shape in bp.get("set_pieces", ())),
+            frozenset(shape for bp in blueprints for shape in bp.get("extra_pieces", ())),
+        ))
     return EquipmentMatchContext(tuple(matches), tuple(unavailable), tuple(errors),
                                  matching_settings_identity(settings), missing_characters)

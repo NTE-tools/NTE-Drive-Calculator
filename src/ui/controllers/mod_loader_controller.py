@@ -7,6 +7,7 @@ from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from typing import Any
 
 from PySide6.QtWidgets import QMessageBox
+from shiboken6 import isValid
 
 from src.integrations.components.environment import (
     EquipmentPluginDeploymentError,
@@ -44,7 +45,16 @@ def equipment_plugin_loading_method_changed(window: Any, _index: int) -> None:
 
 def activate_equipment_plugin_loading_method(window: Any) -> None:
     if selected_plugin_loading_method(window) == "loader":
-        window._start_equipment_mod_loader()
+        # 系统启动调用可能派发嵌套窗口消息，避免主线程再次进入同一次启动。
+        button = window._equipment_plugin_primary_button
+        if not button.isEnabled():
+            return
+        button.setEnabled(False)
+        try:
+            window._start_equipment_mod_loader()
+        finally:
+            if isValid(button):
+                button.setEnabled(True)
     else:
         window._deploy_equipment_plugin()
 

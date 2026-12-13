@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import ctypes
 from ctypes import wintypes
 import os
@@ -78,6 +79,36 @@ def native_game_pid() -> int | None:
     """Resolve the game without requiring the replaceable capture plugin's pipe."""
     identity = _native_game_identity()
     return identity[0] if identity is not None else None
+
+
+class NativeBattleInUse(RuntimeError):
+    """本场游戏已有工具先取得战报采集权，不是连接错误。"""
+
+
+def reserve_native_battle() -> ExitStack:
+    """与 Toolkit 共同使用同一游戏的存在标记，不等待、不抢占，进程退出自动释放。"""
+    release = ExitStack()
+    pid = native_game_pid()
+    if pid is None:
+        return release  # 未启动游戏的提示沿用原来的连接流程。
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateMutexExW
+    create.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD]
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
+    # 只用对象存在性，不取得线程所有权；申请和收尾可在不同线程执行。
+    ctypes.set_last_error(0)
+    handle = create(None, rf"Local\NTE.BattleCapture.v1.{pid}", 0, 0x00100000)  # SYNCHRONIZE
+    error = ctypes.get_last_error()
+    if not handle:
+        raise ctypes.WinError(error)
+    if error == 183:  # ERROR_ALREADY_EXISTS
+        close(handle)
+        raise NativeBattleInUse()
+    release.callback(close, handle)
+    return release
 
 
 def native_capture_game_pid() -> int | None:

@@ -5,6 +5,13 @@ from src.services.components.upgrade_guide import UpgradeEvidence
 from tests.work_modes.test_controller import controller, qt_app  # noqa: F401 - 复用同一离屏控制器契约夹具。
 
 
+def test_signed_version_update_goes_directly_to_existing_deploy_step(controller):
+    c, _window, _policy, _events, _popups, _probe = controller
+    c._upgrade_flow_active = False
+    c._upgrade_evidence = UpgradeEvidence("signed_version_update", "", "", "native-capture")
+    assert c._upgrade_stage() == "deploy"
+
+
 def test_upgrade_cleanup_continues_to_mode_step_after_result(controller, qt_app):
     c, _window, policy, _events, _popups, _probe = controller
     c._upgrade_flow_active = True

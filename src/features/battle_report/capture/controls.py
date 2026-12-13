@@ -6,6 +6,7 @@ from __future__ import annotations
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from time import monotonic
 from concurrent.futures import CancelledError
+from contextlib import ExitStack
 
 from PySide6.QtWidgets import QMessageBox
 
@@ -15,7 +16,10 @@ from src.observability import OperationContext
 from src.services.battle_report.capture.service import BattleCaptureService
 from src.services.battle_report.persistence import BattleReportPersistenceDependencies
 from src.features.battle_report.capture.comparison import ComparisonCapture
-from src.features.battle_report.capture.entry_guidance import capture_entry_allowed, capture_unavailable
+from src.features.battle_report.capture.entry_guidance import (
+    capture_entry_allowed, capture_unavailable, show_battle_in_use,
+)
+from src.integrations.game_runtime.native_capture_process import NativeBattleInUse, reserve_native_battle
 from src.integrations.native_core.nte_core_protocol import NteCoreError
 from src.integrations.analysis_core.nte_analysis_core import NativeAnalysisError
 
@@ -61,6 +65,22 @@ class BattleCaptureControlsMixin:
         if compare and self._comparison_client_factory is None:
             capture_unavailable(self, "未配置抓包对照入口，请检查组件与连接。")
             return
+        # 在暂停背包同步、清空页面和切换令牌之前，先取得本场游戏的采集权。
+        try:
+            reservation = reserve_native_battle() if source == "native" else ExitStack()
+        except NativeBattleInUse:
+            if not continue_after_scene:
+                show_battle_in_use(self)
+            return
+        except (NteCoreError, OSError) as error:
+            capture_unavailable(self, str(error))
+            return
+        with reservation:
+            self._start_reserved(source, compare, preserve_inventory_pause, continue_after_scene, reservation)
+
+    def _start_reserved(self, source, compare, preserve_inventory_pause, continue_after_scene, reservation):
+        policy = self._work_mode_service
+        capability = self._capture_guidance_capability
         self._invalidate_analysis_loading()
         self._operation_token += 1
         token = self._operation_token
@@ -144,6 +164,7 @@ class BattleCaptureControlsMixin:
 
         service = BattleCaptureService(
             client_factory=create_client,
+            reservation=reservation,
             operation_guard=policy.require,
             operation_context=operation,
             device_name=configured_device or None,

@@ -8,7 +8,7 @@ from time import monotonic
 from typing import Any, Callable
 
 from src.integrations.native_core.nte_core import NteCoreClient
-from src.integrations.native_core.nte_core_protocol import NteCoreError, NteCoreRpcError, NteCoreTimeoutError, NteCoreProtocolError
+from src.integrations.native_core.nte_core_protocol import NteCoreError, NteCoreRpcError, NteCoreTimeoutError, NteCoreProtocolError, hud_receipt_matches
 from src.integrations.native_core.snapshots.native_inventory_snapshot import NativeSnapshotPending, read_native_projection
 from src.integrations.native_core.snapshots.native_snapshot_baseline import NativeSnapshotBaseline
 from src.integrations.native_core.snapshots.native_raw_snapshot import read_native_raw_domain
@@ -353,45 +353,53 @@ class NativeGameSession:
             if self._inventory_lease is lease:
                 self._inventory_lease = None
 
-    def battle_client(self, *, check: Callable[[], None] | None = None) -> NativeBattleLease:
+    @contextmanager
+    def _battle_handoff(self, check, *, lease=None):
+        # 拿租约和冻结输入后派发启动，均须让在途检测在当前 RPC 结束后让路。
         with self._lock:
-            if check is not None:
-                check()
-            self._guard("native_battle")
-            if self._lease is not None or self._battle_requested.is_set():
+            check()
+            if self._lease is not lease or self._battle_requested.is_set():
                 raise RuntimeError("已有原生战报占用此会话。")
-            context = self._current_context()
             self._battle_requested.set()
         acquired = False
         deadline = monotonic() + NATIVE_BATTLE_HANDOFF_TIMEOUT_SECONDS
         try:
             while True:
-                if check is not None:
-                    check()
-                self._guard("native_battle")
-                if self._close_requested.is_set() or context != self._current_context():
-                    raise RuntimeError("战报启动已取消或账号上下文已改变。")
+                check()
                 remaining = deadline - monotonic()
                 if remaining <= 0:
                     raise RuntimeError("原生刷新未能及时收尾，未开始战报，请稍后重试。")
                 if self._snapshot_lock.acquire(timeout=min(0.1, remaining)):
                     acquired = True
                     break
-            # 原快照 owner 已完成取消及 Core 收尾，再移交给战报租约。
-            with self._lock:
-                if check is not None:
-                    check()
-                self._guard("native_battle")
-                if self._close_requested.is_set() or context != self._current_context():
-                    raise RuntimeError("战报启动已取消或账号上下文已改变。")
-                client = self._connect()
-                self._guard("native_battle")
-                self._lease = NativeBattleLease(self, client, check=check)
-                return self._lease
+            if lease is not None:
+                # 派发阶段由已有租约和快照锁隔离；新检测排队等回执，不报告取消。
+                self._battle_requested.clear()
+                check()
+            yield
         finally:
-            self._battle_requested.clear()
+            if not acquired or lease is None:
+                self._battle_requested.clear()
             if acquired:
                 self._snapshot_lock.release()
+
+    def battle_client(self, *, check: Callable[[], None] | None = None) -> NativeBattleLease:
+        context = self._current_context()
+
+        def check_start():
+            if check is not None:
+                check()
+            self._guard("native_battle")
+            if self._close_requested.is_set() or context != self._current_context():
+                raise RuntimeError("战报启动已取消或账号上下文已改变。")
+
+        with self._battle_handoff(check_start), self._lock:
+            check_start()
+            previous = self._client
+            client = self._connect()
+            self._guard("native_battle")
+            self._lease = NativeBattleLease(self, client, check=check, owns_connection=client is not previous)
+            return self._lease
 
     def equipment_status(self, client, *, timeout: float = 2.0):
         self._check_projection(client)
@@ -453,7 +461,9 @@ class NativeGameSession:
             cached = self._hud_applied
             if cached is not None and cached[0] is client and cached[1] == options:
                 result = cached[2]
-                if result.get("installed") or result.get("rejected") or not (options["cooldown"] or options["enemy_bars"]):
+                # 共享 V6 的控制方可在原连接中变化，旧回执不能证明仍由 Calc 控制。
+                if "controller" not in result and all(hud_receipt_matches(options, result).values()) and (
+                        result["installed"] or result["rejected"] or not enabled):
                     return result
             result = client.call("native.hud.configure", options, timeout=2.0)
             self._hud_applied = (client, dict(options), result)
@@ -471,12 +481,14 @@ class NativeGameSession:
             if self._lease is None:
                 self._finish_close()
 
-    def close_if_idle(self) -> bool:
+    def close_if_idle(self, *, expected_client: NteCoreClient | None = None) -> bool:
         """仅释放确实空闲的连接，成功或未知的性能请求仍占用 owner。"""
         if not self._snapshot_lock.acquire(blocking=False):
             return False
         try:
             with self._lock:
+                if expected_client is not None and self._client is not expected_client:
+                    return False
                 if (self._client is None or self._lease is not None or self._inventory_lease is not None
                         or self._refresh_active is not None or self._battle_requested.is_set() or self._quick_wheel_active or self._performance_active or self._performance_owner is not None or self._performance_trace_active):
                     return False
@@ -542,8 +554,11 @@ class NativeBattleLease:
     """An existing battle can drain final reads after mode revocation."""
     native_capture = True
 
-    def __init__(self, owner: NativeGameSession, client: NteCoreClient, *, check=None) -> None:
+    def __init__(self, owner: NativeGameSession, client: NteCoreClient, *, check=None, owns_connection: bool) -> None:
         self._owner, self._client = owner, client
+        self._owns_connection = owns_connection
+        self._start_dispatched = False
+        self.start_wait_ms = self.start_rpc_ms = None
         self._external_check = check
         self._released = False
         self._aborted = False
@@ -606,7 +621,17 @@ class NativeBattleLease:
         self._scope_snapshots.clear()
         from src.services.battle_report.inputs.preparation import NativeBattlePreparation
         self._preparation = NativeBattlePreparation()
-        result = self._client.start_capture(**kwargs)
+        # 启动和后台检测共用现有快照锁，等待时复核取消和账号；不持有会话锁等待 RPC。
+        self.start_wait_ms = self.start_rpc_ms = None
+        waiting = monotonic()
+        with self._owner._battle_handoff(lambda: self._check(new_work=True), lease=self):
+            self._start_dispatched = True
+            started = monotonic()
+            self.start_wait_ms = round((started - waiting) * 1000, 2)
+            try:
+                result = self._client.start_capture(**kwargs)
+            finally:
+                self.start_rpc_ms = round((monotonic() - started) * 1000, 2)
         # 正常停止不复用 UI 启动 token 撤销已接受逐击；快照仍复核停止、账号与模式。
         self._external_check = None
         return result
@@ -762,3 +787,6 @@ class NativeBattleLease:
             self._handlers.clear()
         finally:
             self._owner._release_battle(self)
+            # 空租约或借用同步连接只归还租约；真正派发过启动的独占连接才检查空闲回收。
+            if self._owns_connection and self._start_dispatched:
+                self._owner.close_if_idle(expected_client=self._client)

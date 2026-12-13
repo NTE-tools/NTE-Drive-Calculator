@@ -1,5 +1,5 @@
-# 验证不可变上下文的本地图纸 Top-K 与 UID 唯一分配。
-"""Regression tests for pure Context puzzle Top-K and UID-disjoint allocation."""
+# 验证仓库方案见证所用的冻结分配适配、图纸和 UID 唯一性。
+"""Regression tests for shared frozen allocation inputs and UID-disjoint allocation."""
 
 from __future__ import annotations
 
@@ -7,12 +7,12 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from src.services.allocation.inputs.context_builder import read_allocation_scoring_rules
 from unittest.mock import patch
 
 from src.domain.allocation.inputs import AllocationCandidate, AllocationContext, AllocationRolePreference, BlueprintCell, InventorySnapshotReference, OfficialAttribute, OfficialShape, OfficialShapeCell, OfficialStat, PropertyLimit, RoleEquipmentConstraints, StaticDatasetReference, SuitConstraint
 from src.services.allocation.inputs.context_builder import build_allocation_context
-from src.services.allocation.execution.allocation_solver import solve_allocation_context
 from src.services.allocation.execution.legacy_adapter import legacy_items, legacy_shapes, run_legacy_allocation
 from src.storage.sqlite.static_game_data_dao import STATIC_DATABASE_ENV, StaticGameDataDao
 from src.storage.sqlite.user_data_dao import UserDataDao
@@ -62,7 +62,7 @@ def fixture_context(roles: tuple[AllocationRolePreference, ...], candidates: tup
     return AllocationContext(
         account_id="solver-test", static_dataset=StaticDatasetReference(10, "fixture", 1, "now"),
         snapshot=InventorySnapshotReference(7, "nte_core", 1, 1, 1, "now", len(candidates), len(candidates)),
-        profile_id=3, profile_version=2, allocation_strategy=strategy, solver_version="weighted-solver-v1",
+        profile_id=3, profile_version=2, allocation_strategy=strategy, solver_version="fixture-solver-v1",
         roles=roles, candidates=candidates, shapes=fixture_shapes(), suits=suits,
         attributes=(OfficialAttribute("Main", "Main"), OfficialAttribute("Score", "Score"),
                     OfficialAttribute("A", "A"), OfficialAttribute("B", "B"),
@@ -86,6 +86,29 @@ def complete_role_candidates(role_id: int, weight_id: str, *, shape_a_score: flo
 TEST_SCORING_RULES = read_allocation_scoring_rules(Path(__file__).resolve().parents[2] / "config/stats.json")
 
 
+def selected_options(run):
+    """Project the real adapter's selected items for assertions, without re-solving."""
+    selected = []
+    for character_id, role_key in run.role_keys:
+        plan = run.plans[role_key]
+        if not plan["valid"]:
+            continue
+        items = (plan.get("assigned_tape"), *plan.get("assigned_set_drives", ()),
+                 *plan.get("assigned_extra_drives", ()))
+        assignments = tuple(
+            SimpleNamespace(uid=candidate.uid, item_id=candidate.item_id, kind=candidate.kind,
+                            suit_id=candidate.suit_id, score=item.role_scores[role_key])
+            for item in items if item is not None
+            for candidate in (run.candidates_by_legacy_uid[item.uid],)
+        )
+        selected.append(SimpleNamespace(
+            character_id=character_id, assignments=assignments,
+            used_uids={item.uid for item in assignments}, score=plan["score"],
+            missing_core_reason=plan.get("missing_core_reason"),
+        ))
+    return selected
+
+
 class AllocationSolverTests(unittest.TestCase):
     def test_context_projection_reuses_old_percent_units_and_type_three_label(self) -> None:
         role = fixture_role(1, weight_id="Score")
@@ -106,23 +129,6 @@ class AllocationSolverTests(unittest.TestCase):
         self.assertEqual(10.0, items[0].sub_stats["暴击率%"])
         self.assertEqual("Type-3", legacy_shapes(context)["ShapeA"].label)
 
-    def test_role_priority_top_one_matches_existing_dispatcher(self) -> None:
-        role = fixture_role(1, weight_id="Score")
-        frozen_candidates = complete_role_candidates(1, "Score", shape_a_score=3.0)
-        context = fixture_context((role,), frozen_candidates, strategy="role_priority")
-        old_run = run_legacy_allocation(context)
-        old_plan = old_run.plans[old_run.role_key(1)]
-        old_uids = {
-            old_run.candidates_by_legacy_uid[item.uid].uid
-            for item in (
-                [old_plan.get("assigned_tape")]
-                + list(old_plan.get("assigned_set_drives", ()) or ())
-                + list(old_plan.get("assigned_extra_drives", ()) or ())
-            )
-            if item is not None
-        }
-        result = solve_allocation_context(context, top_k=1)
-        self.assertEqual(old_uids, result.unified.selected[0].used_uids)
 
     def test_generates_legal_dynamic_layout_not_official_recommendation(self) -> None:
         role = fixture_role(1, weight_id="Score")
@@ -136,32 +142,16 @@ class AllocationSolverTests(unittest.TestCase):
                                         suit_id="Preferred", stats={"Score": 1.0}))
         frozen = fixture_context((role,), tuple(candidates))
 
-        result = solve_allocation_context(frozen, top_k=2)
+        result = run_legacy_allocation(frozen)
 
-        selected = result.unified.selected[0]
+        selected = selected_options(result)[0]
         self.assertEqual(5, len(selected.assignments))
         self.assertEqual("BetterCore1", selected.assignments[0].item_id)
-        self.assertIsNone(selected.assignments[0].official_recommendation_item_id)
         self.assertTrue(all(assignment.item_id.startswith("Actual") for assignment in selected.assignments[1:]))
         self.assertGreater(selected.score, 5.0)  # official preset would score 1 + 4 × 1
-        self.assertIn("PuzzleCombinatorics + DFSPuzzleSolver", selected.satisfied_constraints)
-        self.assertIn("官方配装预设未参与选优", result.unified.explanation[2])
+        board = next(iter(result.plans.values()))["blueprint"]["board"]
+        self.assertEqual(20, sum(cell in SHAPES for row in board for cell in row))
 
-    def test_returns_top_k_and_explains_weighted_stat_contribution(self) -> None:
-        role = fixture_role(1, weight_id="Score")
-        candidates = list(complete_role_candidates(1, "Score", shape_a_score=10.0))
-        candidates.append(candidate((9, 9), kind="module", item_id="SecondBest", geometry="ShapeA",
-                                    suit_id="Preferred", stats={"Score": 5.0}))
-        frozen = fixture_context((role,), tuple(candidates))
-
-        result = solve_allocation_context(frozen, top_k=2)
-
-        options = result.role_top_k[0].options
-        self.assertEqual(2, len(options))
-        self.assertNotEqual(options[0].used_uids, options[1].used_uids)
-        shape_a = next(item for item in options[0].assignments if item.geometry == "ShapeA")
-        self.assertEqual("Score", shape_a.contributions[0].property_id)
-        self.assertGreater(shape_a.score, 0.0)
 
     def test_global_selection_resolves_shared_uid_without_duplicate_equipment(self) -> None:
         first, second = fixture_role(1, weight_id="A"), fixture_role(2, weight_id="B")
@@ -171,12 +161,12 @@ class AllocationSolverTests(unittest.TestCase):
         candidates = [item for item in candidates if item.uid != (1, 2)] + [shared]
         frozen = fixture_context((first, second), tuple(candidates))
 
-        result = solve_allocation_context(frozen, top_k=2)
+        result = run_legacy_allocation(frozen)
 
-        selected = {option.character_id: option for option in result.unified.selected}
+        selected = {option.character_id: option for option in selected_options(result)}
         self.assertIn((8, 8), selected[1].used_uids)
         self.assertIn((2, 2), selected[2].used_uids)
-        all_uids = [assignment.uid for option in result.unified.selected for assignment in option.assignments]
+        all_uids = [assignment.uid for option in selected_options(result) for assignment in option.assignments]
         self.assertEqual(len(all_uids), len(set(all_uids)))
 
     def test_equal_group_tape_recovery_preserves_unique_uid_and_missing_core(self) -> None:
@@ -206,8 +196,8 @@ class AllocationSolverTests(unittest.TestCase):
                 context = fixture_context(roles, (*drives, *cores))
                 context = replace(context, attributes=(*context.attributes,
                     OfficialAttribute("AtkUp", "攻击力%"), OfficialAttribute("DefUp", "防御力%")))
-                result = solve_allocation_context(context, include_role_top_k=False, top_k=1)
-                selected = {option.character_id: option for option in result.unified.selected}
+                result = run_legacy_allocation(context)
+                selected = {option.character_id: option for option in selected_options(result)}
                 self.assertEqual({1, 2}, set(selected))
                 uids = [item.uid for option in selected.values() for item in option.assignments]
                 self.assertEqual(len(uids), len(set(uids)))
@@ -250,9 +240,9 @@ class AllocationSolverTests(unittest.TestCase):
             OfficialAttribute("AtkUp", "攻击力%"), OfficialAttribute("DefUp", "防御力%"),
             OfficialAttribute("HpUp", "生命值%")))
 
-        result = solve_allocation_context(context, include_role_top_k=False, top_k=1)
+        result = run_legacy_allocation(context)
 
-        selected = {option.character_id: option for option in result.unified.selected}
+        selected = {option.character_id: option for option in selected_options(result)}
         self.assertEqual({1, 2}, set(selected))
         self.assertIn(attack.uid, selected[1].used_uids)
         self.assertIn(preferred.uid, selected[2].used_uids)
@@ -272,9 +262,9 @@ class AllocationSolverTests(unittest.TestCase):
         candidates.append(candidate((9, 9), kind="module", item_id="Legal", geometry="ShapeA", suit_id="Preferred", stats={"Score": 5.0, "CritRate": 5.0}))
         frozen = fixture_context((role,), tuple(candidates), strategy="role_priority")
 
-        result = solve_allocation_context(frozen)
+        result = run_legacy_allocation(frozen)
 
-        self.assertIn((9, 9), result.unified.selected[0].used_uids)
+        self.assertIn((9, 9), selected_options(result)[0].used_uids)
 
     def test_none_mode_prefers_role_extra_shapes_without_module_set_target(self) -> None:
         base = fixture_role(1, weight_id="Score")
@@ -307,18 +297,17 @@ class AllocationSolverTests(unittest.TestCase):
             for shape in (*SHAPES, "ExtraE")
         )
 
-        result = solve_allocation_context(
+        result = run_legacy_allocation(
             replace(fixture_context((role,), tuple(candidates)), shapes=shapes),
-            top_k=1,
         )
 
-        selected = result.unified.selected[0]
+        selected = selected_options(result)[0]
         self.assertEqual((1, 1), selected.assignments[0].uid)
         self.assertEqual("Other", selected.assignments[0].suit_id)
         self.assertEqual(5, len(selected.assignments))
         self.assertNotIn((2, 9), selected.used_uids)
 
-    def test_weighted_entry_can_keep_a_complete_official_drive_set_when_core_is_missing(self) -> None:
+    def test_shared_adapter_can_keep_a_complete_official_drive_set_when_core_is_missing(self) -> None:
         role = fixture_role(1, weight_id="Score")
         drives_only = tuple(
             item for item in complete_role_candidates(1, "Score", shape_a_score=3.0)
@@ -326,12 +315,12 @@ class AllocationSolverTests(unittest.TestCase):
         )
         context = fixture_context((role,), drives_only, strategy="role_priority")
 
-        result = solve_allocation_context(
-            context, top_k=1, include_role_top_k=False, allow_missing_core=True,
+        result = run_legacy_allocation(
+            context, allow_missing_core=True,
         )
 
-        self.assertEqual(1, len(result.unified.selected))
-        selected = result.unified.selected[0]
+        self.assertEqual(1, len(selected_options(result)))
+        selected = selected_options(result)[0]
         self.assertTrue(all(item.kind == "module" for item in selected.assignments))
         self.assertEqual(4, len(selected.assignments))
 
@@ -341,9 +330,9 @@ class AllocationSolverTests(unittest.TestCase):
         candidates.append(candidate((9, 9), kind="module", item_id="WrongSuit", geometry="ShapeA", suit_id="Other", stats={"Score": 99.0}))
         frozen = fixture_context((role,), tuple(candidates))
 
-        result = solve_allocation_context(frozen)
+        result = run_legacy_allocation(frozen)
 
-        self.assertNotIn((9, 9), result.unified.selected[0].used_uids)
+        self.assertNotIn((9, 9), selected_options(result)[0].used_uids)
 
     def test_gamepad_visual_ids_solve_with_core_after_both_daos_are_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -391,16 +380,15 @@ class AllocationSolverTests(unittest.TestCase):
                 finally:
                     static_dao.close()
                     user_dao.close()
-            result = solve_allocation_context(frozen, top_k=2)
+            result = run_legacy_allocation(frozen)
 
-        self.assertEqual(snapshot_id, result.snapshot_id)
-        self.assertTrue(result.role_top_k[0].options)
-        self.assertTrue(result.unified.selected)
+        self.assertEqual(snapshot_id, frozen.snapshot.snapshot_id)
+        self.assertTrue(selected_options(result))
         self.assertEqual(
             1,
             sum(
                 assignment.kind == "core"
-                for assignment in result.unified.selected[0].assignments
+                for assignment in selected_options(result)[0].assignments
             ),
         )
 
@@ -462,11 +450,11 @@ class AllocationSolverTests(unittest.TestCase):
                     static_dao.close()
                     user_dao.close()
 
-            result = solve_allocation_context(context, top_k=1)
+            result = run_legacy_allocation(context)
 
-        self.assertEqual({1010, 1055}, {option.character_id for option in result.unified.selected})
-        self.assertTrue(all(len(option.assignments) == 11 for option in result.unified.selected))
-        used_uids = [assignment.uid for option in result.unified.selected for assignment in option.assignments]
+        self.assertEqual({1010, 1055}, {option.character_id for option in selected_options(result)})
+        self.assertTrue(all(len(option.assignments) == 11 for option in selected_options(result)))
+        used_uids = [assignment.uid for option in selected_options(result) for assignment in option.assignments]
         self.assertEqual(len(used_uids), len(set(used_uids)))
 
 

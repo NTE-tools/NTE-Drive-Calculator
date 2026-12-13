@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
 
+from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
 from src.integrations.components.mod_loader import (
     MOD_LOADER_STOP_TIMEOUT_MS,
     ModLoaderRuntime,
@@ -144,6 +145,7 @@ class ModPluginLoadingService:
             allowed_paths.update(PERFORMANCE_DEPLOYMENT_PATHS.values())
             allowed_paths.update(HUD_DEPLOYMENT_PATHS.values())
             allowed_paths.update(TRAINING_DEPLOYMENT_PATHS.values())
+            allowed_paths.add(CALC_PRIVATE_MANIFEST_NAME)
         if (not isinstance(managed_files, dict) or not set(managed_files).issubset(allowed_paths)
                 or any(not isinstance(value, str) or len(value) != 64 or any(char not in '0123456789abcdef' for char in value)
                        for value in managed_files.values())):

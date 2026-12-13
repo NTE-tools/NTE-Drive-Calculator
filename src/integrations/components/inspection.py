@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
@@ -11,9 +11,11 @@ from types import MappingProxyType
 from typing import Mapping
 
 from src.domain.localization.catalog import TextCatalog, localized_text
+from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
+from src.integrations.components._component_records import MIN_SHARED_VERSIONS
 from src.integrations.components.native_plugin_bundle import (
     NATIVE_PLUGIN_DEPLOYMENT_PATHS, NATIVE_PLUGIN_LAYOUT, SPLIT_PLUGIN_LAYOUT, NativePluginBundleInspection,
-    inspect_native_plugin_bundle, is_complete_signed_deployment_set,
+    SHARED_SIDECAR_ROLES, inspect_native_plugin_bundle, is_complete_signed_deployment_set,
 )
 from src.integrations.components.environment import EquipmentPluginDeploymentError, game_executable
 
@@ -61,6 +63,10 @@ def signed_layout_conflicts(directory: Path, paths: Collection[str]) -> set[str]
 class _SignedDiskStamp:
     entries: tuple[tuple[int, ...] | None, ...]
     name_conflicts: frozenset[str]
+
+    def members_present(self, paths: tuple[str, ...]) -> set[str]:
+        # 前两项为根目录和 plugins 目录，之后才是按 paths 排列的文件。
+        return {path for path, entry in zip(paths, self.entries[2:], strict=True) if entry is not None}
 
 
 def _signed_disk_stamp(directory: Path, paths: tuple[str, ...]) -> _SignedDiskStamp | None:
@@ -153,16 +159,38 @@ class NativePluginDeploymentInspection:
     matches_signed_predecessor_set: bool = False
     has_signed_predecessor_host: bool = False
     signature_layout_stamp: _SignedDiskStamp | None = None
+    verified_shared_paths: frozenset[str] = frozenset()
+    pending_signed_upgrade: bool = False
+    shared_verified_against: NativePluginBundleInspection | None = field(default=None, repr=False, compare=False)
+    verified_repair_available: bool = False
+    missing_shared_catalog: bool = False
 
     @property
     def observation_stable(self) -> bool:
         return self.layout != SPLIT_PLUGIN_LAYOUT or self.signature_layout_stamp is not None
 
     @property
+    def _complete_layout(self) -> bool:
+        return (self.observation_stable and self.bundle_ready and not self.missing_shared_catalog
+                and bool(self.expected_paths) and self.files.keys() == set(self.expected_paths))
+
+    @property
     def files_compatible(self) -> bool:
-        return (self.observation_stable and self.bundle_ready and bool(self.expected_paths)
-                and set(self.files) == set(self.expected_paths)
-                and all(item.matches_bundle for item in self.files.values()))
+        return self._complete_layout and all(item.matches_bundle for item in self.files.values())
+
+    @property
+    def runtime_files_compatible(self) -> bool:
+        # 复用不改变文件归属；共用件核对自身记录，专用件另验签。
+        return self._complete_layout and all(
+            item.matches_bundle or name in self.verified_shared_paths for name, item in self.files.items()
+        )
+
+
+def _deployed_layout_stamp(directory: Path, paths: tuple[str, ...]) -> _SignedDiskStamp | None:
+    from src.integrations.components.shared_catalog_discovery import SHARED_CATALOG_NAME
+
+    # 旧检查缓存也要感知共用清单新增、删除或替换。
+    return _signed_disk_stamp(directory, (*paths, SHARED_CATALOG_NAME))
 
 
 def deployed_signed_snapshot_current(deployment: NativePluginDeploymentInspection | None) -> bool:
@@ -170,7 +198,7 @@ def deployed_signed_snapshot_current(deployment: NativePluginDeploymentInspectio
     if deployment is None or getattr(deployment, 'layout', None) != SPLIT_PLUGIN_LAYOUT:
         return True
     stamp, directory = deployment.signature_layout_stamp, deployment.game_directory
-    return stamp is not None and directory is not None and stamp == _signed_disk_stamp(directory, deployment.expected_paths)
+    return stamp is not None and directory is not None and stamp == _deployed_layout_stamp(directory, deployment.expected_paths)
 
 
 def _recorded_files_for_game(
@@ -206,6 +234,24 @@ def automatic_deployment_files_ok(
     return all(item.matches_bundle or item.matches_record or item.matches_predecessor for item in present)
 
 
+def matches_native_predecessor_projection(
+    directory: Path, observed: Mapping[str, str], targets: Collection[str], known: Mapping[str, str],
+) -> bool:
+    """新布局不再写入旧旁签；覆盖前仍逐字节核对旧整套中被移出的文件。"""
+    removed = tuple(sorted(known.keys() - set(targets)))
+    if not removed or observed != {path: digest for path, digest in known.items() if path in targets}:
+        return False
+    paths = tuple(sorted(known))
+    before = _signed_disk_stamp(directory, paths)
+    if before is None or before.name_conflicts:
+        return False
+    try:
+        return all(_read_signed_target(directory / name, None, has_previous_identity=True)[0] == known[name]
+                   for name in removed) and before == _signed_disk_stamp(directory, paths)
+    except OSError:
+        return False
+
+
 def inspect_deployed_native_plugin(
     *, application_root: str | Path, game_executable_path: str | Path,
     deployment_record: Mapping[str, object] | None = None,
@@ -227,11 +273,55 @@ def inspect_deployed_native_plugin(
         issues.append(_text(
             text_catalog, "issue.game_directory_unknown", "无法核对游戏主程序位置；尚未检查原生部署文件。"))
     strict_names = bundle.layout == SPLIT_PLUGIN_LAYOUT
-    paths = tuple(bundle.deployment_paths.values())
+    deployment_paths = bundle.deployment_paths
+    original_paths = paths = tuple(deployment_paths.values())
     candidate_paths = {name for cohort in bundle.upgrade_from_sets for name in cohort} if strict_names else set()
-    stamp = _signed_disk_stamp(game_directory, paths) if game_directory is not None and strict_names else None
+    stamp = _deployed_layout_stamp(game_directory, paths) if game_directory is not None and strict_names else None
+    shared_members: Mapping[str, tuple[int, str]] = {}
+    rejected_manifest = False
+    pending_signed_upgrade = False
+    verified_repair = missing_catalog = False
+    pending_dlls = frozenset()
+    if stamp is not None and game_directory is not None and bundle.ready:
+        from src.integrations.components.shared_catalog_discovery import (
+            SHARED_CATALOG_NAME, inspect_calc_shared_directory, prepare_shared_proxy_update,
+        )
+
+        installed = stamp.members_present((*paths, SHARED_CATALOG_NAME))
+        missing_catalog = bundle.individual_private_proofs and SHARED_CATALOG_NAME not in installed
+        private_only = (missing_catalog and CALC_PRIVATE_MANIFEST_NAME in installed
+                        and installed.isdisjoint(MIN_SHARED_VERSIONS))
+        if SHARED_CATALOG_NAME in installed | stamp.name_conflicts or private_only:
+            before = stamp
+            # 仅余专用清单时也核对其签名，不能因为共用件已清理就退回旧整包哈希。
+            if SHARED_SIDECAR_ROLES.intersection(deployment_paths):
+                deployment_paths = {role: path for role, path in deployment_paths.items()
+                                    if role not in SHARED_SIDECAR_ROLES}
+                paths = tuple(deployment_paths.values())
+                stamp = _deployed_layout_stamp(game_directory, paths)
+            try:
+                if CALC_PRIVATE_MANIFEST_NAME not in paths:
+                    shared_members = inspect_calc_shared_directory(game_directory, bundle).members
+                else:
+                    plan = prepare_shared_proxy_update(Path(application_root).resolve(), game_directory, bundle)
+                    if plan is None or plan.previous_files is None:
+                        raise ValueError('catalog changed during inspection')
+                    shared_members = plan.verified
+                    pending_dlls = plan.pending_dlls
+                    pending_signed_upgrade = plan.waits_for_version_confirmation
+                    verified_repair = plan.changes_files
+                    if plan.changes_files and not pending_dlls and SHARED_CATALOG_NAME in plan.previous_files:
+                        raise ValueError('signed manifest requires replacement')
+            except (OSError, ValueError):
+                rejected_manifest = True
+                issues.append(_text(
+                    text_catalog, "issue.mismatched_file",
+                    "实际原生组件尚未与配套整包核对匹配：{relative}", relative=SHARED_CATALOG_NAME,
+                ))
+            if before != _deployed_layout_stamp(game_directory, original_paths):
+                stamp = None
     conflicts = stamp.name_conflicts if stamp is not None else set(paths)
-    for role, relative in bundle.deployment_paths.items():
+    for role, relative in deployment_paths.items():
         source = bundle.roles.get(role, "")
         expected = bundle.files.get(source, "")
         expected_size = bundle.file_sizes.get(source)
@@ -245,11 +335,15 @@ def inspect_deployed_native_plugin(
                     # 文件访问异常应保留为未核验目标，不授予自动覆盖权限。
                     present = True
                     if relative not in conflicts:
-                        actual, size = _read_signed_target(
-                            target, expected_size,
-                            has_previous_identity=bool(relative in candidate_paths or predecessors
-                                                       or (isinstance(recorded, str) and recorded)),
-                        )
+                        if relative in shared_members:
+                            # 复用本次清单核对结果，不再重复读取同一个文件。
+                            size, actual = shared_members[relative]
+                        else:
+                            actual, size = _read_signed_target(
+                                target, expected_size,
+                                has_previous_identity=bool(relative in candidate_paths or predecessors
+                                                           or (isinstance(recorded, str) and recorded)),
+                            )
                 else:
                     present = target.is_file() and not target.is_symlink()
                 if present and not strict_names:
@@ -262,12 +356,19 @@ def inspect_deployed_native_plugin(
             except OSError:
                 issues.append(_text(
                     text_catalog, "issue.unreadable_file", "无法读取实际原生组件：{relative}", relative=relative))
-            if not present:
+            # 无共用清单时仍核对旧整套前驱，但新交付不要求补装旧旁签。
+            ignored_missing = missing_catalog and relative.endswith('.dll.sig')
+            if (pending_dlls or missing_catalog) and relative == CALC_PRIVATE_MANIFEST_NAME:
+                ignored_missing = True
+            if not present and not ignored_missing:
                 issues.append(_text(
                     text_catalog, "issue.missing_file", "游戏目录缺少原生组件：{relative}", relative=relative))
         # 整包、磁盘字节、登记与前驱分别是事实；文件匹配不授予业务能力。
         matches = bundle.ready and present and bool(actual) and actual == expected and size == expected_size
-        if present and not matches:
+        if relative in pending_dlls:
+            matches = False
+        if (present and not matches and relative not in shared_members
+                and not (pending_dlls and relative == CALC_PRIVATE_MANIFEST_NAME)):
             issues.append(_text(
                 text_catalog, "issue.mismatched_file",
                 "实际原生组件尚未与配套整包核对匹配：{relative}", relative=relative,
@@ -277,6 +378,11 @@ def inspect_deployed_native_plugin(
             bool(actual) and isinstance(recorded, str) and actual == recorded.strip().casefold(),
             bundle.ready and present and bool(actual) and actual in predecessors,
         )
+    if missing_catalog and not issues:
+        for name in (SHARED_CATALOG_NAME, CALC_PRIVATE_MANIFEST_NAME):
+            if name not in installed:
+                issues.append(_text(
+                    text_catalog, "issue.missing_file", "游戏目录缺少原生组件：{relative}", relative=name))
     matches_cohort = signed_predecessor_host = False
     if bundle.ready and strict_names:
         observed = {name: item.sha256 for name, item in files.items() if item.present}
@@ -291,11 +397,24 @@ def inspect_deployed_native_plugin(
         matches_cohort = (record_is_cohort and observed_matches_record and observed.keys() == record_set) or any(
             observed == cohort for cohort in bundle.upgrade_from_sets
         )
+        if not matches_cohort and game_directory is not None and CALC_PRIVATE_MANIFEST_NAME in paths:
+            reviewed = tuple(bundle.upgrade_from_sets)
+            if record_is_cohort and observed_matches_record:
+                reviewed += ({name: records[name] for name in record_set},)
+            matches_cohort = any(matches_native_predecessor_projection(game_directory, observed, paths, old)
+                                 for old in reviewed)
     # 另一客户端可能在本次哈希核对期间已完成替换，未决记录不会一直存在。
-    if stamp is not None and game_directory is not None and stamp != _signed_disk_stamp(game_directory, paths):
+    if rejected_manifest or (
+        stamp is not None and game_directory is not None and stamp != _deployed_layout_stamp(game_directory, paths)
+    ):
         stamp = None
     return NativePluginDeploymentInspection(
         game_directory, MappingProxyType(files), bundle.ready, tuple(issues),
         expected_paths=paths, layout=bundle.layout, matches_signed_predecessor_set=matches_cohort,
         has_signed_predecessor_host=signed_predecessor_host, signature_layout_stamp=stamp,
+        verified_shared_paths=frozenset(shared_members) if stamp is not None else frozenset(),
+        pending_signed_upgrade=pending_signed_upgrade and stamp is not None,
+        verified_repair_available=verified_repair and stamp is not None and not stamp.name_conflicts,
+        missing_shared_catalog=missing_catalog,
+        shared_verified_against=bundle if stamp is not None and MIN_SHARED_VERSIONS.keys() <= shared_members.keys() else None,
     )

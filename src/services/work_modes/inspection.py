@@ -521,11 +521,17 @@ def build_work_mode_report(
         _text(text_catalog, "detail.history_unchecked", "尚未完成分析组件核对，请重新检测。"), ("recheck",),
     ))
     if Capability.NATIVE_LOAD in allowed:
+        # 未核验的组件仅引导到设置页，不表示允许手动覆盖。
+        guide_to_deployment = (
+            settings.mode == WorkMode.MEDIUM and not settings.pending_cleanup
+            and probe.game_path_valid is True and probe.component_deployment_conflict
+        )
         items.append(FeatureCheck(
             "component_update", _text(text_catalog, "label.component_update", "自动部署与更新"),
             probe.component_update_state or CheckState.WAITING,
             probe.component_update_detail or _text(
-                text_catalog, "detail.component_update_waiting", "等待核对配套组件包。"), ("recheck",),
+                text_catalog, "detail.component_update_waiting", "等待核对配套组件包。"),
+            ("open_deployment_settings", "recheck") if guide_to_deployment else ("recheck",),
         ))
     if settings.pending_cleanup:
         items.append(FeatureCheck(
@@ -669,7 +675,9 @@ def project_component_probe(
     elif not package_ready:
         state, detail = CheckState.MISSING, "；".join(package_issues) or _text(
             text_catalog, "detail.package_unverified", "配套组件包尚未通过核对。")
+    # 已核验的补齐或升级不是来源冲突。此处只展示，写入仍由部署入口重新核验。
     elif (not files and signed_game_deployment is not None
+          and not signed_game_deployment.verified_repair_available
           and not automatic_deployment_files_ok(signed_game_deployment, layout=signed_game_deployment.layout)):
         state, detail = CheckState.WARNING, _text(
             text_catalog, "detail.signed_deployment_conflict",

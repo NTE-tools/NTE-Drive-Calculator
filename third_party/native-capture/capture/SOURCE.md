@@ -1,7 +1,7 @@
 # Native capture source
 
-Base commit: f2763e4aab676c613dbfe51fb1877aba9d13ec1b. Modified build inputs: 5c03199eb92ce3db615938e6f7fb5bc216b4569e0cc7254411d4cf8aeb11727c.
+Local V6 host from UETools base 1e2fe63a44b28b28e9a9cd6163a48084817c7c2a with working-tree changes. Host input snapshot digest: 1974459478a375fb4046d969440e25742e96b97a52ef5f52a6ae25ef93174bc6. Assembly evidence SHA-256: 61efa07d21ac51de9ad9e4bfc710b047d22b3c09847771d671c4db85d4290f09.
 
-Six protected Release DLLs and five final-byte signatures use one verified retail SDK. Menu pause type 1 joins skill pause types 2/3/4/6. Raw timestamps remain evidence; Calc hides menu pauses from both display clocks.
+Host 6.1.1 retained. Combat 6.1.0 local test rebuilt from 1e2fe63a44b28b28e9a9cd6163a48084817c7c2a with working-tree changes (input snapshot SHA-256: e8faddfead5cf727103b04490e1f455f0b595e33199b6894381ebfc359108172). Restored observed Buff metadata, isolated single notifications from snapshot limits and mirrored typed notification facts to optional raw journals. Detailed build and marker reasons do not grant compatibility. Existing layout requirements retained. Live Buff, modifier and formula coverage not verified. Four other plugins retained from input snapshot ad9469e38c22546b377346987592092972362a2b6579813e5e3705be7dfa67a2. Shared components use per-file hashes. HUD and Performance use the Calc signed manifest. Offline only.
 
-Compilation, protection, signatures, allowlist and file identities verified. No new game deployment or runtime acceptance was performed.
+SDK input tree SHA-256: 1c419cdb08242ab784ca9a2b5f925bc0668cc85d3641b5cf9d3617c54b59010f (647 files; matching frozen inputs for all six binaries, legacy build_calc_host.py algorithm). This digest identifies SDK inputs, not a game build or runtime compatibility approval.

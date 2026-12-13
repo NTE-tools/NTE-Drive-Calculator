@@ -186,6 +186,9 @@ class NteAnalysisCoreClient(ComponentLeaseMixin, WorkerSessionMixin, ProjectionC
             engine_version in CURRENT_PROTOCOL_ENGINE_VERSIONS
             and capabilities is not None and "battle_axis_team_v1" in capabilities
         )
+        self.supports_battle_axis_team_batch = (
+            self.supports_battle_axis_team and "battle_axis_team_batch_v1" in self._capabilities
+        )
         self.supports_battle_axis_fixed_team = (
             engine_version in CURRENT_PROTOCOL_ENGINE_VERSIONS
             and capabilities is not None and "battle_axis_fixed_team_v1" in capabilities
@@ -524,6 +527,10 @@ class NteAnalysisCoreClient(ComponentLeaseMixin, WorkerSessionMixin, ProjectionC
     def resolve_battle_axis_team(self, selector, selected_character_ids, *, checkpoint=None):
         from src.integrations.battle_analysis.axis_team import resolve_axis_team
         return resolve_axis_team(self, selector, selected_character_ids, checkpoint=checkpoint)
+
+    def resolve_battle_axis_team_batch(self, selectors, members, *, checkpoint=None):
+        from src.integrations.battle_analysis.axis_team import resolve_axis_team_batch
+        return resolve_axis_team_batch(self, selectors, members, checkpoint=checkpoint)
 
     def resolve_battle_axis_fixed_team(self, selector, selected_character_ids, anchor_mode, inventory_identities, *, checkpoint=None):
         from src.integrations.battle_analysis.axis_fixed_team import resolve_fixed_team

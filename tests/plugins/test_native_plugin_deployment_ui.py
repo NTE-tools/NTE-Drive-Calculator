@@ -179,9 +179,11 @@ def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, 
     monkeypatch.setattr(native_ui, 'inspect_native_plugin_bundle', lambda _root: SimpleNamespace(
         ready=True, layout=native_ui.SPLIT_PLUGIN_LAYOUT, roles={'host': 'd3d12.dll'},
     ))
-    monkeypatch.setattr(native_ui, 'inspect_deployed_native_plugin', lambda **_kw: SimpleNamespace(files_compatible=False))
-    monkeypatch.setattr(native_ui, 'observe_runtime_shared_catalog', lambda *_: SimpleNamespace(reusable=True))
-    monkeypatch.setattr(native_ui, 'shared_proxy_package_changes', lambda *_: False)
+    monkeypatch.setattr(native_ui, 'inspect_deployed_native_plugin', lambda **_kw: SimpleNamespace(runtime_files_compatible=True))
+    def no_updates(*_, prefer_packaged_upgrade):
+        assert prefer_packaged_upgrade is True
+        return False
+    monkeypatch.setattr(native_ui, 'shared_proxy_package_changes', no_updates)
     monkeypatch.setattr(native_ui, '_run_deployment_worker', lambda _window, target: target())
     confirm = Mock()
     deploy = Mock()
@@ -197,3 +199,36 @@ def test_manual_shared_reuse_does_not_prompt_or_stop_running_services(tmp_path, 
     confirm.assert_not_called()
     deploy.assert_not_called()
     window.native_game_session.close.assert_not_called()
+
+
+def test_loader_button_ignores_nested_start_and_recovers_after_failure():
+    app = QApplication.instance() or QApplication([])
+    button = QPushButton()
+    window = SimpleNamespace(
+        _equipment_plugin_primary_button=button,
+        _equipment_plugin_loading_method_combo=SimpleNamespace(currentData=lambda: 'loader'),
+    )
+    calls = []
+
+    def start():
+        calls.append(button.isEnabled())
+        if len(calls) == 1:
+            button.click()
+            activate_equipment_plugin_loading_method(window)
+
+    window._start_equipment_mod_loader = start
+    button.clicked.connect(lambda: activate_equipment_plugin_loading_method(window))
+    try:
+        button.click()
+        assert calls == [False]
+        assert button.isEnabled()
+        window._start_equipment_mod_loader = Mock(side_effect=RuntimeError('cancelled'))
+        with pytest.raises(RuntimeError, match='cancelled'):
+            activate_equipment_plugin_loading_method(window)
+        assert button.isEnabled()
+        window._start_equipment_mod_loader = start
+        button.click()
+        assert calls == [False, False]
+    finally:
+        button.close()
+        app.processEvents()

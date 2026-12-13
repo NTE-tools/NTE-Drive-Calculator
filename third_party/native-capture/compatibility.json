@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "core_rebuilt": true,
-  "core_sha256": "03f778f2308db4e94efb08351d628af669edc121a287e535da94a8152203b787",
-  "capture_sha256": "9861802cef4eedf42b35610e1351fb8fde3cc345219aaa99fde0a34b699c1843",
-  "proxy_sha256": "880fb8f28e2c9ebcf0857e66aeed9aa88b30f3e7351ba0f1a57614aaecefc514",
+  "core_rebuilt": false,
+  "core_sha256": "ac3eba8b1a1751c0f1456c7e509a7a11f29f6a90b2dde9c24ed30f6508d28f97",
+  "capture_sha256": "cd86c5c99d850d64b5a1160a1735c1d5475d2479e903ff1afcd316caeb92d98b",
+  "proxy_sha256": "548a2eacd7c5c8d9120c7a6a91245c9fc9e19f21966573b6a8f592190f40c130",
   "protocol_version": 1,
   "provider_capabilities": [
     "hud.configure.v1",
@@ -64,10 +64,10 @@
     "native_quick_wheel_v2"
   ],
   "validation": {
-    "build": "Merged Core 0.4.8 Release cli build with embedded core resources; independent analysis and protected DLLs unchanged.",
-    "focused": "Seven menu regressions, thirteen native clock cases (overlap), embedded-resource case and offline version/packet hello/shutdown verified.",
-    "game_protected": "No game deployment or current-build live acceptance; retained DLL/signature identities unchanged.",
-    "packet": "Embedded core resource catalog verified; offline handshake/shutdown passed."
+    "build": "Release x64 V6 Combat 6.1.0 local rebuild (restore observed Buff fields and journal parity; refine compatibility reasons); capture Core, host and remaining plugins retained.",
+    "focused": "Offline identity, zero, absence, callback/journal parity, compatibility predicates and execution evidence boundaries checked; per-file records and signed Calc-only manifest. Live collection unverified.",
+    "game_protected": "Receipt and file hashes verified offline.",
+    "packet": "Offline version and protocol 1 hello/shutdown passed."
   },
   "limits": [
     "Counterfactual modifier and formula evidence remains partial; capability advertisement does not prove runtime coverage.",
@@ -76,13 +76,14 @@
     "Conflicting configurations across halves cannot yet be replayed as multiple versions.",
     "Retail SDK removed OnAbyssStateChangeLogCallBack; only existing supported callbacks are captured.",
     "All-items collection proves the observed client containers, not complete server account assets.",
-    "Runtime acceptance covers native read-only synchronization and HUD binding; other protected features and visual presentation require separate acceptance."
+    "Runtime acceptance covers native read-only synchronization and HUD binding; other protected features and visual presentation require separate acceptance.",
+    "Realtime Buff, per-hit applied modifiers and formula reads are test declarations, not runtime acceptance."
   ],
-  "user_sha256": "14f709259d73767f5e93d05cd42dbe8eaa90bcd6b786d47ec3f89bc3e21d4675",
-  "performance_sha256": "d0a42cb1fe9e5fc65f128d1afa52da8a1d4cad7ba0d2eeda93bfc0f47b5a4e89",
+  "user_sha256": "5b6bd583a32d0316f6afffd22b011f8847d1140ec9d6d25002e2ece414b46347",
+  "performance_sha256": "18bb6624db29e6950f68f54c65c90b86f46a5af4f115369b39f137a85be07c53",
   "layout": "native-plugins-v3",
-  "hud_sha256": "01956a828c32b0520eae0555edbbf26f7fd40f0b82d3e2ee9daa0febe57acf80",
-  "core_reused": false,
-  "training_sha256": "ec664bc92e21d457f6b0b0158ef83ace83079524f99a2dd56172f4aa1bad3c76",
-  "sdk_tree_sha256": "5dbee82ef510d0922d330e982e63e8a9e39fa2cbb86d6f0220be658bf36553b7"
+  "hud_sha256": "13e04da3acb3ba1054f7a9c7a9aacd24442d2541bcb3d744876643c8c9794fd3",
+  "core_reused": true,
+  "training_sha256": "3ff12ea6a90cf57cd5a58f2e4da88f3694ee3fe602713b5fee91a024f666bdac",
+  "sdk_tree_sha256": "1c419cdb08242ab784ca9a2b5f925bc0668cc85d3641b5cf9d3617c54b59010f"
 }

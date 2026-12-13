@@ -121,13 +121,12 @@ def shape_demands(blueprints: Mapping[str, Sequence[Mapping]]) -> dict[str, dict
     return result
 
 
-def _rank(items, key):
-    return sorted(items, key=lambda i: (-i.score(key), i.uid))
-
-
 def _frontier(items, keys):
     """仅同资格分桶内按副属性比较取舍；非支配本身不构成锁定或弃置证明。"""
-    vectors = {i.uid: tuple(dict(i.stats).get(k, 0.0) for k in keys) for i in items}
+    vectors = {}
+    for item in items:
+        stats = dict(item.stats)
+        vectors[item.uid] = tuple(stats.get(k, 0.0) for k in keys)
     result = []
     for item in items:
         a = vectors[item.uid]
@@ -175,6 +174,12 @@ def recommend(
     all_ids = {i.uid for i in items}
     if not baseline_uids <= all_ids:
         raise ValueError("配装见证引用仓库外装备")
+    # 同一件装备会跨角色、排名和保留证明重复取分；只在本次冻结输入内建一次索引。
+    scores = {item.uid: dict(item.scores) for item in items}
+
+    def rank(group, key):
+        return sorted(group, key=lambda item: (-scores[item.uid].get(key, 0.0), item.uid))
+
     reasons = defaultdict(list)
     reason_texts = defaultdict(dict)
     locks = set(baseline_uids) if policy.get('baseline', {}).get('action') == 'lock' else set()
@@ -201,7 +206,7 @@ def recommend(
             item.kind == "drive"
             and drive_keep_grade is not None
             and item.eligible_roles
-            and max(item.score(r) for r in item.eligible_roles) >= item.area * 10 * GRADE_MIN_RATIOS[drive_keep_grade]
+            and max(scores[item.uid].get(r, 0.0) for r in item.eligible_roles) >= item.area * 10 * GRADE_MIN_RATIOS[drive_keep_grade]
         ):
             _note_reason(text_catalog, reasons, reason_texts, item.uid,
                          "warehouse.recommendation.reason.grade_keep", _GRADE_TEXT, grade=drive_keep_grade)
@@ -210,21 +215,21 @@ def recommend(
     for item in items:
         if item.kind == "tape" and 'current_tape' in policy:
             for role in item.eligible_roles:
-                if item.score(role) > 0:
+                if scores[item.uid].get(role, 0.0) > 0:
                     buckets[(role, item.suit_id, item.main_stat)].append(item)
         elif item.kind == "drive" and 'current_drive' in policy:
             for role in selected_roles:
                 if (
                     role in item.eligible_roles
                     and demands.get(role, {}).get(item.shape_id, 0) > 0
-                    and item.score(role) > 0
+                    and scores[item.uid].get(role, 0.0) > 0
                 ):
                     buckets[(role, "drive", item.shape_id)].append(item)
     for bucket, members in sorted(buckets.items()):
         if diagnostics is not None:
             diagnostics["max_current_bucket_count"] = max(diagnostics.get("max_current_bucket_count", 0), len(members))
         role = bucket[0]
-        ranked = _rank(members, role)
+        ranked = rank(members, role)
         kind = 'current_tape' if ranked[0].kind == 'tape' else 'current_drive'
         reserve = policy[kind]['reserve']
         quota = reserve if kind == 'current_tape' else ceil(demands[role][bucket[2]]) + reserve
@@ -235,7 +240,7 @@ def recommend(
                          "warehouse.recommendation.reason.current_use_reserve", _CURRENT_USE_TEXT,
                          role=role, shape=bucket[2], index=index + 1)
             # 复用既有 SSS 比例；低分桶冠军只保留，不因排名第一就推荐锁定。
-            if (index == 0 and item.score(role) >= item.area * 10 * GRADE_MIN_RATIOS["SSS"]
+            if (index == 0 and scores[item.uid].get(role, 0.0) >= item.area * 10 * GRADE_MIN_RATIOS["SSS"]
                     and policy[kind]['action'] == 'lock'):
                 locks.add(item.uid)
                 current_locks.add(item.uid)
@@ -244,7 +249,7 @@ def recommend(
         coverage.append(
             {
                 "bucket": list(bucket),
-                "before_best": ranked[0].score(role),
+                "before_best": scores[ranked[0].uid].get(role, 0.0),
                 "quota": min(quota, len(members)),
                 "required_uids": [i.uid for i in kept],
             }
@@ -277,9 +282,9 @@ def recommend(
                     else reserve
                 )
                 # 同词条签名的前沿不足所需件数时，沿用较低分副本补数量，不把“被支配”当作可删除证明。
-                ordered = _rank(front, profile["key"])
+                ordered = rank(front, profile["key"])
                 front_ids = {i.uid for i in front}
-                ordered += _rank([i for i in members if i.uid not in front_ids], profile["key"])
+                ordered += rank([i for i in members if i.uid not in front_ids], profile["key"])
                 kept = ordered[:quota]
                 for item in kept:
                     _note_reason(text_catalog, reasons, reason_texts, item.uid,

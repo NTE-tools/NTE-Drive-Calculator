@@ -10,7 +10,6 @@ from src.features.allocation.execution.runner import (
     _plan_changed_uids,
 )
 from src.services.allocation.results.plan_save import legacy_plan_tape_main_values
-from src.services.allocation.results.weighted_save import weighted_option_tape_main_values
 from src.optimizer.contracts import (
     PLAN_ASSIGNED_EXTRA_DRIVES,
     PLAN_ASSIGNED_SET_DRIVES,
@@ -81,17 +80,6 @@ def test_plan_tape_main_value_is_frozen_for_saved_loadouts() -> None:
     assert legacy_plan_tape_main_values(plan) == {"nte-core-8-80": 37.5}
 
 
-def test_weighted_plan_tape_main_value_is_frozen_from_the_calculation_context() -> None:
-    candidate = SimpleNamespace(
-        uid=(8, 80),
-        main_stats=(SimpleNamespace(value=0.375, percent=True),),
-    )
-    context = SimpleNamespace(candidates=(candidate,))
-    option = SimpleNamespace(
-        assignments=(SimpleNamespace(kind="core", virtual=False, uid=(8, 80)),),
-    )
-
-    assert weighted_option_tape_main_values(context, option) == {"nte-core-8-80": 37.5}
 
 
 def test_first_save_to_an_empty_slot_has_no_changed_equipment_markers() -> None:

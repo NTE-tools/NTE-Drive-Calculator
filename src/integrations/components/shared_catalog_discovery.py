@@ -1,20 +1,21 @@
-# 免安装共用组件只读识别：在同一目录核对市场原件及实际文件。
+# Calc 按各 DLL 自身的清单记录、版本和所需能力判定能否复用。
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
-import sys
 
-from src.app.version import __version__
-
+from src.integrations.components._calc_private_manifest import (
+    CALC_PRIVATE_MANIFEST_LIMIT, CALC_PRIVATE_MANIFEST_NAME, CALC_PRIVATE_MANIFEST_ROLE,
+    CALC_PRIVATE_PLUGIN_PATHS, private_manifest_details, authenticated_host_supports_private_manifest,
+)
+from src.integrations.components._component_records import MIN_PRIVATE_VERSIONS, MIN_SHARED_VERSIONS, encode_records
 from src.integrations.components._shared_approval_binding import (
-    ApprovalExpectation, AuthenticatedSharedApproval, _client_execution_identity, _plain,
-    authenticate_shared_approval, match_component_clients, match_signed_approval, read_bounded_proof_file,
+    CalcSharedManifest, _plain, authenticate_calc_shared_manifest,
+    read_bounded_proof_file,
 )
 from src.integrations.components._shared_market_offer import (
-    MAX_MARKET_CATALOG, SHARED_PROXY_PATHS as _SHARED_PROXY_PATHS,
-    VerifiedSharedMarketOffer, parse_verified_shared_market_offer,
+    MAX_MARKET_CATALOG, _SHARED_DLL_NAMES,
 )
 from src.integrations.components.inspection import (
     NativePluginDeploymentInspection, _SignedDiskStamp, _read_signed_target, _signed_disk_stamp,
@@ -27,62 +28,22 @@ from src.integrations.components.native_update_intent import has_pending_native_
 
 
 SHARED_CATALOG_NAME = '.nte-shared-market.json'
-# Calc 专用件由随包清单核对，不是市场成员，也不由市场凭据授权替换。
 _CALC_PRIVATE_PATHS = (*HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_PATHS.values())
 
 
-@dataclass(frozen=True)
-class VerifiedSharedDirectory:
-    catalog_name: str
-    market_offer: VerifiedSharedMarketOffer
-    approval_payload_sha256: str
+def _calc_private_paths(bundle: NativePluginBundleInspection) -> tuple[str, ...]:
+    if CALC_PRIVATE_MANIFEST_ROLE in bundle.roles:
+        return (*CALC_PRIVATE_PLUGIN_PATHS, CALC_PRIVATE_MANIFEST_NAME)
+    return _CALC_PRIVATE_PATHS
 
 
-def inspect_shared_catalogs_in_directory(
-    directory: Path, baseline: NativePluginBundleInspection, *,
-    calc_client: tuple[str, Path, Path], toolkit_client: tuple[str, Path] | None = None,
-    expected_calc_core_sha256: str | None = None,
-) -> VerifiedSharedDirectory:
-    """只核对实际文件与已签范围，不加载组件、不授权替换或清理。"""
-    _plain(directory, directory=True)
-    if not baseline.ready or baseline.layout != SPLIT_PLUGIN_LAYOUT or baseline.capture_protocol_version is None:
-        raise ValueError('signed Calc baseline is not available')
-    if has_pending_native_update(directory):
-        raise ValueError('shared directory has an unfinished component update')
-
-    try:
-        offer = parse_verified_shared_market_offer(
-            read_bounded_proof_file(directory / SHARED_CATALOG_NAME, limit=MAX_MARKET_CATALOG),
-        )
-        if (approval := offer.component_approval) is not None:
-            if (approval.protocol_version != baseline.capture_protocol_version
-                    or not baseline.native_capabilities <= approval.capabilities):
-                raise ValueError('approved manifest does not cover the Calc capabilities')
-            approval_digest = match_component_clients(
-                approval, calc_client, toolkit_client, expected_calc_core_sha256=expected_calc_core_sha256,
-            )
-        else:
-            assert offer.archive_sha256 is not None
-            approval_digest = match_signed_approval(
-                (offer.approval_payload, offer.approval_signature),
-                ApprovalExpectation(offer.source_commit, offer.archive_sha256, offer.members,
-                                    baseline.capture_protocol_version, baseline.native_capabilities),
-                calc_client, toolkit_client, allow_more_capabilities=True,
-                expected_calc_core_sha256=expected_calc_core_sha256,
-            )
-    except (OSError, ValueError) as error:
-        raise ValueError('no local signed market and Calc approval pair covers these exact installed files') from error
-
-    members = (*_SHARED_PROXY_PATHS, SHARED_CATALOG_NAME)
-    before = _signed_disk_stamp(directory, members)
-    if before is None or before.name_conflicts:
-        raise ValueError('shared directory component layout is not stable and canonical')
-    matches = _matches_signed_targets(directory, dict(offer.members))
-    if before != _signed_disk_stamp(directory, members) or has_pending_native_update(directory):
-        raise ValueError('shared directory changed while verifying components')
-    if not matches:
-        raise ValueError('no local signed market and Calc approval pair covers these exact installed files')
-    return VerifiedSharedDirectory(SHARED_CATALOG_NAME, offer, approval_digest)
+def _host_supports_delivery(directory: Path, bundle: NativePluginBundleInspection, manifest: CalcSharedManifest) -> bool:
+    if CALC_PRIVATE_MANIFEST_ROLE not in bundle.roles:
+        return True
+    relative = 'd3d12.dll'
+    return authenticated_host_supports_private_manifest(
+        directory / relative, manifest.members[relative],
+    )
 
 
 def _matches_signed_targets(directory: Path, members: dict[str, tuple[int, str]]) -> bool:
@@ -95,25 +56,53 @@ def _matches_signed_targets(directory: Path, members: dict[str, tuple[int, str]]
         return False
 
 
-_RUNTIME_WATCH_PATHS = (*_SHARED_PROXY_PATHS, SHARED_CATALOG_NAME)
+_SHARED_DLL_PATHS = tuple(sorted(_SHARED_DLL_NAMES))
+_RUNTIME_WATCH_PATHS = (*_SHARED_DLL_PATHS, SHARED_CATALOG_NAME)
+
+
+def _supports_calc(manifest: CalcSharedManifest, bundle: NativePluginBundleInspection) -> bool:
+    versions_ok = all(r.meets(MIN_SHARED_VERSIONS[k]) for k, r in manifest.records.items())
+    return (versions_ok
+            and manifest.protocol_version == bundle.capture_protocol_version
+            and bundle.native_capabilities <= manifest.capabilities)
+
+
+def inspect_calc_shared_directory(directory: Path, bundle: NativePluginBundleInspection) -> CalcSharedManifest:
+    """按当前 Calc 要求核对四件清单、接口和实际 DLL。"""
+    _plain(directory, directory=True)
+    if not bundle.ready or bundle.layout != SPLIT_PLUGIN_LAYOUT or bundle.capture_protocol_version is None:
+        raise ValueError('signed Calc baseline is not available')
+    before = _signed_disk_stamp(directory, _RUNTIME_WATCH_PATHS)
+    if before is None or before.name_conflicts or has_pending_native_update(directory):
+        raise ValueError('shared component directory is not stable and canonical')
+    raw = read_bounded_proof_file(directory / SHARED_CATALOG_NAME, limit=MAX_MARKET_CATALOG)
+    manifest = authenticate_calc_shared_manifest(raw)
+    if not _supports_calc(manifest, bundle) or not _host_supports_delivery(directory, bundle, manifest):
+        raise ValueError('signed component manifest does not cover the Calc capabilities or interface')
+    if not _matches_signed_targets(directory, dict(manifest.members)):
+        raise ValueError('actual DLLs do not match the signed Calc shared manifest')
+    if before != _signed_disk_stamp(directory, _RUNTIME_WATCH_PATHS) or has_pending_native_update(directory):
+        raise ValueError('shared directory changed while verifying components')
+    return manifest
 
 
 @dataclass(frozen=True)
 class SharedRuntimeObservation:
     game_directory: Path
-    executables: tuple[Path, Path]
-    stamp: tuple[_SignedDiskStamp, tuple[int, ...], tuple[int, ...]] | None
+    stamp: _SignedDiskStamp | None
     reusable: bool
     calc_files_ready: bool
 
 
 @dataclass(frozen=True)
 class SharedProxyUpdate:
-    source: Path | None
+    source: Path | bytes | None
     previous_files: dict[str, str | None] | None  # None 时沿用已有整包部署门禁。
     selected_manifest_sha256: str | None
     preserved_files: dict[str, str]
-    catalog_only: bool = False
+    waits_for_version_confirmation: bool = False
+    verified: dict[str, tuple[int, str]] = field(default_factory=dict)
+    pending_dlls: frozenset[str] = frozenset()
 
     @property
     def changes_files(self) -> bool:
@@ -124,34 +113,28 @@ def _packaged_shared_catalog(root: Path, bundle: NativePluginBundleInspection) -
     return (root / bundle.roles['host']).parent / SHARED_CATALOG_NAME
 
 
-def shared_proxy_package_changes(root: Path, bundle: NativePluginBundleInspection, directory: Path) -> bool:
+def shared_proxy_package_changes(
+    root: Path, bundle: NativePluginBundleInspection, directory: Path, *, prefer_packaged_upgrade: bool = False,
+) -> bool:
     try:
-        update = prepare_shared_proxy_update(root, directory, bundle)
+        update = prepare_shared_proxy_update(root, directory, bundle, prefer_packaged_upgrade=prefer_packaged_upgrade)
         return update is not None and update.changes_files
     except (OSError, ValueError):
         # 有清单但核对失败，交由已有部署门禁报告，不能误报已就绪。
         return True
 
 
-def _authenticate(offer: VerifiedSharedMarketOffer) -> AuthenticatedSharedApproval:
-    if offer.component_approval is not None:
-        return offer.component_approval
-    assert offer.archive_sha256 is not None
-    return authenticate_shared_approval(
-        (offer.approval_payload, offer.approval_signature), source_commit=offer.source_commit,
-        archive_sha256=offer.archive_sha256, members=offer.members,
-    )
-
-
 def prepare_shared_proxy_update(
-    root: Path, directory: Path, bundle: NativePluginBundleInspection,
+    root: Path, directory: Path, bundle: NativePluginBundleInspection, *, prefer_packaged_upgrade: bool = False,
 ) -> SharedProxyUpdate | None:
-    # 共用套适配时不替换；升级只按验签后的 UETools 版本及双方能力决定。
+    # 手动部署只影响专用件的覆盖选择，不强制更新已达标的共用件。
     if not bundle.ready or bundle.layout != SPLIT_PLUGIN_LAYOUT:
         return None
     source = _packaged_shared_catalog(root, bundle)
+    source_dir = source.parent
     catalog = directory / SHARED_CATALOG_NAME
-    footprint = (*_SHARED_PROXY_PATHS, *_CALC_PRIVATE_PATHS, SHARED_CATALOG_NAME)
+    private_paths = _calc_private_paths(bundle)
+    footprint = (*_RUNTIME_WATCH_PATHS, *private_paths)
     before = _signed_disk_stamp(directory, footprint)
     try:
         old_raw = read_bounded_proof_file(catalog, limit=MAX_MARKET_CATALOG)
@@ -163,17 +146,6 @@ def prepare_shared_proxy_update(
     if before is None or before.name_conflicts or has_pending_native_update(directory):
         raise ValueError('shared component paths are not stable and canonical')
 
-    desktop, core = _runtime_desktop_executable(), bundle.roles.get('core')
-    if desktop is None or core is None:
-        raise ValueError('no verified Calc release identity')
-    calc = _client_execution_identity((__version__, desktop, root / core))
-    if calc[-1] != bundle.files[core]:
-        raise ValueError('executed capture Core does not match the verified Calc bundle')
-
-    def supports_calc(approval: AuthenticatedSharedApproval) -> bool:
-        return (approval.protocol_version == bundle.capture_protocol_version
-                and bundle.native_capabilities <= approval.capabilities and calc in approval.calc_builds)
-
     deploy_roles = {path: role for role, path in bundle.deployment_paths.items()}
 
     def bundled_member(path: str) -> tuple[int, str]:
@@ -183,23 +155,55 @@ def prepare_shared_proxy_update(
         relative = bundle.roles[role]
         return _plain(root / relative).st_size, bundle.files[relative]
 
-    if old_raw is None:
-        selected = parse_verified_shared_market_offer(raw)
-        if not supports_calc(_authenticate(selected)) or any(
-            bundled_member(path) != selected.members[path] for path in selected.members
-        ):
-            raise ValueError('packaged files do not match the approved Calc projection')
-        return SharedProxyUpdate(source, None, sha256(raw).hexdigest(), {}, selected.component_approval is not None)
+    def packaged_manifest(data: bytes) -> CalcSharedManifest:
+        selected = authenticate_calc_shared_manifest(data)
+        if (not _supports_calc(selected, bundle)
+                or not _host_supports_delivery(source_dir, bundle, selected)
+                or any(bundled_member(k) != v for k, v in selected.members.items())):
+            raise ValueError('invalid packaged component set')
+        return selected
 
-    old = parse_verified_shared_market_offer(old_raw)
-    previous = _authenticate(old)
-    shared = dict(old.members)
-    if not _matches_signed_targets(directory, shared):
-        raise ValueError('installed files do not match the signed shared projection')
+    if old_raw is None:
+        selected = packaged_manifest(raw)
+        installed = before.members_present(footprint)
+        if (not bundle.individual_private_proofs or CALC_PRIVATE_MANIFEST_NAME not in installed
+                or not installed.isdisjoint(_SHARED_DLL_PATHS)):
+            return SharedProxyUpdate(source, None, sha256(raw).hexdigest(), {})
+        # 共用件全部为空时，随包证明只定义空位；剩下的专用件必须通过自己的清单核验。
+        previous = selected
+    else:
+        previous = authenticate_calc_shared_manifest(old_raw)
+    shared = dict(previous.members)
+    # 只把确实不存在的文件当空位；无权限、重定向和字节不符都不授权替换。
+    existing: dict[str, str | None] = {
+        SHARED_CATALOG_NAME: sha256(old_raw).hexdigest() if old_raw is not None else None,
+    }
+    missing = set()
+    for path, (size, digest) in shared.items():
+        try:
+            actual = _read_signed_target(directory / path, size, has_previous_identity=False)
+        except FileNotFoundError:
+            missing.add(path)
+            existing[path] = None
+            continue
+        if old_raw is None or actual != (digest, size):
+            raise ValueError('installed files do not match the signed shared projection')
+        existing[path] = digest
 
     private: dict[str, str | None] = {}
-    available = {path: bundled_member(path) for path in _CALC_PRIVATE_PATHS}
-    for path, (size, digest) in available.items():
+    available = {path: bundled_member(path) for path in private_paths}
+    private_records = {}
+    signed_private = available
+    if CALC_PRIVATE_MANIFEST_NAME in available:
+        try:
+            installed_proof = read_bounded_proof_file(directory / CALC_PRIVATE_MANIFEST_NAME,
+                                                      limit=CALC_PRIVATE_MANIFEST_LIMIT)
+        except FileNotFoundError:
+            installed_proof = None
+        if installed_proof is not None:
+            signed_private, private_records = private_manifest_details(installed_proof)
+            signed_private[CALC_PRIVATE_MANIFEST_NAME] = (len(installed_proof), sha256(installed_proof).hexdigest())
+    for path, (size, digest) in signed_private.items():
         try:
             actual = _read_signed_target(directory / path, size, has_previous_identity=False)
         except FileNotFoundError:
@@ -211,47 +215,85 @@ def prepare_shared_proxy_update(
     if before != _signed_disk_stamp(directory, footprint) or has_pending_native_update(directory):
         raise ValueError('shared directory changed while verifying components')
 
-    existing = {**{path: digest for path, (_, digest) in shared.items()}, **private,
-                SHARED_CATALOG_NAME: sha256(old_raw).hexdigest()}
-    if supports_calc(previous):
-        missing = {path: None for path, digest in private.items() if digest is None}
-        # 缺失的专用件由本版随包清单核对，补件不改变已验共用版本。
-        return SharedProxyUpdate(None, missing, None, {path: digest for path, digest in existing.items()
-                                                        if digest is not None})
+    existing.update(private)
+    private_old = {k for k, record in private_records.items()
+                   if private[k] is not None and not record.meets(MIN_PRIVATE_VERSIONS[k])}
+    changes = {k: private[k] for k, (_, digest) in available.items() if private[k] != digest}
+    if private_records and not private_old and not prefer_packaged_upgrade and all(private.values()):
+        changes.clear()
+    if private_old and (not bundle.individual_private_proofs or CALC_PRIVATE_MANIFEST_NAME not in changes):
+        raise ValueError('no valid private upgrade')
+    wait = bool(private_old)
+    # 专用件部署时随包覆盖；检测计数只包含缺失、过旧的 DLL。
+    pending = missing | private_old | {k for k in changes if k.endswith('.dll')
+                                       and (not private_records or private[k] is None)}
+    verified = {**shared, **signed_private}
+    catalog_source = catalog_digest = None
+    host_ok = 'd3d12.dll' not in missing and _host_supports_delivery(directory, bundle, previous)
+    if missing or not _supports_calc(previous, bundle) or not host_ok:
+        if old_raw is not None:
+            raw = _packaged_catalog_bytes(source)
+            if raw is None:
+                raise ValueError('missing approved component files')
+            selected = packaged_manifest(raw)
+        else:
+            # 仅余专用清单：首次核对已读取随包清单，直接沿用同一份内容。
+            selected = previous
+        stale = {k for k, r in previous.records.items() if not r.meets(MIN_SHARED_VERSIONS[k])}
+        if not host_ok and 'd3d12.dll' not in missing | stale:
+            raise ValueError('installed host does not support component signatures')
+        if not stale and not missing:
+            raise ValueError('current component records do not support this interface')
+        # 逐件保留对应的清单原文，不用随包哈希替代已装组件的哈希。
+        chosen = dict(previous.records)
+        for k in missing | stale:
+            chosen[k] = selected.records[k]
+        if chosen != selected.records:
+            raw = encode_records(chosen, shared=True)
+            selected = authenticate_calc_shared_manifest(raw)
+            source = raw
+        if not _supports_calc(selected, bundle):
+            raise ValueError('merged records do not cover required capabilities')
+        pending.update(stale)
+        wait |= bool(stale - missing)
+        if (previous.protocol_version != selected.protocol_version
+                or (missing != shared.keys() and not previous.capabilities <= selected.capabilities)):
+            raise ValueError('deployment would drop installed capabilities')
+        changes.update({k: existing[k] for k, (_, digest) in selected.members.items() if existing[k] != digest})
+        if old_raw != raw:
+            catalog_source, catalog_digest = source, sha256(raw).hexdigest()
+            changes[SHARED_CATALOG_NAME] = existing[SHARED_CATALOG_NAME]
+    preserved = {k: v for k, v in existing.items() if v is not None and k not in changes}
+    pending.update(k for k in changes if k in shared)
+    return SharedProxyUpdate(
+        catalog_source, changes, catalog_digest, preserved, waits_for_version_confirmation=wait,
+        verified={k: v for k, v in verified.items() if existing[k] and k not in pending
+                  and (k in preserved or k in private_records)},
+        pending_dlls=frozenset(pending),
+    )
 
-    raw = _packaged_catalog_bytes(source)
-    if raw is None:
-        raise ValueError('no approved newer UETools component set is packaged')
-    selected = parse_verified_shared_market_offer(raw)
-    next_approval = _authenticate(selected)
-    if ((old.component_approval is not None and selected.component_approval is None)
-            or bundle.native_capabilities <= previous.capabilities
-            or selected.version_order <= old.version_order or not supports_calc(next_approval)
-            or previous.protocol_version != next_approval.protocol_version
-            or not previous.capabilities <= next_approval.capabilities
-            or not previous.calc_builds <= next_approval.calc_builds
-            or not previous.toolkit_builds <= next_approval.toolkit_builds
-            or any(bundled_member(path) != selected.members[path] for path in selected.members)):
-        raise ValueError('no newer approved set preserves both clients and matches packaged components')
-    digest = sha256(raw).hexdigest()
-    desired = {**{path: fact[1] for path, fact in selected.members.items()},
-               **{path: fact[1] for path, fact in available.items()}, SHARED_CATALOG_NAME: digest}
-    # 清单版不删除旧 .sig，也不为未改变的 DLL 发起写入。
-    changes = {path: existing.get(path) for path, digest in desired.items() if digest != existing.get(path)}
-    preserved = {path: fact for path, fact in existing.items() if fact is not None and path not in changes}
-    return SharedProxyUpdate(source, changes, digest, preserved)
+
+def shared_version_upgrade_pending(
+    root: Path, directory: Path, bundle: NativePluginBundleInspection,
+) -> bool:
+    """仅对可核验、可原地升级的旧组件，等待现有部署引导里的手动确认。"""
+    try:
+        update = prepare_shared_proxy_update(root, directory, bundle)
+    except (OSError, ValueError):
+        return False
+    return update is not None and update.waits_for_version_confirmation
 
 
 def automatic_proxy_write_allowed(
     root: Path, directory: Path, bundle: NativePluginBundleInspection, deployment: NativePluginDeploymentInspection,
 ) -> bool | None:
-    # True：允许写入；False：保留不可核验的现场；None：已兼容，无须写入。
+    # True：允许写入；False：保留不可核验的现场；None：不自动写入（已兼容或等待引导确认）。
     try:
         update = prepare_shared_proxy_update(root, directory, bundle)
     except (OSError, ValueError):
         return False
     if update is not None and update.previous_files is not None:
-        return True if update.changes_files else None
+        return True if update.changes_files and not update.waits_for_version_confirmation else None
     return automatic_deployment_files_ok(deployment, layout=bundle.layout)
 
 
@@ -262,34 +304,12 @@ def _packaged_catalog_bytes(source: Path) -> bytes | None:
         return None
 
 
-def _runtime_desktop_executable() -> Path | None:
-    # 源码运行时的 python.exe 不是签名证明里审核的 Calc 成品。
-    return Path(sys.executable) if getattr(sys, 'frozen', False) and sys.executable else None
-
-
-def _executable_metadata(path: Path) -> tuple[int, ...]:
-    info = path.lstat()
-    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
-            info.st_mode, getattr(info, 'st_file_attributes', 0))
-
-
-def _runtime_stamp(
-    directory: Path, executables: tuple[Path, Path],
-) -> tuple[_SignedDiskStamp, tuple[int, ...], tuple[int, ...]] | None:
-    try:
-        signed_layout = _signed_disk_stamp(directory, _RUNTIME_WATCH_PATHS)
-        return None if signed_layout is None else (signed_layout, _executable_metadata(executables[0]),
-                                                   _executable_metadata(executables[1]))
-    except OSError:
-        return None
-
-
 def shared_runtime_snapshot_current(
     owned: NativePluginDeploymentInspection | None, shared: SharedRuntimeObservation | None,
 ) -> bool:
     return deployed_signed_snapshot_current(owned) and (
         shared is None or (
-            shared.stamp is not None and shared.stamp == _runtime_stamp(shared.game_directory, shared.executables)
+            shared.stamp is not None and shared.stamp == _signed_disk_stamp(shared.game_directory, _RUNTIME_WATCH_PATHS)
         )
     )
 
@@ -301,32 +321,23 @@ def observe_runtime_shared_catalog(
     if (owned is None or owned.files_compatible or bundle.layout != SPLIT_PLUGIN_LAYOUT
             or not bundle.ready or owned.game_directory is None):
         return None
-    desktop = _runtime_desktop_executable()
-    if desktop is None or not desktop.is_absolute():
-        return None
-    if (role := bundle.roles.get('core')) is None or not (core_hash := bundle.files.get(role)):
-        return None
-    # 与组合根启动原生 Core 共用同一已验清单角色，环境变量中的其他 Core 不参与。
-    core = bundle.manifest_path.parent / role
-    directory, paths = owned.game_directory, (desktop, core)
-    stamp = _runtime_stamp(directory, paths)
+    directory = owned.game_directory
+    stamp = _signed_disk_stamp(directory, _RUNTIME_WATCH_PATHS)
     reusable = calc_files_ready = False
-    if stamp is not None and not stamp[0].name_conflicts:
+    if stamp is not None and not stamp.name_conflicts:
         try:
-            inspect_shared_catalogs_in_directory(
-                directory, bundle, calc_client=(__version__, desktop, core), expected_calc_core_sha256=core_hash,
-            )
+            # 同一次文件检查已经验过同一整包要求时，只复核目录戳，不再读取四个 DLL。
+            current = deployed_signed_snapshot_current(owned)
+            if owned.shared_verified_against is not bundle or not current:
+                inspect_calc_shared_directory(directory, bundle)
             reusable = True
             # Calc 独有组件另做核对；只读预览不会补装。
-            private = tuple(owned.files.get(path) for path in _CALC_PRIVATE_PATHS)
+            private_paths = _calc_private_paths(bundle)
             layout = owned.signature_layout_stamp
-            if layout is not None and not layout.name_conflicts.intersection(_CALC_PRIVATE_PATHS):
-                calc_files_ready = all(item is not None and item.matches_bundle for item in private) and (
-                    deployed_signed_snapshot_current(owned)
-                )
+            if layout is not None and not layout.name_conflicts.intersection(private_paths):
+                calc_files_ready = current and owned.runtime_files_compatible
         except (OSError, ValueError):
             pass
-    # 核对期间可执行文件、凭据或实际组件发生变化时，丢掉结论并允许下一轮重查。
-    if stamp != _runtime_stamp(directory, paths):
+    if stamp != _signed_disk_stamp(directory, _RUNTIME_WATCH_PATHS):
         stamp, reusable, calc_files_ready = None, False, False
-    return SharedRuntimeObservation(directory, paths, stamp, reusable, calc_files_ready)
+    return SharedRuntimeObservation(directory, stamp, reusable, calc_files_ready)

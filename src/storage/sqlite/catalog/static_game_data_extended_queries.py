@@ -484,7 +484,7 @@ class StaticGameDataExtendedQueriesMixin(ForkPermanentPropertyProjectionMixin):
     def list_equipment_plans(self) -> list[dict[str, Any]]:
         """Return every official equipment plan without per-role query fan-out.
 
-        The weighted-allocation page needs the full role directory.  Keeping
+        Role selection needs the full role directory.  Keeping
         this as a batch query prevents its initial render from issuing the five
         plan queries once for every character.
         """

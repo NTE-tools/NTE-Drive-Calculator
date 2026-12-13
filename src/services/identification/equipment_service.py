@@ -64,8 +64,7 @@ class EquipmentIdentificationService:
         )
         settings_service = MatchingSettingsService(user_database_path, scope=matching_scope)
         settings = settings_service.load()
-        context = build_equipment_match_context(orchestrator, settings, cancel_check=cancel_check,
-                                                batch_defaults=blueprint_executor is not None)
+        context = build_equipment_match_context(orchestrator, settings, cancel_check=cancel_check)
         context = replace(context, settings_identity=settings_service.identity(settings))
         scoring = ScoringEngine(
             str(config_dir),

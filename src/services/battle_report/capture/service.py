@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import ExitStack
 import time
 from concurrent.futures import CancelledError
 from collections.abc import Mapping
@@ -12,6 +13,7 @@ from typing import Any, Literal
 from src.domain.battle_report.capture.state import BattleCaptureState, EMPTY_BATTLE_CAPTURE_STATE
 from src.domain.battle_report.capture.summary import BattleSummary
 from src.domain.battle_report.history.records import BattleSummaryPersistenceOutcome
+from src.integrations.game_runtime.native_capture_process import reserve_native_battle
 from src.integrations.native_core.nte_core_battle import (
     parse_battle_axis,
     parse_battle_record,
@@ -61,6 +63,7 @@ class BattleCaptureService:
         required_source: Literal["native", "packet"] | None = None,
         comparison_id: str | None = None,
         operation_guard: OperationGuard | None = None,
+        reservation: ExitStack | None = None,
     ) -> None:
         if raw_capture_enabled and raw_capture_directory is None:
             raise ValueError("启用战报原始抓包时必须提供账号抓包目录")
@@ -70,6 +73,7 @@ class BattleCaptureService:
             not comparison_id.strip() or required_source not in {"native", "packet"}
         ):
             raise ValueError("双路配对需要有效标识和明确采集来源")
+        self._reservation = reservation
         self._client_factory = client_factory
         self._operation_guard = operation_guard
         self._required_source = required_source
@@ -121,22 +125,36 @@ class BattleCaptureService:
         self._require_start_permission()
         if self.is_running:
             return
-        self._stop_event.clear()
-        self._summary_event.clear()
-        with self._lock:
-            self._discard_requested = False
-            self._native_terminal = None
-            self._requested_end_reason = None
-            self._latest_summary, self._event_error = None, None
-            self._source_battle_record_id, self._axis_cursor = None, None
-            self._last_sequence = -1
-        self._publish("starting", "正在启动 nte-core 战斗采集……", running=True)
-        self._thread = threading.Thread(
-            target=self._run,
-            name="battle-capture-service",
-            daemon=True,
-        )
-        self._thread.start()
+        if self._reservation is not None:
+            reservation = self._reservation.pop_all()
+            self._reservation = None
+        else:
+            reservation = reserve_native_battle() if self._required_source == "native" else ExitStack()
+
+        def run_capture() -> None:
+            with reservation:
+                self._run()
+
+        try:
+            self._stop_event.clear()
+            self._summary_event.clear()
+            with self._lock:
+                self._discard_requested = False
+                self._native_terminal = None
+                self._requested_end_reason = None
+                self._latest_summary, self._event_error = None, None
+                self._source_battle_record_id, self._axis_cursor = None, None
+                self._last_sequence = -1
+            self._publish("starting", "正在启动 nte-core 战斗采集……", running=True)
+            self._thread = threading.Thread(
+                target=run_capture,
+                name="battle-capture-service",
+                daemon=True,
+            )
+            self._thread.start()
+        except BaseException:
+            reservation.close()
+            raise
 
     def request_stop(self, *, end_reason: Literal["scene_transition"] | None = None) -> None:
         if not self.is_running:
@@ -178,6 +196,17 @@ class BattleCaptureService:
     def _run(self) -> None:
         captured_at_utc = _utc_now()
         start_requested_at = time.monotonic()
+        startup_ms = {}
+
+        def start_costs():
+            # 总耗时包含等待就绪；末次 RPC 单列，不把共享会话等待算成原生执行。
+            if self._required_source == "native":
+                for key in ("start_wait_ms", "start_rpc_ms"):
+                    value = getattr(client, key, None)
+                    if isinstance(value, (int, float)):
+                        startup_ms[key] = value
+            return startup_ms
+
         log_event(
             "INFO",
             "battle_report.capture_starting",
@@ -206,6 +235,8 @@ class BattleCaptureService:
                 self._prune_raw_captures()
             client = self._client_factory()
             self._client = client
+            if self._required_source == "native":
+                startup_ms["client_ready_ms"] = round((time.monotonic() - start_requested_at) * 1000, 2)
             if self._summary_writer is not None:
                 self._summary_writer.begin_capture(
                     capture_operation_id=self._operation_context.operation_id,
@@ -222,6 +253,8 @@ class BattleCaptureService:
             self._packet_capture_waiting = supports_packet_wait(client, source)
             client.add_event_handler("event.battle.summary", self._on_summary_event)
             client.add_event_handler("event.capture.status", self._on_capture_status)
+            if source == "native":
+                startup_ms["before_start_ms"] = round((time.monotonic() - start_requested_at) * 1000, 2)
             capture_started = start_battle_capture(
                 client, source=source, require_start=self._require_start_permission,
                 stop_event=self._stop_event, stop_timeout_seconds=self._stop_timeout_seconds,
@@ -235,7 +268,7 @@ class BattleCaptureService:
                 capture_was_started = True
                 log_event("INFO", "battle_report.capture_started", "战报采集已就绪，开始监听",
                           self._operation_context, phase="running", source=source,
-                          duration_ms=round((time.monotonic() - start_requested_at) * 1000, 2))
+                          duration_ms=round((time.monotonic() - start_requested_at) * 1000, 2), **start_costs())
                 if not self._stop_event.is_set():
                     self._publish(
                         "running",
@@ -438,6 +471,7 @@ class BattleCaptureService:
                 phase="failed",
                 result="failed",
                 error=safe_exception(terminal_error),
+                **(start_costs() if not capture_was_started else {}),
             )
 
     def _require_start_permission(self) -> None:

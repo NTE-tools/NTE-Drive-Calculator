@@ -7,7 +7,8 @@ from typing import Mapping
 
 from src.domain.localization.catalog import localized_text
 from src.integrations.components.legacy_game_proxy import legacy_game_proxy_present
-from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS
+from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOUTS, inspect_native_plugin_bundle
+from src.integrations.components.shared_catalog_discovery import observe_runtime_shared_catalog, shared_version_upgrade_pending
 from src.integrations.components.inspection import inspect_deployed_native_plugin
 from src.integrations.components.environment import (
     EquipmentPluginDeploymentError, mod_workspace_registry_snapshot,
@@ -23,7 +24,7 @@ class UpgradeEvidence:
 
     @property
     def requires_attention(self) -> bool:
-        return self.kind in {"legacy", "update", "path_unknown"}
+        return self.kind in {"legacy", "update", "path_unknown", "signed_version_update"}
 
 
 def inspect_upgrade_evidence(*, application_root: Path, game_path: str,
@@ -108,6 +109,7 @@ def inspect_upgrade_evidence(*, application_root: Path, game_path: str,
             localized_text(text_catalog, "components.upgrade_guide.reason.no_legacy_evidence",
                            "尚无旧插件部署证据。"),
             "", method)
+    signed_directory = game_directory
     if method == "loader":
         if not deployment.get("native_workspace_root"):
             return UpgradeEvidence(
@@ -116,7 +118,9 @@ def inspect_upgrade_evidence(*, application_root: Path, game_path: str,
                                "尚无 Loader 部署证据。"),
                 "", method)
         try:
-            compatible = loader.inspect_native_workspace().files_compatible
+            workspace = loader.inspect_native_workspace()
+            compatible = workspace.files_compatible
+            signed_directory = getattr(workspace, "workspace_path", None)
         except (OSError, ValueError, AttributeError, EquipmentPluginDeploymentError) as error:
             return UpgradeEvidence(
                 "path_unknown",
@@ -131,12 +135,29 @@ def inspect_upgrade_evidence(*, application_root: Path, game_path: str,
                 localized_text(text_catalog, "components.upgrade_guide.reason.no_legacy_evidence",
                                "尚无旧插件部署证据。"),
                 "", method)
+        bundle = inspect_native_plugin_bundle(application_root)
         inspection = inspect_deployed_native_plugin(
             application_root=application_root, game_executable_path=path,
-            deployment_record=deployment,
+            deployment_record=deployment, bundle_inspection=bundle,
         )
         compatible = inspection.files_compatible
+        if not compatible and bundle.ready:
+            # 已签共用套按能力复用；缺 Calc 专用件由既有部署入口处理，不进入旧套清理。
+            shared = observe_runtime_shared_catalog(inspection, bundle)
+            compatible = (shared is not None and shared.reusable
+                          and not getattr(inspection, "pending_signed_upgrade", False))
     if not compatible:
+        if signed_directory is not None and shared_version_upgrade_pending(
+            application_root, signed_directory,
+            bundle if method != "loader" else inspect_native_plugin_bundle(application_root),
+        ):
+            return UpgradeEvidence(
+                "signed_version_update",
+                localized_text(text_catalog, "components.upgrade_guide.reason.component_mismatch",
+                               "当前组件与本版本配套文件不一致。"),
+                localized_text(text_catalog, "components.upgrade_guide.detail.deploy_signed_update",
+                               "退出游戏后，从环境设置部署更新；无需先清理已验签的旧组件。"),
+                method)
         return UpgradeEvidence(
             "update",
             localized_text(text_catalog, "components.upgrade_guide.reason.component_mismatch",

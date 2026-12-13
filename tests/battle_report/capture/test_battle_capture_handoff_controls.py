@@ -34,7 +34,10 @@ def test_capture_factory_checks_frozen_start_before_and_during_handoff(monkeypat
         account_settings=SimpleNamespace(load=lambda _: {}),
         paths=SimpleNamespace(static_database_path=Path("static.sqlite3")))
     policy = SimpleNamespace(allowed=lambda cap: cap == "native_battle", require=lambda _: None)
-    owner = SimpleNamespace(is_running=lambda: False, _work_mode_service=policy,
+    class CaptureOwner(BattleCaptureControlsMixin, SimpleNamespace):
+        pass
+
+    owner = CaptureOwner(is_running=lambda: False, _work_mode_service=policy,
         _operation_token=0, _app_context=context, _closing=False,
         _invalidate_analysis_loading=lambda: None, _inventory_sync_is_running=lambda: False,
         _history_factory=lambda _: None, _persistence_factory=lambda *_: None,

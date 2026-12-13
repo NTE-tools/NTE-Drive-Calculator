@@ -131,9 +131,10 @@ def allocation_role_state_from_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     tape = plan.get("assigned_tape")
     result = {"blueprint_layout": board, "equipped_tape": {"uid": tape.uid} if tape is not None else None,
               "equipped_drives": [{"uid": drive.uid, "shape_id": drive.shape_id} for drive in plan_drives(plan)]}
-    if "native_layout" in plan:
-        from copy import deepcopy
-        result["native_layout"] = deepcopy(plan["native_layout"])
+    for field in ("native_layout", "drive_blocks"):
+        if field in plan:
+            from copy import deepcopy
+            result[field] = deepcopy(plan[field])
     return result
 
 

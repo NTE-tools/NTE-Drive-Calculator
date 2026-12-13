@@ -38,6 +38,34 @@ def test_bundled_component_matches_all_four_including_zero_damage_members_and_re
     assert changed.source_input_digest != result.source_input_digest
 
 
+def test_batch_uses_one_call_and_isolates_missing_report(tmp_path, monkeypatch):
+    from src.integrations.analysis_core.analysis_core_release import create_bundled_analysis_client
+
+    case = create_axis_catalog_case(tmp_path)
+    attach_native_team(case)
+    deps = replace(case["dependencies"], generation=0)
+    with UserDataDao(deps.user_database_path) as dao:
+        team = dao.save_team(TeamDraft("ABCD", (1008, 1004, 1003, 1072)))
+    client = create_bundled_analysis_client(static_database_path=deps.static_database_path, cancelled=lambda: False)
+    service = TeamReportMatchingService(dependencies=deps, context_is_current=lambda _: True,
+                                        client_factory=lambda **_: client)
+    original = service.discover().candidates[0]
+    single = service.match_page(team, (original,)).results[0]
+    missing = replace(original, range=replace(original.range, record_id=999999))
+    calls = []
+    run = client._run
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(client, "_run", counted)
+    first, middle, last = service.match_page(team, (original, missing, original)).results
+    assert calls == [1]
+    assert single.status == MatchStatus.MATCHED and first == single == last
+    assert middle.status == MatchStatus.INSUFFICIENT
+
+
 def test_team_graduation_composition_only_updates_axis_after_explicit_confirmation(tmp_path):
     from PySide6.QtWidgets import QDialogButtonBox, QWidget
     from tests.support.auto_sync_ui_fixture import application

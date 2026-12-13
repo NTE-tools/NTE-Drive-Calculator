@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import nullcontext
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from copy import deepcopy
@@ -19,6 +20,7 @@ from src.domain.battle_report.build.inputs import (
 from src.services.battle_report.build.equipment import battle_equipment_items
 from src.services.battle_report.build.graduation_assumptions import freeze_graduation_assumptions
 from src.integrations.runtime.bundled_resources import bundled_config_dir
+from src.integrations.static_catalog.static_catalog_release import StaticCatalogReadUnit, static_catalog_read_unit
 from src.observability import OperationContext
 from src.observability.operation import log_event
 from src.services.battle_report.build.offline_analysis import (
@@ -121,11 +123,13 @@ class BattleReportPersistenceService:
                                                  captured_at_utc=captured_at_utc,
                                                  account_generation=dependencies.generation)
                 return
+            if dependencies.static_database_path is None:
+                raise UserDataError("战报采集缺少静态数据库路径")
             if capture_source == "native":
-                frozen_build = self._freeze_capture_build(user_dao)
+                # 仅本次开报共用一份已核验的静态发行和账号读快照，退出读事务后才暂存。
+                with static_catalog_read_unit(dependencies.static_database_path) as unit, user_dao.read_consistent_state():
+                    frozen_build = self._freeze_capture_build(user_dao, static_read_unit=unit)
             else:
-                if dependencies.static_database_path is None:
-                    raise UserDataError("战报采集缺少静态数据库路径")
                 with StaticGameDataDao(dependencies.static_database_path) as static_dao:
                     static_summary = static_dao.summary()
                 frozen_build = {"freeze_phase": "capture_start", "snapshot_id": None,
@@ -143,7 +147,8 @@ class BattleReportPersistenceService:
             )
 
     def _freeze_capture_build(self, user_dao: UserDataDao, character_ids: tuple[int, ...] | None = None,
-                              *, resolve_stats: bool = True) -> dict[str, Any]:
+                              *, resolve_stats: bool = True,
+                              static_read_unit: StaticCatalogReadUnit | None = None) -> dict[str, Any]:
         dependencies = self._dependencies
         if dependencies.static_database_path is None:
             raise UserDataError("战报采集缺少静态数据库路径")
@@ -152,7 +157,8 @@ class BattleReportPersistenceService:
         world_bonus = WorldBonusSettings.from_payload(
             user_dao.list_application_setting_copies().get(WORLD_BONUS_SETTING_KEY),
         ).to_payload()
-        with StaticGameDataDao(dependencies.static_database_path) as static_dao:
+        with (nullcontext(static_read_unit.dao) if static_read_unit is not None else
+              StaticGameDataDao(dependencies.static_database_path)) as static_dao:
             static_summary = static_dao.summary()
             dataset = dict(static_summary.get("dataset") or {})
             profiles = self._load_effective_profiles(static_dao=static_dao, user_dao=user_dao)
@@ -164,6 +170,7 @@ class BattleReportPersistenceService:
             stats = self._resolve_character_stat_snapshots(
                 dependencies=dependencies, user_dao=user_dao, snapshot_id=snapshot_id,
                 character_ids=tuple(profiles), profiles=profiles, frozen_equipment=equipment, frozen_world_bonus=world_bonus,
+                static_read_unit=static_read_unit,
             ) if resolve_stats else {}
         return {
             "schema_version": 1, "freeze_phase": "capture_start", "snapshot_id": snapshot_id,
@@ -331,12 +338,15 @@ class BattleReportPersistenceService:
         profiles: Mapping[int, Mapping[str, Any]],
         frozen_equipment: Sequence[Mapping[str, Any]] | None = None,
         frozen_world_bonus: Mapping[str, Any] | None = None,
+        static_read_unit: StaticCatalogReadUnit | None = None,
     ) -> dict[int, list[dict[str, Any]]]:
         """将可用于公式的角色属性与历史配装一同冻结。"""
 
         all_items = (list(frozen_equipment) if frozen_equipment is not None else
                      user_dao.list_inventory_items(snapshot_id, equipped=True) if snapshot_id is not None else [])
         snapshots: dict[int, list[dict[str, Any]]] = {}
+        # 只复用当前读取单元下的静态资源，不缓存账号面板或跨战报复用详情。
+        request_cache: dict[object, Any] | None = {} if static_read_unit is not None else None
         for character_id in character_ids:
             profile = profiles.get(character_id)
             if not isinstance(profile, Mapping):
@@ -356,6 +366,9 @@ class BattleReportPersistenceService:
                 character_id,
                 include_inventory_contexts=False,
                 static_database_path=dependencies.static_database_path,
+                static_read_unit=static_read_unit,
+                user_read_unit=user_dao if static_read_unit is not None else None,
+                request_cache=request_cache,
             )
             detail["profile"] = dict(profile)
             if frozen_world_bonus is not None:

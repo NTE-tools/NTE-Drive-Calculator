@@ -76,6 +76,7 @@ def _inspect_snapshot(self, *, refresh: bool = False, check_equipment: bool = Tr
     try:
         capabilities = (client.hello_result or {}).get("capabilities", [])
         # 状态 RPC 不持有战报停止/超时 abort 所需的 owner 锁。
+        self._check_snapshot_priority()
         status = self._status_queries.read(client)
         self._runtime_cost_log.observe(status)
         domains = {}
@@ -124,7 +125,8 @@ def _inspect_snapshot(self, *, refresh: bool = False, check_equipment: bool = Tr
                                 "message": error.message,
                                 "reason": reason if isinstance(reason, str) else "",
                             }
-            self._guard("native_sync")
+            # 即使不刷新，开报也可能在前一个 RPC 期间排队；不再占锁追加状态请求。
+            self._check_inspection(client)
             domains = client.call("native.snapshot.status", {})
         equipment = None
         # 装备接口检测在游戏线程执行，后台同步观察不应反复发起；实际装配仍逐次复核。

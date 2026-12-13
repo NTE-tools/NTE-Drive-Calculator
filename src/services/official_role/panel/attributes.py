@@ -268,18 +268,13 @@ def _context_calculation_items(context: Mapping[str, Any]) -> list[dict[str, Any
     """
 
     if "calculation_items" in context:
+        # 替换候选的两处引用是同一个冻结元组，此时 UID 集合必然一致。
+        if context["calculation_items"] is context.get("items"):
+            return list(context["calculation_items"] or ())
         calculation_items = list(context.get("calculation_items") or ())
         items = list(context.get("items") or ())
-        calculation_uids = {
-            _item_uid(item)
-            for item in calculation_items
-            if _item_uid(item) is not None
-        }
-        item_uids = {
-            _item_uid(item)
-            for item in items
-            if _item_uid(item) is not None
-        }
+        calculation_uids = {uid for item in calculation_items if (uid := _item_uid(item)) is not None}
+        item_uids = {uid for item in items if (uid := _item_uid(item)) is not None}
         if calculation_uids == item_uids:
             return calculation_items
         return items

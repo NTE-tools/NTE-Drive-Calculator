@@ -89,6 +89,8 @@ class ComponentUpgradeGuideMixin:
             return "path"
         if evidence.kind in {"legacy", "update"} or self.policy.settings.pending_cleanup and self._upgrade_flow_active:
             return "cleanup"
+        if evidence.kind == "signed_version_update":
+            return "deploy"  # 复用既有部署入口，不走清理步骤。
         if not self._upgrade_flow_active:
             return None
         settings = self.policy.settings

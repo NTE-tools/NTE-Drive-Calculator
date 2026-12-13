@@ -31,7 +31,7 @@
     "battle_axis_deep_search_v1",
     "equipment_scoring_v1",
     "allocation_blueprints_v1",
-    "weighted_allocation_v1",
+    "allocation_drive_blocks_v1",
     "allocation_postprocess_v1",
     "allocation_group_postprocess_v1",
     "allocation_group_postprocess_v2",
@@ -41,6 +41,7 @@
     "allocation_suit_crit_v1",
     "damage_allocation_baseline_fallback_v1",
     "battle_axis_team_v1",
+    "battle_axis_team_batch_v1",
     "battle_axis_fixed_team_v1",
     "battle_axis_evaluate_v1",
     "battle_axis_postprocess_v1",
@@ -54,13 +55,13 @@
     "team_axis_graduation_fixed_axis_ratio_v1",
     "team_axis_context_snapshot_compact_v1"
   ],
-  "sha256": "81046d18ccf116e1f145c7571dad09c24ab35b4411ef9748afc7efbd969b8598",
-  "size_bytes": 20263424,
+  "sha256": "101884df278d2bc4b0ee66ad107607d50fcb2e5ed60a66b6484b2ee081f97039",
+  "size_bytes": 20192256,
   "source_base_commit": "82fb34da0aec2e7384e248b8dbf015f151e701ff",
   "source_worktree_modified": true,
   "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
   "license_sha256": "e0eedba615d5cd1b986afb6c5b3a4b1ae33713e7e9dc74d19daec5e3221f9d2e",
   "dependency_notices_sha256": "3a298a7e765f7a401645648d6c887183e9567ecc6e84f0ed802ffa30b538b78c",
-  "scope": "native read-only account and static database loading, frozen battle analysis, replay, robust target fitting, buff and equipment counterfactuals, marginal panel, frozen drive allocation, weighted allocation and bounded blueprint generation; Python owns user input, request freezing, process lifecycle and rendering",
-  "source_input_sha256": "bb896790381d3771f7f63e949625ebc09a557bb754750731ed34380f041405fe"
+  "scope": "native read-only account and static database loading, frozen battle analysis, replay, robust target fitting, buff and equipment counterfactuals, marginal panel, frozen drive allocation with grid coordinates and bounded blueprint generation; Python owns user input, request freezing, process lifecycle and rendering",
+  "source_input_sha256": "35f1988d46f42e33c34aaab9c4395ce11e37f48b6ae159ea5e2d3bb2a81b9ce8"
 }

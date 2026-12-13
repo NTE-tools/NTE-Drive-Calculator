@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from src.domain.localization.catalog import localized_text
 from src.domain.equipment.geometry.drive_layout import extract_drive_blocks_from_state
 from src.domain.equipment.geometry.native_layout import validate_native_layout
+from src.domain.equipment.geometry.native_drive_blocks import validate_drive_blocks
 from src.domain.equipment.loadouts.loadout_plan_scores import exact_assignment_score_total
 from src.domain.equipment.loadouts.virtual_equipment import (
     is_virtual_equipment_assignment,
@@ -365,6 +366,19 @@ class SavedStateLoadoutBridge:
             except (ValueError, TypeError, KeyError) as error:
                 raise SavedStateLoadoutError("原生配装的冻结布局或装备身份验收失败") from error
             blocks = []
+        elif "drive_blocks" in role_state:
+            try:
+                drives = role_state["equipped_drives"]
+                by_uid = {drive["uid"]: drive for drive in drives}
+                if len(by_uid) != len(drives):
+                    raise ValueError("duplicate drive")
+                placed = validate_drive_blocks(
+                    role_state["drive_blocks"], role_state["blueprint_layout"],
+                    {uid: drive["shape_id"] for uid, drive in by_uid.items()},
+                )
+                blocks = [{"drive": by_uid[uid], "cells": cells} for uid, cells in placed.items()]
+            except (ValueError, TypeError, KeyError) as error:
+                raise SavedStateLoadoutError("原生配装的冻结布局或装备身份验收失败") from error
         else:
             blocks = extract_drive_blocks_from_state({role_name: dict(role_state)})
         for block in blocks:

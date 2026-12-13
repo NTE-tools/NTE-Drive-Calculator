@@ -17,7 +17,7 @@ from src.integrations.components.native_files import (
 )
 from src.integrations.components.native_plugin_bundle import SPLIT_PLUGIN_LAYOUT, inspect_native_plugin_bundle
 from src.integrations.components.shared_catalog_discovery import (
-    SHARED_CATALOG_NAME, observe_runtime_shared_catalog, shared_proxy_package_changes,
+    SHARED_CATALOG_NAME, shared_proxy_package_changes,
 )
 from src.services.components.loader_service import ModPluginLoadingError, ModPluginLoadingWaiting
 from src.utils.logger import logger
@@ -156,7 +156,7 @@ def refresh_native_plugin_status(window) -> None:
                 bundle_inspection=bundle,
                 text_catalog=getattr(window, 'text_catalog', None),
             )
-            _set_component_status(label, ready=result.files_compatible, issues=result.issues, text_catalog=getattr(window, 'text_catalog', None))
+            _set_component_status(label, ready=result.runtime_files_compatible, issues=result.issues, text_catalog=getattr(window, 'text_catalog', None))
 
 
 def _confirm_d3d_deployment(window, signed_set: bool) -> bool:
@@ -220,17 +220,17 @@ def deploy_native_plugin_from_settings(window) -> None:
     executable = window.work_mode_service.settings.game_executable
     generation = window.operation_generation()
     if (bundle.layout == SPLIT_PLUGIN_LAYOUT and executable
-            and (Path(executable).parent / SHARED_CATALOG_NAME).is_file()
-            and not shared_proxy_package_changes(window.app_context.paths.root, bundle, Path(executable).parent)):
+            and (Path(executable).parent / SHARED_CATALOG_NAME).is_file()):
         def verify_existing():
+            if shared_proxy_package_changes(
+                window.app_context.paths.root, bundle, Path(executable).parent, prefer_packaged_upgrade=True,
+            ):
+                return False
             observed = inspect_deployed_native_plugin(
                 application_root=window.app_context.paths.root, game_executable_path=executable,
                 bundle_inspection=bundle,
             )
-            if observed.files_compatible:
-                return True
-            shared = observe_runtime_shared_catalog(observed, bundle)
-            return shared is not None and shared.reusable
+            return observed.runtime_files_compatible
 
         reused = _run_deployment_worker(window, verify_existing)
         if (window.operation_generation() != generation
@@ -283,6 +283,7 @@ def deploy_native_plugin_from_settings(window) -> None:
                 operation_guard=guard,
                 cleanup_legacy_proxy=True,
                 deployment_record=policy.deployment_record,
+                prefer_packaged_upgrade=True,
             )
 
         try:

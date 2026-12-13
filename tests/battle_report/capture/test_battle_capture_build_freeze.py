@@ -26,10 +26,12 @@ def capture(tmp_path, request):
     service = BattleReportPersistenceService(dependencies=dependencies, context_is_current=lambda _: True,
                                             operation_context=OperationContext.create("battle_report"))
     profiles = {1072: _profile(1072, "fork_Test")}
-    with patch("src.services.battle_report.persistence.StaticGameDataDao") as static, \
+    with patch("src.services.battle_report.persistence.static_catalog_read_unit") as unit, \
+            patch("src.services.battle_report.persistence.StaticGameDataDao") as static, \
             patch.object(service, "_load_effective_profiles", return_value=profiles), \
             patch.object(service, "_resolve_character_stat_snapshots", side_effect=lambda **kw: {cid: [{"source_group": "resolved", "property_id": "CritDamageBase", "display_name": "暴击伤害", "value": 0.5, "is_percent": True, "ordinal": 0}] for cid in kw["character_ids"]}):
         static.return_value.__enter__.return_value.summary.return_value = {"dataset": {"dataset_id": "fixture-v1"}, "schema_version": 32}
+        unit.return_value.__enter__.return_value.dao = static.return_value.__enter__.return_value
         service.begin_capture(capture_operation_id="capture", captured_at_utc="2026-09-11T00:00:00Z", capture_source=getattr(request, "param", "native"))
         yield service, dependencies, snapshot_id, profiles
 
@@ -295,3 +297,33 @@ def test_settlement_cannot_rewrite_original_native_evidence(capture):
         with pytest.raises(UserDataError, match="不能替换原生首击证据"):
             dao.freeze_battle_settlement_build("capture", changed, account_generation=deps.generation)
         assert dao.load_battle_capture_build("capture") == before
+
+
+def test_native_start_verifies_catalog_once_per_freeze_and_reloads_next_time(tmp_path, monkeypatch):
+    from src.integrations.static_catalog.static_catalog_release import WindowsStaticFilePin
+
+    path = tmp_path / "account.sqlite3"
+    with UserDataDao(path, account_id="fixture") as dao:
+        dao.import_inventory_snapshot(_snapshot(1, [_equipped_item(101, 11, 1072)]))
+    static = Path(__file__).resolve().parents[3] / "data" / "game_static.sqlite3"
+    service = BattleReportPersistenceService(
+        dependencies=BattleReportPersistenceDependencies("fixture", path, 3, static),
+        context_is_current=lambda _: True, operation_context=OperationContext.create("battle_report"),
+    )
+    reads = []
+    original = WindowsStaticFilePin.sha256
+
+    def counted(pin):
+        reads.append(pin.path)
+        return original(pin)
+
+    monkeypatch.setattr(WindowsStaticFilePin, "sha256", counted)
+    for operation in ("first", "second"):
+        reads.clear()
+        service.begin_capture(capture_operation_id=operation, captured_at_utc="2026-09-11T00:00:00Z",
+                              capture_source="native")
+        with UserDataDao(path) as dao:
+            frozen = dao.load_battle_capture_build(operation)
+        assert len(frozen["profiles"]) > 1
+        assert set(frozen["stat_snapshots"]) == set(frozen["profiles"])
+        assert reads == [static]

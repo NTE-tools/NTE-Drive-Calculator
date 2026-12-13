@@ -12,6 +12,10 @@ from typing import Mapping
 from src.integrations.components.game_component_bundle import (
     GameComponentBundleInspection, _COMMIT, _HASH, _file_path, _unique_object,
 )
+from src.integrations.components._calc_private_manifest import (
+    CALC_PRIVATE_MANIFEST_NAME, CALC_PRIVATE_MANIFEST_ROLE,
+    private_manifest_details, authenticated_host_supports_private_manifest, read_calc_private_manifest,
+)
 from src.domain.localization.catalog import TextCatalog, localized_text
 
 
@@ -51,11 +55,22 @@ TRAINING_DEPLOYMENT_PATHS = {
     "training_signature": "plugins/NTE_PluginTraining.dll.sig",
 }
 
+SHARED_MANIFEST_ROLE = "shared_manifest"
+SHARED_SIDECAR_ROLES = frozenset({"user_signature", "capture_signature", "training_signature"})
+
+
 def native_deployment_paths(layout: str, roles=()) -> Mapping[str, str]:
     if layout == SPLIT_PLUGIN_LAYOUT:
-        return MappingProxyType({**HOT_PLUGIN_DEPLOYMENT_PATHS, **HUD_DEPLOYMENT_PATHS,
-                                 **PERFORMANCE_DEPLOYMENT_PATHS, **(TRAINING_DEPLOYMENT_PATHS
-                                 if set(roles) & TRAINING_DEPLOYMENT_PATHS.keys() else {})})
+        paths = {**HOT_PLUGIN_DEPLOYMENT_PATHS, **HUD_DEPLOYMENT_PATHS, **PERFORMANCE_DEPLOYMENT_PATHS,
+                 **(TRAINING_DEPLOYMENT_PATHS if set(roles) & TRAINING_DEPLOYMENT_PATHS.keys() else {})}
+        if SHARED_MANIFEST_ROLE in roles:
+            # 分件清单由部署计划单独写入，不能把它再当作一个插件重复复制。
+            for role in SHARED_SIDECAR_ROLES:
+                paths.pop(role, None)
+        if CALC_PRIVATE_MANIFEST_ROLE in roles:
+            del paths['hud_signature'], paths['performance_signature']
+            paths[CALC_PRIVATE_MANIFEST_ROLE] = CALC_PRIVATE_MANIFEST_NAME
+        return MappingProxyType(paths)
     if layout == HOT_PLUGIN_LAYOUT:
         return MappingProxyType({**HOT_PLUGIN_DEPLOYMENT_PATHS, **(PERFORMANCE_DEPLOYMENT_PATHS
                                 if set(roles) & PERFORMANCE_DEPLOYMENT_PATHS.keys() else {})})
@@ -69,7 +84,9 @@ def is_complete_signed_deployment_set(paths: Collection[str]) -> bool:
     return any(names == set(native_deployment_paths(layout, optional).values())
                for layout, options in (
                    (HOT_PLUGIN_LAYOUT, ((), PERFORMANCE_DEPLOYMENT_PATHS)),
-                   (SPLIT_PLUGIN_LAYOUT, ((), TRAINING_DEPLOYMENT_PATHS)),
+                   (SPLIT_PLUGIN_LAYOUT, ((), TRAINING_DEPLOYMENT_PATHS,
+                                          (CALC_PRIVATE_MANIFEST_ROLE,),
+                                          (*TRAINING_DEPLOYMENT_PATHS, CALC_PRIVATE_MANIFEST_ROLE))),
                ) for optional in options)
 
 
@@ -88,6 +105,7 @@ class NativePluginBundleInspection(GameComponentBundleInspection):
     native_capabilities: frozenset[str] = frozenset()
     upgrade_from: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     upgrade_from_sets: tuple[Mapping[str, str], ...] = ()
+    individual_private_proofs: bool = False
 
     @property
     def deployment_paths(self) -> Mapping[str, str]:
@@ -102,7 +120,8 @@ def native_upgrade_predecessors(payload: dict) -> Mapping[str, tuple[str, ...]]:
     predecessors = {}
     for relative, hashes in declared.items():
         if relative not in {*NATIVE_PLUGIN_DEPLOYMENT_PATHS.values(), *HOT_PLUGIN_DEPLOYMENT_PATHS.values(),
-                            *PERFORMANCE_DEPLOYMENT_PATHS.values(), *HUD_DEPLOYMENT_PATHS.values(), *TRAINING_DEPLOYMENT_PATHS.values()}:
+                            *PERFORMANCE_DEPLOYMENT_PATHS.values(), *HUD_DEPLOYMENT_PATHS.values(),
+                            *TRAINING_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME}:
             raise ValueError("upgrade_from deployment path")
         if not isinstance(hashes, list) or not hashes or any(
             not isinstance(digest, str) or not _HASH.fullmatch(digest) for digest in hashes
@@ -125,6 +144,11 @@ def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], .
     if payload.get("layout") != SPLIT_PLUGIN_LAYOUT:
         raise ValueError("upgrade_from_sets layout")
     targets = set(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, payload.get("roles", {})).values())
+    if CALC_PRIVATE_MANIFEST_ROLE in payload.get("roles", {}):
+        targets.update((HUD_DEPLOYMENT_PATHS['hud_signature'], PERFORMANCE_DEPLOYMENT_PATHS['performance_signature']))
+    if SHARED_MANIFEST_ROLE in payload.get("roles", {}):
+        # 旧整套证明仍须完整，旧文件名只能出现在前驱记录中。
+        targets.update(native_deployment_paths(SPLIT_PLUGIN_LAYOUT, TRAINING_DEPLOYMENT_PATHS).values())
     result: list[Mapping[str, str]] = []
     for item in declared:
         if not isinstance(item, dict) or not item.keys() <= targets or not is_complete_signed_deployment_set(item.keys()):
@@ -179,6 +203,49 @@ def _validate_split_protection(root: Path, roles: dict, files: dict, digests: di
             raise ValueError("DLL embedded notice identity")
 
 
+def _validate_shared_manifest(root, roles, sizes, files, paths, capabilities) -> None:
+    from src.integrations.components._component_records import MIN_SHARED_VERSIONS
+    from src.integrations.components._shared_approval_binding import (
+        authenticate_calc_shared_manifest, read_bounded_proof_file,
+    )
+    from src.integrations.components._shared_market_offer import MAX_MARKET_CATALOG
+    from src.integrations.components.shared_catalog_discovery import SHARED_CATALOG_NAME
+
+    relative = roles[SHARED_MANIFEST_ROLE]
+    if Path(relative) != Path(roles["host"]).with_name(SHARED_CATALOG_NAME):
+        raise ValueError("shared manifest must accompany host")
+    raw = read_bounded_proof_file(root / relative, limit=MAX_MARKET_CATALOG)
+    if (len(raw), hashlib.sha256(raw).hexdigest()) != (sizes[relative], files[relative]):
+        raise ValueError("shared manifest bytes changed")
+    manifest = authenticate_calc_shared_manifest(raw)
+    if not manifest.records or not capabilities <= manifest.capabilities:
+        raise ValueError("missing shared component records or capabilities")
+    expected = {path: (sizes[roles[role]], files[roles[role]]) for role, path in paths.items()
+                if path in MIN_SHARED_VERSIONS}
+    if manifest.members != expected or not all(
+        r.meets(MIN_SHARED_VERSIONS[k]) for k, r in manifest.records.items()
+    ):
+        raise ValueError("shared manifest members do not match delivery")
+
+
+def _validate_private_manifest(root, roles, sizes, files, paths) -> bool:
+    proof_path = roles[CALC_PRIVATE_MANIFEST_ROLE]
+    raw = read_calc_private_manifest(root / proof_path)
+    if (len(raw), hashlib.sha256(raw).hexdigest()) != (sizes[proof_path], files[proof_path]):
+        raise ValueError("private proof bytes changed")
+    expected = {paths[role]: (sizes[roles[role]], files[roles[role]])
+                for role in ('hud_plugin', 'performance_plugin')}
+    from src.integrations.components._component_records import MIN_PRIVATE_VERSIONS
+
+    identities, records = private_manifest_details(raw)
+    if identities != expected or any(not r.meets(MIN_PRIVATE_VERSIONS[k]) for k, r in records.items()):
+        raise ValueError("private proof members do not match delivery")
+    host = roles['host']
+    if not authenticated_host_supports_private_manifest(root / host, (sizes[host], files[host])):
+        raise ValueError("delivered host cannot verify the private manifest")
+    return bool(records)
+
+
 def _inspect_native_plugin_payload(
     root: Path, manifest: Path, payload: object, *,
     text_catalog: TextCatalog | None = None,
@@ -188,6 +255,7 @@ def _inspect_native_plugin_payload(
     capture_protocol = None
     predecessors = MappingProxyType({})
     predecessor_sets = ()
+    individual_private_proofs = False
     issues = []
     layout = NATIVE_PLUGIN_LAYOUT
     try:
@@ -227,10 +295,21 @@ def _inspect_native_plugin_payload(
         if len(set(raw_capabilities)) != len(raw_capabilities) or not NATIVE_PLUGIN_CAPABILITIES.issubset(raw_capabilities):
             raise ValueError("required capabilities")
         capabilities = frozenset(raw_capabilities)
-        if capabilities & {'calc.quick_wheel.v1', 'calc.quick_wheel.v2'} and not TRAINING_DEPLOYMENT_PATHS.keys() <= declared_roles.keys():
-            raise ValueError('quick wheel capability requires signed training plugin pair')
-        if 'performance.trace.v1' in capabilities and not PERFORMANCE_DEPLOYMENT_PATHS.keys() <= declared_roles.keys():
-            raise ValueError('performance capability requires signed plugin pair')
+        shared_manifest = SHARED_MANIFEST_ROLE in declared_roles
+        if shared_manifest and (layout != SPLIT_PLUGIN_LAYOUT or CALC_PRIVATE_MANIFEST_ROLE not in declared_roles
+                                or SHARED_SIDECAR_ROLES & declared_roles.keys()):
+            raise ValueError("conflicting shared plugin delivery formats")
+        training_roles = {"training_plugin"} if shared_manifest else TRAINING_DEPLOYMENT_PATHS.keys()
+        if capabilities & {'calc.quick_wheel.v1', 'calc.quick_wheel.v2'} and not training_roles <= declared_roles.keys():
+            raise ValueError('quick wheel capability requires verified training plugin')
+        private_manifest = CALC_PRIVATE_MANIFEST_ROLE in deployment_paths
+        performance_proof = CALC_PRIVATE_MANIFEST_ROLE if private_manifest else 'performance_signature'
+        if 'performance.trace.v1' in capabilities and not {'performance_plugin', performance_proof} <= declared_roles.keys():
+            raise ValueError('performance capability requires signed plugin')
+        if private_manifest and {'hud_signature', 'performance_signature'} & declared_roles.keys():
+            raise ValueError('two different private plugin trust policies declared')
+        if not private_manifest and CALC_PRIVATE_MANIFEST_ROLE in declared_roles:
+            raise ValueError('private plugin proof requires the split layout')
         commits = {key: value.casefold() for key, value in declared_commits.items()}
         digests = {key: value.casefold() for key, value in declared_digests.items()}
         seen = set()
@@ -272,6 +351,10 @@ def _inspect_native_plugin_payload(
                 raise ValueError("program identity")
         if layout == SPLIT_PLUGIN_LAYOUT:
             _validate_split_protection(root, roles, files, digests)
+        if shared_manifest:
+            _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities)
+        if private_manifest:
+            individual_private_proofs = _validate_private_manifest(root, roles, sizes, files, deployment_paths)
     except (OSError, UnicodeError, ValueError, TypeError):
         issues.append(localized_text(
             text_catalog,
@@ -283,6 +366,7 @@ def _inspect_native_plugin_payload(
         file_sizes=MappingProxyType(sizes), input_digests=MappingProxyType(digests),
         source_commits=MappingProxyType(commits), capture_protocol_version=capture_protocol,
         native_capabilities=capabilities, upgrade_from=predecessors, upgrade_from_sets=predecessor_sets,
+        individual_private_proofs=individual_private_proofs,
     )
 
 

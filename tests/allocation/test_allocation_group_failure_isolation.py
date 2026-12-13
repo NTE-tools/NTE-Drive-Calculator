@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 
 from src.integrations.allocation.native_allocation import create_allocation_executor
-from src.models.equipment import Drive
+from src.models.equipment import Drive, DriveShape
 from src.optimizer.allocation_kernel import AllocationKernelRequest
 from src.optimizer.scoring import ScoringEngine
 
@@ -61,13 +61,14 @@ class GroupFailureIsolationTests(unittest.TestCase):
         blueprints = {
             name: [{
                 "set_pieces": [], "extra_pieces": ["Y" if name == "D" else "X"],
-                "board": [], "set_effect_mode": "none",
+                "board": [["Y" if name == "D" else "X"]], "set_effect_mode": "none",
             }]
             for name in names
         }
         request = AllocationKernelRequest(
             inventory=inventory, roles_db=roles,
-            sets_db={"Set": {"shapes": ["X", "Y"]}}, shapes_db={},
+            sets_db={"Set": {"shapes": ["X", "Y"]}},
+            shapes_db={s: DriveShape(shape_id=s, label=s, matrix=[[1]], area=1) for s in ("X", "Y")},
             blueprints_db=blueprints, role_order=names,
             strategy="role_priority", module_set_targets={}, set_effect_modes={},
             core_main_filters={}, core_set_targets={}, stat_priority_configs={},

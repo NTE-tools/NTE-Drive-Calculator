@@ -490,34 +490,14 @@ class WarehouseStateManagementService:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                if latest_snapshot_id is None:
-                    message = (
-                        "未在限定时间内收到修改后的新背包快照；"
-                        "当前 nte-core 协议不能主动要求游戏刷新，"
-                        "需等待游戏后续产生完整背包数据"
-                    )
-                else:
-                    message = (
-                        localized_text(None, 'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.f3e5f184a', '已收到新快照 #{latest_snapshot_id}，但仍有 {remaining_mismatches} 件状态尚未确认', latest_snapshot_id=f'{latest_snapshot_id}', remaining_mismatches=f'{remaining_mismatches}')
-                    )
-                return latest_snapshot_id, False, message
+                break
             try:
                 state = self.sync_service.wait_for_snapshot(
                     after_snapshot_id=cursor,
                     timeout=remaining,
                 )
             except TimeoutError:
-                if latest_snapshot_id is None:
-                    message = (
-                        "未在限定时间内收到修改后的新背包快照；"
-                        "当前 nte-core 协议不能主动要求游戏刷新，"
-                        "需等待游戏后续产生完整背包数据"
-                    )
-                else:
-                    message = (
-                        localized_text(None, 'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.f3e5f184a', '已收到新快照 #{latest_snapshot_id}，但仍有 {remaining_mismatches} 件状态尚未确认', latest_snapshot_id=f'{latest_snapshot_id}', remaining_mismatches=f'{remaining_mismatches}')
-                    )
-                return latest_snapshot_id, False, message
+                break
             except Exception as exc:
                 return (
                     latest_snapshot_id,
@@ -557,6 +537,35 @@ class WarehouseStateManagementService:
                 progress_callback,
                 localized_text(None, 'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.fc1f48d59', '快照 #{snapshot_id} 尚有 {remaining_mismatches} 件未确认，继续等待…', snapshot_id=f'{snapshot_id}', remaining_mismatches=f'{remaining_mismatches}'),
             )
+
+        # 同步先落库再发布状态；通知晚到时只读核对已提交的新原生快照。
+        if self.check_current is not None:
+            self.check_current()
+        with self.dao_factory(self.database_path) as user_dao:
+            saved_id = user_dao.current_inventory_snapshot_id()
+            if saved_id is not None and saved_id > cursor:
+                with user_dao.read_consistent_state():
+                    summary = user_dao.inventory_snapshot_summary(saved_id)
+                    if summary and summary["source"] == "nte_core" and summary["complete"]:
+                        rows = user_dao.list_inventory_items(saved_id)
+                        remaining_mismatches = self._count_state_mismatches(rows, changes)
+                        latest_snapshot_id = saved_id
+        if self.check_current is not None:
+            self.check_current()
+        if latest_snapshot_id is not None and remaining_mismatches == 0:
+            return latest_snapshot_id, True, None
+        if latest_snapshot_id is None:
+            return None, False, localized_text(
+                None,
+                'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.t4d3f5214',
+                '未在限定时间内取得可用于核对的新背包快照，装备状态暂未确认。请等背包刷新后再核对。',
+            )
+        return latest_snapshot_id, False, localized_text(
+            None,
+            'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.f3e5f184a',
+            '已收到新快照 #{latest_snapshot_id}，但仍有 {remaining_mismatches} 件状态尚未确认',
+            latest_snapshot_id=f'{latest_snapshot_id}', remaining_mismatches=f'{remaining_mismatches}',
+        )
 
     @staticmethod
     def _command_state_projection(
