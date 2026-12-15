@@ -114,11 +114,20 @@ def test_generation_failure_logs_cause_and_keeps_original_error(monkeypatch):
     assert fields["error_chain"][1]["error_type"] == "PermissionError"
 
 
-def test_drive_percent_default_old_grades_and_strict_bounds():
+@pytest.mark.parametrize(("score", "expected"), [
+    (324.8, 86), (327.39, 88), (334.08, 90), (343, 96),
+    (330.74, 88), (330.75, 90),  # 先按仓库分四舍五入，再把差距加倍。
+    (0, 80), (300, 80), (315, 80), (350, 100), (351, 100),
+    (None, None), (-1, None), (float("nan"), None), (float("inf"), None),
+])
+def test_automatic_drive_percent_doubles_gap_from_full_score(score, expected):
+    from src.domain.equipment.warehouse.drive_retention import mapped_percent
+    assert mapped_percent(score) == expected
+
+
+def test_drive_percent_old_grades_and_manual_bounds():
     from src.domain.equipment.warehouse.intelligent_rules import normalize_dynamic
-    from src.domain.equipment.warehouse.drive_retention import mapped_percent, drive_percent
-    assert [mapped_percent(n) for n in (324.8, 327.39, 334.08, 350, 330.75)] == [93, 94, 95, 100, 95]
-    assert mapped_percent(None) is None
+    from src.domain.equipment.warehouse.drive_retention import drive_percent
     assert drive_percent("ACE") == 80 and drive_percent("D") == 0
     for choice in ("0%", "91%", "100%"):
         assert normalize_dynamic({"smart_kind": "grade", "grade": choice})["grade"] == choice
@@ -137,12 +146,12 @@ def test_percent_manual_and_off_survive_regeneration_and_auto_can_be_restored(ap
     try:
         bar.refresh()
         assert bar.grade.value() == 95 and remembered() is None
-        bar.grade.setValue(89)
-        assert remembered() == '89%'
+        bar.grade.setValue(75)
+        assert remembered() == '75%'
         bar.no_extra.click()
         assert remembered() == 'none' and not bar.grade.isEnabled()
         bar.use_default.click()
-        assert remembered() is None and bar.grade.value() == 95 and not bar.no_extra.isChecked()
+        assert remembered() is None and bar.grade.value() == 90 and not bar.no_extra.isChecked()
     finally:
         bar.close()
         bar.deleteLater()

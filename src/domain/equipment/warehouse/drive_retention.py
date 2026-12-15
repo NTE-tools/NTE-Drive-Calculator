@@ -16,10 +16,12 @@ def drive_percent(choice: str) -> int:
 
 
 def mapped_percent(score: float | None) -> int | None:
-    """仓库分满分 350，展示整数百分点。资料不足时由调用方明确采用缺样本策略。"""
+    """按仓库得分率推荐驱动保留线，资料不足时由调用方采用缺样本策略。"""
     if score is None or not isfinite(score) or score < 0:
         return None
-    return min(100, floor(score * 100 / 350 + 0.5))
+    # 先按整数百分点取整，再放宽与满分的差距。下限仅约束自动推荐。
+    warehouse_percent = min(100, floor(score * 100 / 350 + 0.5))
+    return max(80, 100 - 2 * (100 - warehouse_percent))
 
 
 def reaches_drive_threshold(score: float, area: int, choice: str) -> bool:
