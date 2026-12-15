@@ -4,9 +4,13 @@ from dataclasses import dataclass
 from concurrent.futures import CancelledError
 
 from src.domain.equipment.eligibility.management_settings import MatchingScope, normalize_warehouse_config
-from src.domain.equipment.warehouse.warehouse_decisions import DecisionStatus, manual_decision, scoring_decision
+from src.domain.equipment.warehouse.warehouse_decisions import (
+    DecisionStatus, WarehouseDecision, manual_decision, scoring_decision,
+)
 from src.services.identification.scoring_scope import prepare_management_scoring
 from src.models.equipment import Drive, Tape
+from src.domain.equipment.warehouse.warehouse_grouped_reserves import priority_combo
+from src.domain.equipment.warehouse.drive_retention import reaches_drive_threshold
 
 
 @dataclass(frozen=True)
@@ -73,6 +77,30 @@ def evaluate_predecessors(
                 roles,
                 incomplete_scopes=incomplete,
                 protected=item.uid in protected,
+            )
+    # 仓库自动规则不能弃置强制保留组合。逐件手工指定、未知状态、冲突及已有锁定决定仍按原口径处理。
+    smart = any(rule.get("enabled") and (rule.get("intelligent") or rule.get("smart_kind"))
+                for rule in config["preserve_rules"])
+    grouped = config["recommendation"].get("compact_reserves") is True
+    role_keys = set(data.get("roles", {}))
+    grade = next((r["grade"] for r in config["preserve_rules"]
+                  if r.get("enabled") and r.get("smart_kind") == "grade"), None)
+    for item in items:
+        checkpoint()
+        decision = decisions[item.uid]
+        if decision.stage not in {"manual", "scoring"} or decision.target != "discarded":
+            continue
+        # 分组模式不能让前置范围抢先排除达标驱动。未准备全角色评分时交给智能阶段复核。
+        grade_check = (grouped and grade and isinstance(item, Drive) and
+                       (not role_keys or not item.role_scores or not role_keys <= item.role_scores.keys()
+                        or any(reaches_drive_threshold(item.role_scores[k], item.area, grade) for k in role_keys)))
+        in_use = raw[item.uid].get("locked") or raw[item.uid].get("equipped")
+        if priority_combo(item.sub_stats) or grade_check or (grouped and in_use):
+            # 继续参与配装见证，允许智能阶段将其升为锁定。纯前置处理只恢复正常或保留原锁。
+            decisions[item.uid] = (
+                WarehouseDecision(item.uid, DecisionStatus.UNDECIDED, "manual") if smart else
+                WarehouseDecision(item.uid, DecisionStatus.DECIDED, decision.stage,
+                                  "locked" if raw[item.uid]["locked"] else "normal")
             )
     if timings is not None:
         timings.note("predecessors", item_count=len(items), undecided_count=len(remaining),

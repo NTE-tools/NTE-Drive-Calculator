@@ -116,6 +116,22 @@ def project_management_preview(host, expected, result, guard):
     _project_states(host, pending, projected, timings=timings)
     hint = getattr(host, "warehouse_hint", None)
     limitations = list(result.get("limitations", ()))
+    summary = result.get("preview_summary")
+    if summary:
+        text = host.text_catalog.render
+        first = text("warehouse.overflow.summary", **{k: summary[k] for k in (
+            "retained", "discard", "lock", "restore", "review")})
+        if summary["target"]:
+            first += "　" + text("warehouse.overflow.target", target=summary["target"], excess=summary["excess"])
+        if result.get("compact_reserves"):
+            breakdown = text("warehouse.reserve.summary", **{k: summary[k] for k in (
+                "equipped", "spares", "tapes", "drives", "high")})
+        else:
+            breakdown = text("warehouse.overflow.breakdown", **{k: summary[k] for k in (
+                "equipped", "grade", "unmatched")})
+        limitations[:0] = [first, breakdown]
+        if summary["excess"] and not result.get("compact_reserves"):
+            limitations.append(text("warehouse.overflow.suggest"))
     if any(row["uid"] in manual and "state_protected" in row.get("reasons", ())
            for row in owner.management_issues):
         limitations.append(host.text_catalog.render("warehouse.management.discard_protected"))

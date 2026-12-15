@@ -6,6 +6,7 @@ import json
 
 from src.domain.inventory.post_actions import merge_post_action_config
 from src.domain.equipment.warehouse.intelligent_rules import attach_origin
+from src.domain.equipment.warehouse.warehouse_grouped_reserves import OPTION_RULES, available_options
 from src.domain.equipment.warehouse.warehouse_rule_sections import partition_rules
 
 
@@ -71,6 +72,10 @@ def normalize_warehouse_config(raw=None):
     # 规范化后的数据也分区，防止其他调用者以混排隐式改变执行类型。
     manual, intelligent = partition_rules(rules)
     result["preserve_rules"] = manual + intelligent
+    available = available_options(intelligent)
+    for key in OPTION_RULES:
+        if key not in available or type(result["recommendation"].get(key)) is not bool:
+            result["recommendation"].pop(key, None)
     # 没有智能规则就不跳过评分；有规则时才恢复显式选择，旧字段缺失默认开启。
     result["skip_scoring"] = bool(intelligent) and (
         raw["skip_scoring"] is True if "skip_scoring" in raw else True

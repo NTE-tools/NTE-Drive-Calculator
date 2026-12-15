@@ -7,8 +7,8 @@ from PySide6.QtCore import QSize
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit, QSpinBox
 
 from src.app.window_geometry import fit_dialog_to_available_screen
-from src.domain.equipment.warehouse.intelligent_rules import KINDS
-from src.domain.equipment.scoring.grade_limits import GRADE_LADDER
+from src.domain.equipment.warehouse.drive_retention import drive_percent
+from src.ui.common.widgets import NoWheelSpinBox
 
 
 class IntelligentRuleEditor(QDialog):
@@ -23,7 +23,7 @@ class IntelligentRuleEditor(QDialog):
         self.enabled = QCheckBox(resolve_text_catalog(text_catalog).render('ui.equipment_management.init.enabled'))
         self.enabled.setChecked(rule["enabled"])
         layout.addRow(self.enabled)
-        detail = plain_label(KINDS[rule["smart_kind"]][1].replace("空幕", "卡带"))
+        detail = plain_label(self.text_catalog.render("ui.rules.summary.kind." + rule["smart_kind"]))
         detail.setWordWrap(True)
         add_plain_form_row(layout, resolve_text_catalog(text_catalog).render('ui.battle_report.factor.self_3'), detail)
         self.action = QComboBox()
@@ -43,10 +43,11 @@ class IntelligentRuleEditor(QDialog):
         self.reserve.setValue(rule["reserve"])
         if rule["smart_kind"] in {"current_tape", "current_drive", "future"}:
             layout.addRow(resolve_text_catalog(text_catalog).render('ui.equipment_management.init.layout_3') if rule["smart_kind"] == "current_drive" else resolve_text_catalog(text_catalog).render('ui.equipment_management.init.layout_4'), self.reserve)
-        self.grade = QComboBox()
-        self.grade.addItems(GRADE_LADDER)
-        self.grade.setCurrentText(rule["grade"])
         if rule["smart_kind"] == "grade":
+            self.grade = NoWheelSpinBox()
+            self.grade.setRange(0, 100)
+            self.grade.setSuffix("%")
+            self.grade.setValue(drive_percent(rule["grade"]))
             add_plain_form_row(layout, resolve_text_catalog(text_catalog).render('ui.equipment_management.init.layout_5'), self.grade)
         self.target = QSpinBox()
         self.target.setRange(0, 100000)
@@ -73,9 +74,11 @@ class IntelligentRuleEditor(QDialog):
             name=self.name.text().strip() or rule["name"],
             enabled=self.enabled.isChecked(),
             reserve=self.reserve.value(),
-            grade=self.grade.currentText(),
             action=self.action.currentData(),
         )
+        if rule["smart_kind"] == "grade" and self.grade.value() != drive_percent(rule["grade"]):
+            rule.update(grade=f"{self.grade.value()}%")
+            rule.pop("auto_percent", None)
         if rule["smart_kind"] == "future":
             rule["target_inventory_size"] = self.target.value()
         return rule

@@ -124,16 +124,13 @@ def test_default_persisted_policy_matches_old_recommendation_decisions():
     discards = {44, 50, 55, 61, 68, 74, 80, 89, 95}
     reviews = {9, 54}
     expected = ['lock' if i in locks else 'discard' if i in discards else 'review' if i in reviews else 'keep' for i in range(100)]
-    # 用户追加四词条无数量上限保护：只允许把旧弃置/待定提升为保留，不改原有配装和锁定。
+    # 双暴增伤不限第四条，另有驱动双暴攻击配环合或倾陷的显式保护。
     for index, fact in enumerate(facts):
-        keys = dict(fact.stats)
-        premium = ({'暴击率%', '暴击伤害%', '伤害增加%'} <= keys.keys()
-                   and {'攻击力%', '环合强度'} & keys.keys())
-        if fact.kind == 'drive':
-            premium = premium or ({'暴击率%', '暴击伤害%'} <= keys.keys() and (
-                '伤害增加%' in keys and bool({'生命值%', '防御力%', '倾陷强度'} & keys.keys())
-                or '攻击力%' in keys and bool({'环合强度', '倾陷强度'} & keys.keys())))
-        if premium:
+        keys = dict(fact.stats).keys()
+        triple = {'暴击率%', '暴击伤害%', '伤害增加%'} <= keys
+        drive_rule = (fact.kind == 'drive' and {'暴击率%', '暴击伤害%', '攻击力%'} <= keys
+                      and bool({'环合强度', '倾陷强度'} & keys))
+        if triple or drive_rule:
             if expected[index] in {'discard', 'review'}:
                 expected[index] = 'keep'
     assert [r['decision'] for r in new['rows']] == expected

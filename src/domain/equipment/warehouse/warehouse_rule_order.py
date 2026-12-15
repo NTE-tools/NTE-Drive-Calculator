@@ -17,6 +17,10 @@ def apply_ordered_rules(result, items, rules, *, matched_by_uid, protected_uids=
                 continue
             kind = rule.get('smart_kind')
             action = dynamic.get(kind) if kind else rule.get('action') if rule in matched else None
+            # 显式条件在旧模式仍按用户排序。自动冗余不得越过评级保护，分组模式也不让条件覆盖达标驱动。
+            if action == 'discard' and (row.get('priority_combo') or (
+                    row.get('grade_qualified') and (kind or result.get("compact_reserves")))):
+                continue
             if action not in {'keep', 'lock', 'discard'}:
                 continue
             row['winning_rule'] = {'position': position,
@@ -37,8 +41,11 @@ def apply_ordered_rules(result, items, rules, *, matched_by_uid, protected_uids=
                     text_catalog, 'warehouse.rule_order.dynamic_rule_order', '按已保存顺序执行动态规则'))
                 # 以下前缀是储备预算、评级保留等动态理由的内部证据码，筛选仍按原文前缀匹配。
                 prefixes = {'baseline': ('全角色',), 'current_tape': ('当前用途',), 'current_drive': ('当前用途',),
-                            'future': ('未来用途',), 'grade': ('评级保留',), 'redundant': ('当前用途已有评分候选',)}
-                row['reasons'].extend(r for r in model_reasons if r.startswith(prefixes.get(kind, ())))
+                            'future': ('未来用途',), 'grade': ('得分率保留',), 'redundant': ('当前用途已有评分候选',)}
+                if result.get("compact_reserves"):
+                    row['reasons'].extend(model_reasons)
+                else:
+                    row['reasons'].extend(r for r in model_reasons if r.startswith(prefixes.get(kind, ())))
             # 后续保护不覆盖首条弃置；其原始命中仍在动态证据中，整批合法性另行验证。
             if action == 'discard':
                 row['future_guards'] = []

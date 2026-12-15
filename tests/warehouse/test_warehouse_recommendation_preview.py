@@ -14,6 +14,36 @@ from src.services.inventory.recommendation.warehouse_recommendation_preview impo
 from src.storage.sqlite.inventory.warehouse_recommendation_inputs import recommendation_account_identity
 
 
+def test_replacing_a_spare_is_allowed_but_discarding_the_whole_group_is_not():
+    guard = RecommendationGuard(Path("unused"), 1, "identity", (), (), {}, {}, lambda: None,
+                                reserve_requirements={"a": (("b", "c"),)})
+    guard.require_targets({"a": "discarded", "b": "discarded"})
+    guard.require_targets({"b": "discarded", "c": "discarded"})
+    with pytest.raises(ValueError, match="至少保留"):
+        guard.require_targets({uid: "discarded" for uid in ("a", "b", "c")})
+
+
+def test_locking_or_discarding_last_idle_upgrade_requires_new_preview():
+    guard = RecommendationGuard(Path("unused"), 1, "identity", (), (), {}, {}, lambda: None,
+                                idle_requirements={"a": (("b", "c"), ("d",))})
+    guard.require_targets({"a": "discarded", "b": "locked"})
+    guard.require_targets({"b": "locked", "c": "discarded", "d": "locked"})
+    for state in ("locked", "discarded"):
+        with pytest.raises(ValueError, match="空闲"):
+            guard.require_targets({"a": "discarded", "b": "locked", "c": state})
+        with pytest.raises(ValueError, match="空闲"):
+            guard.require_targets({"a": "discarded", "d": state})
+
+
+def test_already_discarded_copy_does_not_replace_the_spare():
+    guard = RecommendationGuard(Path("unused"), 1, "identity", (), (), {}, {}, lambda: None,
+                                initially_discarded_uids=frozenset(("old",)),
+                                reserve_requirements={"last": (("old",),)})
+    with pytest.raises(ValueError, match="至少保留"):
+        guard.require_targets({"last": "discarded"})
+    guard.require_targets({"last": "discarded", "old": "normal"})
+
+
 def test_targets_respect_original_locks_equipped_and_review():
     rows = []
     for uid, action, locked, equipped, discarded in [

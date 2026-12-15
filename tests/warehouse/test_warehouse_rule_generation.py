@@ -24,7 +24,7 @@ def test_manual_rules_leave_controls_disabled_and_cannot_acquire_hidden_actions(
         bar.refresh()
         assert not bar.amount.isEnabled() and not bar.grade.isEnabled()
         bar.amount.setValue(800)
-        bar.grade.setCurrentIndex(bar.grade.findData('ACE'))
+        bar.grade.setValue(92)
         assert rules == before
         changed.assert_not_called()
     finally:
@@ -39,17 +39,19 @@ def test_active_controls_share_rule_values_and_disable_immediately(app):
     try:
         bar.refresh()
         bar.amount.setValue(800)
-        bar.grade.setCurrentIndex(bar.grade.findData('ACE'))
-        assert future['target_inventory_size']==800 and grade['grade']=='ACE'
+        bar.grade.setValue(92)
+        assert future['target_inventory_size']==800 and grade['grade']=='92%'
         assert future['intelligent']['edited'] and grade['intelligent']['edited']
         future['target_inventory_size']=1200;grade['grade']='SSS';bar.refresh()
-        assert bar.amount.value()==1200 and bar.grade.currentData()=='SSS'
+        assert bar.amount.value()==1200 and bar.grade.value()==70
         future['enabled']=False;grade['enabled']=False;bar.refresh()
         assert not bar.amount.isEnabled() and not bar.grade.isEnabled()
         future['enabled']=True;grade['enabled']=True;bar.refresh()
-        assert bar.amount.isEnabled() and bar.grade.currentData()=='SSS'
-        bar.grade.setCurrentIndex(bar.grade.findData('none'))
+        assert bar.amount.isEnabled() and bar.grade.value()==70
+        bar.no_extra.click()
         assert not grade['enabled'] and not bar.grade.isEnabled()
+        bar.no_extra.click()
+        assert grade['enabled'] and bar.grade.value() == 70
     finally:
         bar.close();bar.deleteLater();app.processEvents()
 
@@ -110,3 +112,38 @@ def test_generation_failure_logs_cause_and_keeps_original_error(monkeypatch):
     assert fields["error_chain"][0]["code"] == "release_waiting"
     assert fields["error_chain"][1]["errno"] == 13
     assert fields["error_chain"][1]["error_type"] == "PermissionError"
+
+
+def test_drive_percent_default_old_grades_and_strict_bounds():
+    from src.domain.equipment.warehouse.intelligent_rules import normalize_dynamic
+    from src.domain.equipment.warehouse.drive_retention import mapped_percent, drive_percent
+    assert [mapped_percent(n) for n in (324.8, 327.39, 334.08, 350, 330.75)] == [93, 94, 95, 100, 95]
+    assert mapped_percent(None) is None
+    assert drive_percent("ACE") == 80 and drive_percent("D") == 0
+    for choice in ("0%", "91%", "100%"):
+        assert normalize_dynamic({"smart_kind": "grade", "grade": choice})["grade"] == choice
+    for invalid in ("101%", "-1%", "82.5%", True, None, "95", "none"):
+        with pytest.raises(ValueError):
+            normalize_dynamic({"smart_kind": "grade", "grade": invalid})
+
+
+def test_percent_manual_and_off_survive_regeneration_and_auto_can_be_restored(app):
+    from src.domain.equipment.warehouse.intelligent_rules import remembered_drive_grade
+    from src.domain.equipment.eligibility.management_settings import normalize_warehouse_config
+    rules = generated_rules({"grade": "95%", "auto_percent": True}, strong_set_name=None)
+    def remembered():
+        return remembered_drive_grade(normalize_warehouse_config({"preserve_rules": rules}))
+    bar = IntelligentBudgetBar(lambda:rules, lambda:bar.refresh(), advice=lambda:{"score":334.08})
+    try:
+        bar.refresh()
+        assert bar.grade.value() == 95 and remembered() is None
+        bar.grade.setValue(89)
+        assert remembered() == '89%'
+        bar.no_extra.click()
+        assert remembered() == 'none' and not bar.grade.isEnabled()
+        bar.use_default.click()
+        assert remembered() is None and bar.grade.value() == 95 and not bar.no_extra.isChecked()
+    finally:
+        bar.close()
+        bar.deleteLater()
+        app.processEvents()

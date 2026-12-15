@@ -43,7 +43,11 @@ def generate_editor_rules(request, config, matching, cancel, check, *, staging=N
     try:
         check()
         grade = remembered_drive_grade(config)
-        if grade is None:
+        # 旧版自动生成的评级只在用户主动重新生成时转为仓库分推荐，保留手动阈值及关闭选择。
+        legacy_auto = any(r.get('smart_kind') == 'grade' and r.get('enabled')
+                          and r.get('intelligent') and not r['intelligent'].get('edited')
+                          and not r.get('grade', '').endswith('%') for r in config['preserve_rules'])
+        if grade is None or any(r.get('smart_kind') == 'grade' for r in config["preserve_rules"]):
             from src.services.inventory.recommendation.warehouse_quality_assessment import generate_first_rules
 
             stage = "initial_grade"
@@ -56,10 +60,14 @@ def generate_editor_rules(request, config, matching, cancel, check, *, staging=N
                 check_context=check,
                 cancel_check=cancel.is_set,
                 staging=staging,
+                grade_choice=None if legacy_auto else grade,
             )
         else:
             stage = "regenerate"
             result = generate_warehouse_rules(request.static, config["preserve_rules"], grade_choice=grade)
+            advice = config.get("recommendation", {}).get("initial_grade_advice")
+            if advice:
+                result["options"]["initial_grade_advice"] = advice
         stage = "final_context_check"
         check()
         return result

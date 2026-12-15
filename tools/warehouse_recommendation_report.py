@@ -5,38 +5,62 @@ from collections import Counter
 import json
 from pathlib import Path
 
-from src.domain.equipment.scoring.grade_limits import GRADE_MIN_RATIOS
+from src.domain.equipment.warehouse.drive_retention import reaches_drive_threshold
 
 
 def audit_trial(result: dict) -> dict:
     rows = result["rows"]
     discarded = {r["uid"] for r in rows if r["decision"] == "discard"}
     baseline = {uid for r in result["baseline"].values() if r["valid"] for uid in r["uids"]}
-    grade_position = next((r['position'] for r in result.get('rule_order', ()) if r.get('enabled') and r.get('smart_kind') == 'grade'), None)
+    grade_position = next((r["position"] for r in result.get("rule_order", ())
+                           if r.get("enabled") and r.get("smart_kind") == "grade"), None)
+    requirements = result.get("loss_check", {}).get("reserve_requirements", {})
+    retained = {r["uid"] for r in rows if r["decision"] in {"keep", "lock"}}
+
+    idle = {r["uid"] for r in rows if r["decision"] == "keep" and r.get("state_known")
+            and not (r["original_equipped"] or r["original_locked"] or r["original_discarded"])}
+
+    def verified_reserve(row):
+        groups = requirements.get(row["uid"])
+        return bool(result.get("compact_reserves") and groups) and all(set(group) & retained for group in groups)
+
     checks = {
+        "采用弃置后每个上位替代组仍有空闲件": all(
+            set(group) & idle for r in rows if r["decision"] == "discard"
+            for group in r.get("idle_replacements", ())),
+        "组合备用仍可用": all(verified_reserve(r) for r in rows if r.get("reserve_groups") and r["decision"] == "discard"),
         "建议覆盖所有装备且无重复": len(rows) == result["total_items"] == len({r["uid"] for r in rows}),
         "明确未来组合未进入弃置": not any(r["future_guards"] and r["decision"] == "discard" for r in rows),
+        "强制保护组合未进入自动弃置": not any(
+            r.get("priority_combo") and r["decision"] == "discard" and r.get("decision_stage") != "user" for r in rows),
         "增加未来储备没有扩大弃置": not any(
             r["decision"] == "discard" and r["without_future"] != "discard" for r in rows
         ),
         "当前已装备未进入弃置": not any(r["original_equipped"] and r["decision"] == "discard" for r in rows),
         "已有锁定未被自动解除": not any(r["original_locked"] and r["decision"] == "discard" for r in rows),
         "原配装见证保留或复算无损": not discarded.intersection(baseline) or not result['reallocation_regressions'],
-        "二次配装全部完成且不降分": not result["reallocation_regressions"]
-        and all(r["valid"] and r["has_core"] for r in result["after_removal"].values()),
+        "全角色复算未降分或新增空幕缺口": not result["reallocation_regressions"]
+        and result["baseline"].keys() == result["after_removal"].keys()
+        and bool(result.get("loss_check", {}).get("complete"))
+        and all(r["valid"] and (r["has_core"] or not result["baseline"][role]["has_core"])
+                for role, r in result["after_removal"].items()),
         "顺序生效的当前用途候选保留": all(not discarded.intersection(r.get('effective_required_uids', r["required_uids"])) for r in result["current_buckets"]),
         "顺序生效的未来候选保留": all(not discarded.intersection(r.get('effective_required_uids', r["required_uids"])) for r in result["future_buckets"]),
-        "用户评级保留条件生效": not result.get("drive_keep_grade")
+        "用户驱动得分率保护生效": not result.get("drive_keep_grade")
         or not any(
             r["kind"] == "drive"
             and r["decision"] == "discard"
-            and not (grade_position is not None and r.get('winning_rule', {}).get('position', grade_position) < grade_position)
+            and not r.get('predecessor_fixed')
+            and not (not result.get("compact_reserves") and grade_position is not None
+                     and not r.get("winning_rule", {}).get("smart_kind")
+                     and r.get("winning_rule", {}).get("position", grade_position) < grade_position)
             and r["best_current_score"] is not None
-            and r["best_current_score"] >= r["area"] * 10 * GRADE_MIN_RATIOS[result["drive_keep_grade"]]
+            and reaches_drive_threshold(r["best_current_score"], r["area"], result["drive_keep_grade"])
             for r in rows
         ),
         "纯未来储备不触发锁定": all(
-            any(s.startswith(("全角色", "当前用途", "命中锁定规则")) for s in r["reasons"]) for r in rows if r["decision"] == "lock"
+            any(s.startswith(("全角色", "当前用途", "命中锁定规则")) for s in r["reasons"])
+            for r in rows if r["decision"] == "lock" and not r["original_locked"]
         ),
     }
     return {
@@ -97,7 +121,7 @@ const d=JSON.parse(document.getElementById('data').textContent),$=x=>document.ge
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(head,rows)=>'<table><thead><tr>'+head.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+esc(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
 $('cards').innerHTML=[['装备数量',d.total_items],['仓库质量分',d.warehouse_score==null?'暂无':d.warehouse_score.toFixed(1)+' / 350'],['试算角色',d.evaluated_characters.length+' 人'],['本次离线耗时',d.elapsed_seconds.toFixed(2)+' 秒']].map(([t,v])=>'<div class="card"><div>'+t+'</div><div class="num">'+v+'</div></div>').join('');
-$('grade').textContent='本次驱动评级额外保留：'+(d.drive_keep_grade?d.drive_keep_grade+' 及以上':'关闭')+'；按全部适配角色中的最高有效评级。';
+$('grade').textContent=d.compact_reserves?'全角色配装优先，额外保留同组备用 '+d.preview_summary.spares+' 件。':'驱动额外保留 '+(d.drive_keep_grade?d.drive_keep_grade+' 及以上':'关闭');
 $('counts').innerHTML=table(['类型','建议锁定','建议保留','建议弃置','待判断'],Object.entries(d.counts_by_kind).map(([k,v])=>[kinds[k],v.lock||0,v.keep||0,v.discard||0,v.review||0]));
 $('actions').textContent='相对现有状态，新增锁定建议：'+JSON.stringify(d.audit.new_locks)+'；新增弃置标记建议：'+JSON.stringify(d.audit.new_discard_marks)+'。类别总数包括已有锁定／弃置。';
 if(d.grade_sensitivity)$('grade-comparison').innerHTML='<h2>驱动评级选项对比</h2>'+table(['额外保留评级','驱动锁定','驱动保留','驱动弃置','驱动待判断'],d.grade_sensitivity.map(x=>[x.grade||'关闭',x.counts.lock||0,x.counts.keep||0,x.counts.discard||0,x.counts.review||0]));

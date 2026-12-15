@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSizePolicy,
     QVBoxLayout,
@@ -20,6 +19,7 @@ from PySide6.QtWidgets import (
 from src.app.theme import themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.domain.inventory.post_actions import DEFAULT_PRESERVE_RULE
+from src.domain.equipment.warehouse.warehouse_grouped_reserves import available_options
 from src.domain.equipment.warehouse.warehouse_rule_sections import (
     RuleSection,
     partition_rules,
@@ -31,6 +31,7 @@ from src.domain.equipment.warehouse.warehouse_rule_sections import (
     set_rule_enabled,
 )
 from src.ui.equipment_management.intelligent_budget_bar import IntelligentBudgetBar
+from src.domain.equipment.warehouse.drive_retention import drive_percent
 from src.ui.equipment_management.rule_editor import PreserveRuleEditor
 from src.ui.equipment_management.intelligent_rule_editor import IntelligentRuleEditor
 from src.ui.equipment_management.rule_order import RuleOrderController, RuleOrderHandle
@@ -83,24 +84,6 @@ class WarehouseRulesEditor(QWidget):
                 add.clicked.connect(self.add_rule)
                 toolbar.addWidget(add)
             else:
-                options = QWidget()
-                options.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-                option_layout = QHBoxLayout(options)
-                option_layout.setContentsMargins(0, 0, 0, 0)
-                self.skip_scoring = QCheckBox(self.text("warehouse.management.rules.skip_scoring"))
-                self.skip_scoring.setEnabled(False)
-                self.skip_scoring.setAccessibleName(self.text("warehouse.management.rules.skip_scoring"))
-                self.skip_scoring_help = QPushButton("?")
-                self.skip_scoring_help.setObjectName("btnHelp")
-                self.skip_scoring_help.setFixedWidth(28)
-                self.skip_scoring_help.setAutoDefault(False)
-                self.skip_scoring_help.setAccessibleName(self.text("warehouse.management.rules.skip_scoring_help_title"))
-                self.skip_scoring_help.setToolTip(plain_tooltip(self.text("warehouse.management.rules.skip_scoring_help")))
-                self.skip_scoring_help.clicked.connect(self._show_skip_scoring_help)
-                option_layout.addWidget(self.skip_scoring)
-                option_layout.addWidget(self.skip_scoring_help)
-                toolbar.addWidget(options)
-                # 空白留在开关与操作按钮之间，不让标题的 stretch 把开关推到最右侧。
                 toolbar.addStretch(1)
                 actions = QWidget()
                 action_layout = QBoxLayout(QBoxLayout.LeftToRight, actions)
@@ -133,8 +116,16 @@ class WarehouseRulesEditor(QWidget):
                     text_catalog=catalog,
                 )
                 box.addWidget(self.budget)
+                # 两个开关控制整个处理步骤，固定在可排序条件之前，不改变持久化规则身份。
+                self.skip_row, self.skip_scoring, self.skip_detail, self.skip_scoring_help = self._setting_row(
+                    "warehouse.management.rules.skip_scoring", "warehouse.management.rules.skip_scoring_help",
+                    "warehouse.management.rules.skip_scoring_help_title")
+                self.group_row, self.grouped, self.group_detail, self.group_help = self._setting_row(
+                    "warehouse.overflow.compact_reserves", "warehouse.reserve.group_help", "warehouse.reserve.mode")
+                self.skip_scoring.toggled.connect(self._update_steps)
+                self.grouped.toggled.connect(self._choose_reserves)
             rows = QVBoxLayout()
-            rows.setSpacing(8)
+            rows.setSpacing(6)
             box.addLayout(rows)
             layout.addWidget(frame)
             self.sections[section], self.lists[section], self.rows[section] = frame, rows, []
@@ -154,12 +145,12 @@ class WarehouseRulesEditor(QWidget):
         self.skip_scoring.setChecked(skip_scoring)
         self.render()
 
-    def _show_skip_scoring_help(self):
+    def _show_setting_help(self, title, key):
         message = QMessageBox(self)
         message.setIcon(QMessageBox.Information)
-        message.setWindowTitle(self.text("warehouse.management.rules.skip_scoring_help_title"))
+        message.setWindowTitle(self.text(title))
         message.setTextFormat(Qt.PlainText)
-        message.setText(self.text("warehouse.management.rules.skip_scoring_help"))
+        message.setText(self.text(key))
         message.setStandardButtons(QMessageBox.Ok)
         fit_dialog_to_available_screen(message, message.sizeHint())
         try:
@@ -185,9 +176,13 @@ class WarehouseRulesEditor(QWidget):
             layout = self.lists[section]
             while layout.count():
                 widget = layout.takeAt(0).widget()
-                if widget is not None:
+                if widget is not None and widget not in (self.skip_row, self.group_row):
                     widget.hide()
                     widget.deleteLater()
+            if section == RuleSection.INTELLIGENT:
+                for option in (self.skip_row, self.group_row):
+                    layout.addWidget(option)
+                    option.setVisible(bool(values))
             self.rows[section] = []
             for rule in values:
                 # 行身份引用本窗口唯一草稿，不能使用 partition 返回的可丢弃深副本。
@@ -196,11 +191,11 @@ class WarehouseRulesEditor(QWidget):
                 layout.addWidget(row)
                 self.rows[section].append((actual, row))
                 self._row_widgets[actual["rule_id"]] = row
-            if not values:
+            if not values and section == RuleSection.INTELLIGENT:
                 empty = plain_label(self.text("warehouse.management.rules.empty"))
                 empty.setWordWrap(True)
                 empty.setAlignment(Qt.AlignCenter)
-                empty.setStyleSheet(themed_style("color:#8b949e;padding:20px 0;"))
+                empty.setStyleSheet(themed_style("color:#8b949e;padding:8px 0;"))
                 layout.addWidget(empty)
         has_intelligent = bool(sections[1])
         self.clear.setEnabled(has_intelligent)
@@ -208,14 +203,73 @@ class WarehouseRulesEditor(QWidget):
             # 清空或删到最后一条时一并恢复评分，不能留下已勾选却不可操作的开关。
             self.skip_scoring.setChecked(False)
         self.skip_scoring.setEnabled(has_intelligent)
+        self.budget.setVisible(any(r.get("smart_kind") in {"grade", "future"} for r in sections[1]))
         self.budget.refresh()
+        available = "compact_reserves" in available_options(sections[1])
+        if not available:
+            self.recommendation.pop("compact_reserves", None)
+        self.grouped.blockSignals(True)
+        self.grouped.setChecked(self.recommendation.get("compact_reserves") is True)
+        self.grouped.setEnabled(available)
+        self.grouped.blockSignals(False)
+        self._update_steps()
+        self._describe_reserves()
         QTimer.singleShot(0, self, lambda value=old_scroll: self._restore_scroll(value))
+
+    def _setting_row(self, title_key, help_key, help_title):
+        row, line = self._rule_frame()
+        label = self.text(title_key)
+        badge = plain_label(self.text("warehouse.reserve.recommended"))
+        badge.setStyleSheet(themed_style("color:#58a6ff;border:1px solid #1f6feb;border-radius:6px;padding:4px 7px;"))
+        badge.setAlignment(Qt.AlignCenter)
+        line.addWidget(badge)
+        check = QCheckBox()
+        check.setAccessibleName(label)
+        check.setEnabled(False)
+        line.addWidget(check)
+        column = QVBoxLayout()
+        column.setSpacing(3)
+        title = plain_label(label)
+        title.setWordWrap(True)
+        title.setStyleSheet(themed_style("font-weight:700;color:#c9d1d9;"))
+        column.addWidget(title)
+        detail = plain_label()
+        detail.setWordWrap(True)
+        detail.setStyleSheet(themed_style("color:#8b949e;"))
+        column.addWidget(detail)
+        line.addLayout(column, 1)
+        help_button = TextActionButton(self.text("warehouse.reserve.explain"))
+        help_button.setAutoDefault(False)
+        help_button.setAccessibleName(self.text(help_title))
+        help_button.setToolTip(plain_tooltip(self.text(help_key)))
+        help_button.clicked.connect(lambda: self._show_setting_help(help_title, help_key))
+        line.addWidget(help_button)
+        return row, check, detail, help_button
+
+    def _update_steps(self):
+        key = "warehouse.reserve.skip_on" if self.skip_scoring.isChecked() else "warehouse.reserve.skip_off"
+        self.skip_detail.setText(self.text(key))
+        self.skip_scoring.setAccessibleDescription(self.skip_detail.text())
+
+    def _choose_reserves(self, enabled):
+        self.recommendation["compact_reserves"] = enabled
+        self._describe_reserves()
+
+    def _describe_reserves(self):
+        grouped = self.grouped.isChecked()
+        key = "warehouse.reserve.settings" if grouped else "warehouse.overflow.help"
+        self.group_detail.setText(self.text(key if self.grouped.isEnabled() else "warehouse.overflow.requirements"))
+        self.grouped.setAccessibleDescription(self.group_detail.text())
+        if grouped:
+            self.budget.hint.hide()
+        else:
+            self.budget.refresh()
 
     def _restore_scroll(self, value):
         bar = self.scroll.verticalScrollBar()
         bar.setValue(min(value, bar.maximum()))
 
-    def _row(self, rule, section):
+    def _rule_frame(self):
         row = QFrame()
         row.setObjectName("preserveRuleRow")
         row.setStyleSheet(
@@ -225,8 +279,12 @@ class WarehouseRulesEditor(QWidget):
             )
         )
         line = QBoxLayout(QBoxLayout.LeftToRight, row)
-        line.setContentsMargins(12, 10, 10, 10)
+        line.setContentsMargins(10, 7, 10, 7)
         line.setSpacing(10)
+        return row, line
+
+    def _row(self, rule, section):
+        row, line = self._rule_frame()
         info = QWidget()
         info.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         content = QHBoxLayout(info)
@@ -249,8 +307,7 @@ class WarehouseRulesEditor(QWidget):
         description = QVBoxLayout()
         description.setSpacing(3)
         name = (rule.get("name") or self.text("warehouse.management.rules.unnamed")).replace("空幕", "卡带")
-        suffix = ""
-        title = plain_label(name + suffix)
+        title = plain_label(name)
         title.setWordWrap(True)
         title.setStyleSheet(themed_style("font-weight:700;color:#c9d1d9;"))
         description.addWidget(title)
@@ -258,14 +315,12 @@ class WarehouseRulesEditor(QWidget):
         detail = full_summary
         kind = rule.get("smart_kind")
         if kind:
-            action = self.text("warehouse.management.rules.action_" + rule.get("action", "keep"))
             if kind in {"current_drive", "current_tape", "future"}:
-                detail = self.text("warehouse.management.rules.reserve", count=rule.get("reserve", 2))
+                detail = self.text("warehouse.detail." + kind, count=rule.get("reserve", 2))
             elif kind == "grade":
-                detail = self.text("warehouse.management.rules.grade", grade=rule.get("grade", "SSS"))
+                detail = self.text("warehouse.management.rules.grade", grade=f"{drive_percent(rule['grade'])}%")
             else:
-                detail = self.text("warehouse.management.rules.dynamic")
-            detail = self.text("warehouse.management.rules.dynamic_summary", action=action, detail=detail)
+                detail = self.text("warehouse.detail." + kind)
         summary = plain_label(detail)
         summary.setToolTip(plain_tooltip(full_summary))
         summary.setWordWrap(True)
@@ -326,7 +381,7 @@ class WarehouseRulesEditor(QWidget):
         if event.type() == QEvent.Resize and watched in (
             getattr(self, "_intelligent_header", None), getattr(self, "_intelligent_actions", None)
         ):
-            # 新开关和帮助按可用宽度换行；只改变排布，不重建控件或覆盖用户草稿。
+            # 根据可用宽度换行，避免重建控件或覆盖用户草稿。
             layout = watched.layout()
             required = sum(
                 layout.itemAt(index).widget().sizeHint().width() for index in range(layout.count())
@@ -403,8 +458,12 @@ class WarehouseRulesEditor(QWidget):
 
     def install_generated(self, value):
         # 先完整校验返回值；生成失败不提交半份规则，也不改变跳过选择。
+        skip = self.skip_scoring.isChecked() if self.skip_scoring.isEnabled() else True
         rules = replace_intelligent_rules(self.rules, value["rules"])
         recommendation = deepcopy(value["options"])
+        # 只在新生成时采用分组默认值，旧草稿和用户选定的按评分保留不被静默切换。
+        if "compact_reserves" in available_options(rules):
+            recommendation["compact_reserves"] = self.recommendation.get("compact_reserves", True)
         self.rules, self.recommendation = rules, recommendation
-        self.skip_scoring.setChecked(True)
+        self.skip_scoring.setChecked(skip)
         self.render()

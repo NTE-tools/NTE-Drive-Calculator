@@ -78,16 +78,20 @@ def test_many_seven_premium_drive_combinations_survive_even_with_single_candidat
     args = dict(selected_roles=['owned'], demands={'owned': dict.fromkeys(shapes, 1)}, baseline_uids=frozenset(),
                 policy=policy_from_rules(rules))
     unprotected = recommend([fact(i) for i in items], **args)
-    assert sum(r['decision'] == 'discard' for r in unprotected['rows']) > 600
+    # 500 件双暴增伤全部保留，四种形状各有一件需求和一件额外备用。
+    assert sum(r['decision'] == 'discard' for r in unprotected['rows']) == 200 - 2 * len(shapes)
+    assert all(r['decision'] == 'keep' for i, r in zip(items, unprotected['rows'])
+               if '伤害增加%' in i.sub_stats)
     result = recommend([fact(i) for i in items], **args, rule_protection=protection(items, rules))
     assert len(result['rows']) == 700
     assert all(r['decision'] == 'keep' for r in result['rows'])
-    # 明确排在前面的人工弃置规则按用户顺序决定，后续保护不再暗中覆盖。
+    # 首条条件弃置只能覆盖普通组合，双暴增伤始终保护。
     manual = merge_post_action_config({'preserve_rules': [{
         'name': '冲突弃置', 'item_type': 'drive', 'action': 'discard', 'sub_stats': ['暴击率%'],
         'sub_match': 1, 'shape_ids': list(shapes), 'quality_scope': 'all'}]})['preserve_rules']
     apply_ordered_rules(result, items, manual, matched_by_uid={i.uid: manual for i in items})
-    assert all(r['decision'] == 'discard' for r in result['rows'])
+    for item, row in zip(items, result['rows']):
+        assert row['decision'] == ('keep' if '伤害增加%' in item.sub_stats else 'discard')
 
 
 @pytest.mark.parametrize('missing', ['暴击率%', '暴击伤害%', '伤害增加%', '攻击力%'])

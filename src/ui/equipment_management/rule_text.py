@@ -1,5 +1,6 @@
 # 根据规则纯值生成可翻译摘要；规则名称、正式词条和动作 ID 不随界面语言改写。
 from src.ui.common.text_catalog import resolve_text_catalog
+from src.domain.equipment.warehouse.drive_retention import drive_percent
 
 
 def _rule_summary_values(values: list[str], limit: int = 2, *, text_catalog=None) -> str:
@@ -17,7 +18,7 @@ def _preserve_rule_summary(rule: dict, *, text_catalog=None) -> str:
         # 展示按稳定类型读取说明；不调用求解、不修改规则或其持久化名称。
         suffix = ''
         if kind == 'grade':
-            suffix = text('ui.rules.summary.minimum_grade', grade=rule['grade'])
+            suffix = text('ui.rules.summary.minimum_grade', grade=f"{drive_percent(rule['grade'])}%")
         elif kind in {'current_tape', 'current_drive', 'future'}:
             key = 'extra_candidates' if kind == 'current_drive' else 'use_candidates'
             suffix = text('ui.rules.summary.' + key, count=rule['reserve'])

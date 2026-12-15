@@ -13,6 +13,7 @@ from src.domain.equipment.warehouse.warehouse_decisions import DecisionStatus, d
 from src.domain.equipment.warehouse.intelligent_rules import RULE_SCHEME_VERSION
 from src.domain.equipment.warehouse.warehouse_targets import recommendation_targets
 from src.integrations.static_catalog.warehouse_staging import warehouse_staging
+from src.domain.localization.catalog import localized_text
 from src.services.inventory.management.management_settings import ManagementSettingsService
 from src.services.inventory.recommendation.warehouse_predecessors import evaluate_predecessors
 from src.services.inventory.management.warehouse_conflicts import freeze_conflict_details
@@ -52,12 +53,25 @@ class RecommendationGuard:
     initially_discarded_uids: frozenset[str] = frozenset()
     state_identity: tuple = ()
     timings: object = field(default=None, repr=False, compare=False)
+    reserve_requirements: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
+    idle_requirements: dict[str, tuple[tuple[str, ...], ...]] = field(default_factory=dict)
 
     def require_targets(self, targets):
         if not any(state=='discarded' for state in targets.values()):
             return
-        missing=[uid for uid in self.required_retained_uids
-                 if targets.get(uid,'discarded' if uid in self.initially_discarded_uids else 'normal')=='discarded']
+        # 新增弃置必须保留每个用途的备用。用户撤回该弃置后即解除对应限制。
+        def removed(uid):
+            return targets.get(uid, 'discarded' if uid in self.initially_discarded_uids else 'normal') == 'discarded'
+
+        if any(removed(uid) and any(all(removed(other) for other in group) for group in groups)
+               for uid, groups in self.reserve_requirements.items()):
+            raise ValueError("同一用途至少保留一件备用，请调整弃置标记或重新生成预览。")
+        # 冻结时这些上位均为空闲。采用后仍须有至少一个处于正常状态。
+        if any(removed(uid) and any(all(removed(other) or targets.get(other) == 'locked' for other in group)
+                                    for group in groups) for uid, groups in self.idle_requirements.items()):
+            raise ValueError(localized_text(None, "warehouse.overflow.last_idle",
+                                            "请为每个用途至少留一件空闲替代，或撤回对应弃置建议。"))
+        missing = [uid for uid in self.required_retained_uids if removed(uid)]
         if missing:
             raise ValueError(f'有 {len(missing)} 件已验证配装所需装备未保留。请同时采用所需恢复建议，或重新计算后再弃置。')  # ui-text: internal
 
@@ -170,6 +184,14 @@ def build_preview(
     )
     guard.required_retained_uids=frozenset((result.get('loss_check') or {}).get('required_retained_uids',()))
     guard.initially_discarded_uids=frozenset(r['uid'] for r in result.get('rows',()) if r.get('original_discarded'))
+    guard.reserve_requirements = {
+        uid: tuple(map(tuple, groups))
+        for uid, groups in (result.get('loss_check') or {}).get('reserve_requirements', {}).items()
+    }
+    guard.idle_requirements = {
+        row['uid']: tuple(map(tuple, row['idle_replacements'])) for row in result.get('rows', ())
+        if row.get('idle_replacements') and row['decision'] == 'discard'
+    }
     guard.state_identity = state_identity
     guard.timings = timings
     guard.require_current(timings=timings)

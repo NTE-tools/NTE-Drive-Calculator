@@ -105,6 +105,61 @@ def case(tmp_path, monkeypatch):
     return path, snapshot_id, service, config, matching, evaluated
 
 
+def test_early_warehouse_discard_cannot_exclude_drive_with_another_ace_role(tmp_path, monkeypatch):
+    from src.domain.equipment.warehouse.intelligent_rules import generated_rules
+
+    path, snapshot_id, _, config, _, _ = case(tmp_path, monkeypatch)
+    data = frozen(path).values()
+    config["recommendation"] = {"compact_reserves": True}
+    config["preserve_rules"] = generated_rules({"grade": "ACE"}, strong_set_name=None)
+    config["discard"]["grade"] = "SSS"
+    config["skip_scoring"] = False
+    row = data["projected"][-1]
+    row.update(item_type="drive", uid="nte-module-15-15", area=3, shape_id="H_3",
+               main_stats={"攻击力": 10, "生命值": 30})
+    data["originals"][-1]["kind"] = "module"
+    inputs = SimpleNamespace(snapshot_id=snapshot_id, values=lambda: data)
+    original = predecessors.prepare_management_scoring
+
+    def prepare(config, inventory, **kwargs):
+        result = original(config, inventory, **kwargs)
+        inventory[-1].role_scores = {"A": 10, "B": 24}
+        return result
+
+    monkeypatch.setattr(predecessors, "prepare_management_scoring", prepare)
+    result = predecessors.evaluate_predecessors(inputs, "static", "config", config)
+    assert result.decisions[row["uid"]].status == DecisionStatus.UNDECIDED
+    data["roles"] = {"A": {}, "B": {}}
+    monkeypatch.setattr(predecessors, "prepare_management_scoring", original)
+    def partial_scores(config, inventory, **kwargs):
+        result = original(config, inventory, **kwargs)
+        inventory[-1].role_scores = {"A": 10}
+        return result
+
+    monkeypatch.setattr(predecessors, "prepare_management_scoring", partial_scores)
+    result = predecessors.evaluate_predecessors(inputs, "static", "config", config)
+    assert result.decisions[row["uid"]].status == DecisionStatus.UNDECIDED
+    config["recommendation"] = {}
+    result = predecessors.evaluate_predecessors(inputs, "static", "config", config)
+    assert result.decisions[row["uid"]].target == "discarded"
+
+
+def test_priority_combo_survives_warehouse_condition_and_score_discards(tmp_path, monkeypatch):
+    path, snapshot_id, _, config, _, _ = case(tmp_path, monkeypatch)
+    config["discard"].update(enabled=True, grade="SSS")
+    data = frozen(path).values()
+    inputs = SimpleNamespace(snapshot_id=snapshot_id, values=lambda: data)
+    original = predecessors.evaluate_predecessors(inputs, "static", "config", config)
+    for uid in ("nte-core-12-12", "nte-core-15-15"):
+        assert original.decisions[uid].target == "discarded"
+    for row in data["projected"]:
+        row["sub_stats"] = {"暴击率%": 10, "暴击伤害%": 20, "伤害增加%": 10, "防御力": 80}
+    after = predecessors.evaluate_predecessors(inputs, "static", "config", config)
+    for uid in ("nte-core-12-12", "nte-core-15-15"):
+        assert after.decisions[uid].target == "normal"
+    assert after.decisions["nte-core-13-13"].status == DecisionStatus.CONFLICT
+
+
 def test_manual_keep_discard_and_conflict_never_enter_scoring_even_with_high_lock_scores(tmp_path, monkeypatch):
     path, snapshot_id, _, config, _, evaluated = case(tmp_path, monkeypatch)
     batch = predecessors.evaluate_predecessors(frozen(path), "static", "config", config)

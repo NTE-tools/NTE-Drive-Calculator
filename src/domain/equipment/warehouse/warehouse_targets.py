@@ -22,3 +22,26 @@ def recommendation_targets(rows):
 def discarded_after_targets(rows, targets):
     return {row['uid'] for row in rows
             if targets.get(row['uid'],'discarded' if row.get('original_discarded') else 'normal')=='discarded'}
+
+
+def preview_summary(result):
+    """按整批校验后的净变化计数。评级和未匹配是重叠的证据维度，不累加为库存数。"""
+    rows = result["rows"]
+    targets = recommendation_targets(rows)
+    discarded = discarded_after_targets(rows, targets)
+    retained = len(rows) - len(discarded)
+    target = result["reserve_budget"]["target"]
+    return {
+        "retained": retained, "target": target, "excess": max(0, retained - target) if target else 0,
+        "discard": sum(s == "discarded" for s in targets.values()),
+        "lock": sum(s == "locked" for s in targets.values()),
+        "restore": sum(s == "normal" for s in targets.values()),
+        "review": sum(r["decision"] == "review" and not r.get("original_discarded") for r in rows),
+        "grade": sum(r.get("grade_qualified", False) and r["uid"] not in discarded for r in rows),
+        "unmatched": sum(bool(r.get("unmatched_confirmed")) for r in rows),
+        "spares": sum(r.get("reserve_selected", False) and r["uid"] not in discarded for r in rows),
+        "high": sum(r.get("best_current_grade") == "ACE" and targets.get(r["uid"]) == "discarded" for r in rows),
+        "tapes": sum(r.get("kind") == "tape" and targets.get(r["uid"]) == "discarded" for r in rows),
+        "drives": sum(r.get("kind") == "drive" and targets.get(r["uid"]) == "discarded" for r in rows),
+        "equipped": sum(bool(r.get("original_equipped")) and r["uid"] not in discarded for r in rows),
+    }

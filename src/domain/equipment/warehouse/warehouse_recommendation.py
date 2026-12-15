@@ -7,8 +7,12 @@ from math import ceil, isfinite
 from typing import Mapping, Sequence
 
 from src.domain.equipment.scoring.grade_limits import GRADE_MIN_RATIOS
+from src.domain.equipment.warehouse.drive_retention import drive_percent, reaches_drive_threshold
 from src.domain.equipment.warehouse.warehouse_reserve_budget import apply_reserve_budget
 from src.domain.equipment.warehouse.warehouse_diversity import trim_similar_reserves
+from src.domain.equipment.warehouse.warehouse_grouped_reserves import (
+    SUIT_ELEMENT_MAINS, available_options, grouped_reserves, priority_combo,
+)
 from src.domain.localization.catalog import TextCatalog, localized_text
 
 
@@ -19,20 +23,14 @@ DEF = frozenset({"防御力%", "防御力"})
 ATK = frozenset({"攻击力%", "攻击力"})
 OFFENSIVE_MAINS = frozenset({"暴击率%", "暴击伤害%", "攻击力%"})
 FUTURE_PREFIX = "future:"
-# 已审查的元素套用途，以正式套装 ID 连接；跨属性用途必须另有当前角色适配证据。
-SUIT_ELEMENT_MAINS = {
-    'Suit1': '暗属性异能伤害增强%', 'Suit2': '灵属性异能伤害增强%',
-    'Suit3': '魂属性异能伤害增强%', 'Suit4': '咒属性异能伤害增强%',
-    'Suit5': '相属性异能伤害增强%', 'Suit6': '光属性异能伤害增强%', 'Suit12': '心灵伤害增强%',
-}
 # 理由前缀是仓库多样性、储备预算与规则顺序共用的内部理由码；中文句子按
 # warehouse.recommendation.reason.* 取词，内部分支仍按原前缀判断，不随译文变化。
 _RULE_GUARD_PREFIX = "规则保护："
 _RULE_GUARD_TEXT = _RULE_GUARD_PREFIX + "{name}"
 _BASELINE_TEXT = "全角色可行配装见证"
 _EQUIPPED_TEXT = "当前已装备，维持现状"
-_GRADE_PREFIX = "评级保留："
-_GRADE_TEXT = _GRADE_PREFIX + "全角色最高有效评级达到 {grade} 及以上"
+_GRADE_PREFIX = "得分率保留："
+_GRADE_TEXT = _GRADE_PREFIX + "最高适配得分率达到 {grade}"
 _CURRENT_USE_PREFIX = "当前用途储备："
 _CURRENT_USE_TEXT = _CURRENT_USE_PREFIX + "{role}／{shape}，第{index}候选"
 _FUTURE_USE_PREFIX = "未来用途候选："
@@ -58,6 +56,9 @@ class WarehouseFact:
     equipped: bool = False
     locked: bool = False
     discarded: bool = False
+    drive_main: tuple[tuple[str, float], ...] = ()
+    unmatched_confirmed: bool = False
+    reserve_evidence: bool = False
 
     def score(self, role: str) -> float:
         return dict(self.scores).get(role, 0.0)
@@ -162,18 +163,27 @@ def recommend(
     rule_protection: Mapping | None = None,
     budget_protected_uids: frozenset[str] = frozenset(),
     target_inventory_size: int | None = None,
+    reserve_options: Mapping | None = None,
+    control: bool = False,
     diagnostics: dict[str, int] | None = None,
     text_catalog: TextCatalog | None = None,
 ) -> dict:
     """先保留可行见证和各用途最佳件，再产生同资格桶内的冗余建议。"""
     drive_keep_grade = policy.get('grade', {}).get('grade')
-    if drive_keep_grade is not None and drive_keep_grade not in GRADE_MIN_RATIOS:
-        raise ValueError("未知的驱动保留评级")
+    if drive_keep_grade is not None:
+        drive_percent(drive_keep_grade)
     if len({i.uid for i in items}) != len(items):
         raise ValueError("真实装备身份重复")
     all_ids = {i.uid for i in items}
     if not baseline_uids <= all_ids:
         raise ValueError("配装见证引用仓库外装备")
+    target = policy.get('future', {}).get('target_inventory_size', 0) if target_inventory_size is None else target_inventory_size
+    if ((reserve_options or {}).get("compact_reserves") is True
+            and "compact_reserves" in available_options(policy.values())):
+        return grouped_reserves(items, policy, baseline_uids, budget_protected_uids, rule_protection or {},
+                                demands, target, incomplete, text_catalog, control=control)
+    priority_uids = {item.uid for item in items if priority_combo(item.stats)}
+
     # 同一件装备会跨角色、排名和保留证明重复取分；只在本次冻结输入内建一次索引。
     scores = {item.uid: dict(item.scores) for item in items}
 
@@ -196,6 +206,9 @@ def recommend(
                 _note_reason(text_catalog, reasons, reason_texts, item.uid,
                              "warehouse.recommendation.reason.rule_guard", _RULE_GUARD_TEXT, name=name)
                 guards[item.uid].append(name)
+        if policy and item.uid in priority_uids:
+            _note_reason(text_catalog, reasons, reason_texts, item.uid,
+                         "warehouse.reserve.premium", "双暴与通用增伤组合保护")
         if item.uid in baseline_uids:
             _note_reason(text_catalog, reasons, reason_texts, item.uid,
                          "warehouse.recommendation.reason.baseline_witness", _BASELINE_TEXT)
@@ -206,10 +219,10 @@ def recommend(
             item.kind == "drive"
             and drive_keep_grade is not None
             and item.eligible_roles
-            and max(scores[item.uid].get(r, 0.0) for r in item.eligible_roles) >= item.area * 10 * GRADE_MIN_RATIOS[drive_keep_grade]
+            and reaches_drive_threshold(max(scores[item.uid].get(r, 0.0) for r in item.eligible_roles), item.area, drive_keep_grade)
         ):
             _note_reason(text_catalog, reasons, reason_texts, item.uid,
-                         "warehouse.recommendation.reason.grade_keep", _GRADE_TEXT, grade=drive_keep_grade)
+                         "warehouse.recommendation.reason.grade_keep", _GRADE_TEXT, grade=f'{drive_percent(drive_keep_grade)}%')
     # 空幕对所有正式角色评分；按套装与主属性分桶，不用其他角色的低分稀释专用价值。
     buckets = defaultdict(list)
     for item in items:
@@ -233,24 +246,28 @@ def recommend(
         kind = 'current_tape' if ranked[0].kind == 'tape' else 'current_drive'
         reserve = policy[kind]['reserve']
         quota = reserve if kind == 'current_tape' else ceil(demands[role][bucket[2]]) + reserve
-        kept = ranked[:quota]
-        eligible.update(i.uid for i in members)
+        # 首选锁定仍比较全部候选，双暴增伤的保留不扣普通备用名额。
+        best = ranked[0]
+        if (scores[best.uid].get(role, 0.0) >= best.area * 10 * GRADE_MIN_RATIOS["SSS"]
+                and policy[kind]['action'] == 'lock'):
+            locks.add(best.uid)
+            current_locks.add(best.uid)
+        ordinary = [i for i in ranked if i.uid not in priority_uids]
+        if not ordinary:
+            continue
+        kept = ordinary[:quota]
+        eligible.update(i.uid for i in ordinary)
         for index, item in enumerate(kept):
             _note_reason(text_catalog, reasons, reason_texts, item.uid,
                          "warehouse.recommendation.reason.current_use_reserve", _CURRENT_USE_TEXT,
                          role=role, shape=bucket[2], index=index + 1)
-            # 复用既有 SSS 比例；低分桶冠军只保留，不因排名第一就推荐锁定。
-            if (index == 0 and scores[item.uid].get(role, 0.0) >= item.area * 10 * GRADE_MIN_RATIOS["SSS"]
-                    and policy[kind]['action'] == 'lock'):
-                locks.add(item.uid)
-                current_locks.add(item.uid)
-        for item in members:
+        for item in ordinary:
             replacements[item.uid].update(i.uid for i in kept if i.uid != item.uid)
         coverage.append(
             {
                 "bucket": list(bucket),
                 "before_best": scores[ranked[0].uid].get(role, 0.0),
-                "quota": min(quota, len(members)),
+                "quota": len(kept),
                 "required_uids": [i.uid for i in kept],
             }
         )
@@ -260,7 +277,7 @@ def recommend(
         for profile in future_profiles():
             groups = defaultdict(list)
             for item in items:
-                if future_eligible(item, profile):
+                if item.uid not in priority_uids and future_eligible(item, profile):
                     # 相同总分的不同有效词条组合不是重复储备。先分签名，避免双暴挤掉攻击／生命取向。
                     useful = tuple(sorted(k for k, v in item.stats if v > 0 and k in profile["weights"]))
                     group = (
@@ -300,7 +317,6 @@ def recommend(
                     }
                 )
 
-    target = policy.get('future', {}).get('target_inventory_size', 0) if target_inventory_size is None else target_inventory_size
     # 已按启用规则确定的锁定首选同样是硬保护，数量压力不能撤销其动态规则命中。
     quantity_protected = budget_protected_uids | frozenset(locks)
     diversity = trim_similar_reserves(items, reasons, coverage, eligible,
@@ -322,13 +338,13 @@ def recommend(
         if item.uid in baseline_uids and 'baseline' in policy:
             dynamic_matches['baseline'] = policy['baseline']['action']
         current_kind = 'current_tape' if item.kind == 'tape' else 'current_drive'
-        if any(r.startswith(_CURRENT_USE_PREFIX) for r in canonical_reasons):
+        if item.uid in current_locks or any(r.startswith(_CURRENT_USE_PREFIX) for r in canonical_reasons):
             dynamic_matches[current_kind] = 'lock' if item.uid in current_locks else 'keep'
         if any(r.startswith(_GRADE_PREFIX) for r in canonical_reasons):
             dynamic_matches['grade'] = 'keep'
         if any(r.startswith(_FUTURE_USE_PREFIX) for r in canonical_reasons):
             dynamic_matches['future'] = 'keep'
-        if item.uid in eligible and not incomplete and 'redundant' in policy:
+        if item.uid not in priority_uids and item.uid in eligible and not incomplete and 'redundant' in policy:
             dynamic_matches['redundant'] = 'discard'
         if item.uid in locks:
             decision = "lock"
@@ -355,6 +371,9 @@ def recommend(
                 "decision": safe_decision,
                 "model_decision": decision,
                 "dynamic_rule_matches": dynamic_matches,
+                "priority_combo": item.uid in priority_uids,
+                "unmatched_confirmed": item.unmatched_confirmed,
+                "grade_qualified": "grade" in dynamic_matches,
                 "reasons": item_reasons,
                 "future_guards": list(guards.get(item.uid, ())),
                 "replacement_uids": sorted(replacements[item.uid]),
@@ -376,7 +395,8 @@ def recommend(
     if any(r["future_guards"] and r["decision"] == "discard" for r in rows):
         violations.append("explicit_future_guard_lost")
     return {
-        "algorithm": "warehouse-recommendation-all-roles-v4",
+        "algorithm": "warehouse-recommendation-all-roles-v5",
+        "compact_reserves": False,
         "rows": rows,
         "drive_keep_grade": drive_keep_grade,
         "current_buckets": coverage,

@@ -4,12 +4,15 @@ from __future__ import annotations
 from src.observability.stage_timings import timed, timed_call
 
 from collections import Counter, defaultdict
+from math import isfinite
 from pathlib import Path
 import time
 from copy import deepcopy
 from functools import partial
 from concurrent.futures import CancelledError
 from src.domain.equipment.warehouse.warehouse_decisions import predecessor_context, decision_row
+from src.domain.equipment.warehouse.warehouse_targets import preview_summary
+from src.domain.equipment.warehouse.warehouse_grouped_reserves import grouped_future_profiles, valid_stats
 
 from src.domain.inventory.post_actions import preserve_rule_matches_item
 from src.domain.equipment.warehouse.intelligent_rules import automatic_main_supported, policy_from_rules
@@ -211,9 +214,18 @@ def run_warehouse_trial(
         f"nte-{'module' if r['kind'] == 'module' else 'core'}-{r['uid_slot']}-{r['uid_serial']}" for r in locked_owners
     )
     baseline_uids |= locked_plan_uids
+    reserve_options = data['config'].get('recommendation', {})
+    grouped = reserve_options.get('compact_reserves') is True
+    reserve_profiles = grouped_future_profiles() if grouped else future_profiles()
     timed_call(timings, "recommendation.batch_scores", scorer.prepare_scores,
-        items, profiles=[*role_profiles, *future_profiles()], assign_scores=True, checkpoint=checkpoint
+        items, profiles=[*role_profiles, *reserve_profiles], assign_scores=True, checkpoint=checkpoint
     )
+    # 未适配要有完整的角色、主属性与正式套装证据。未知字段和缺失权重不授权扩大弃置。
+    covered_roles = {m.role for m in context.matches} | {role for role, _, _ in context.unavailable}
+    coverage_known = (not incomplete and set(selected) <= covered_roles
+                      and all(any(isfinite(v) and v > 0 for v in w.values()) for w in weights))
+    known_sub_stats = stats.valid_sub_stats
+    required_scores = set(selected) | {profile['key'] for profile in reserve_profiles}
     facts = []
     for item in items:
         raw = raw_by_uid[item.uid]
@@ -223,6 +235,9 @@ def run_warehouse_trial(
         main = stats.normalize_tape_main_stat(item.main_stats) if isinstance(item, Tape) else ""
         if isinstance(item, Tape):
             roles = {r for r in roles if main in main_allowed[r]}
+        known = (coverage_known and item.uid not in fixed and item.item_id in item_names
+                 and valid_stats(tuple(item.sub_stats.items()), 4) and item.sub_stats.keys() <= known_sub_stats
+                 and all(r in item.role_scores and isfinite(item.role_scores[r]) for r in required_scores))
         facts.append(
             WarehouseFact(
                 item.uid,
@@ -238,6 +253,11 @@ def run_warehouse_trial(
                 bool(raw.get("equipped")),
                 bool(raw.get("locked")),
                 bool(raw.get("discarded")),
+                drive_main=tuple(item.main_stats.items()) if known and isinstance(item, Drive) else (),
+                reserve_evidence=bool(known and (isinstance(item, Drive)
+                                      or (item.suit_id in suits and main in stats.tape_main_values))),
+                unmatched_confirmed=bool(known and isinstance(item, Tape) and not roles
+                                         and item.suit_id in suits and main in stats.tape_main_values),
             )
         )
     quality_started = time.perf_counter()
@@ -248,7 +268,7 @@ def run_warehouse_trial(
     progress("按当前用途、明确未来组合和备用桶生成建议")
     # 同一匹配结果供保护、预算和最终仲裁共用，避免自动规则在另一条入口绕过主属性用途校验。
     matched_by_uid = {item.uid: [] if item.uid in fixed else [rule for rule in preserve_rules
-        if preserve_rule_matches_item(item, rule) and automatic_main_supported(rule, fact)]
+        if preserve_rule_matches_item(item, rule) and automatic_main_supported(rule, fact, grouped=grouped)]
         for item, fact in zip(items, facts)}
     arguments = {
         "selected_roles": selected,
@@ -268,9 +288,15 @@ def run_warehouse_trial(
     # 对照计算也消费同一规则输入，只关闭未来储备，用于核对储备没有扩大弃置集合。
     control_sizes = {} if timings is not None else None
     rule_sizes = {} if timings is not None else None
-    without_future = timed_call(timings, "recommendation.control", recommend, facts, **{**arguments, 'policy': {k: v for k, v in rule_policy.items() if k != 'future'},
-                                       'rule_protection': {}}, diagnostics=control_sizes)
-    result = timed_call(timings, "recommendation.rules", recommend, facts, **arguments, diagnostics=rule_sizes)
+    result = timed_call(timings, "recommendation.rules", recommend, facts, **arguments, diagnostics=rule_sizes,
+                        reserve_options=reserve_options)
+    control_args = dict(arguments)
+    if result.get("compact_reserves"):
+        control_args.update(control=True, reserve_options=reserve_options)
+    else:
+        control_args.update(policy={k: v for k, v in rule_policy.items() if k != 'future'}, rule_protection={})
+    without_future = timed_call(timings, "recommendation.control", recommend, facts, **control_args,
+                                diagnostics=control_sizes)
     if timings is not None:
         timings.note("recommendation.control_sizes", **control_sizes)
         timings.note("recommendation.rule_sizes", **rule_sizes)
@@ -289,6 +315,11 @@ def run_warehouse_trial(
     witnesses = freeze_loss_witnesses(execute,request,before,
                                     profile_witnesses,checkpoint,cancelled,_plan_summary,solve_profile=solve_profile,timings=timings)
     loss_check = repair_known_losses(result['rows'],witnesses,checkpoint,progress=progress,timings=timings)
+    # 只约束最终采用的冗余建议，手动取消该建议不再要求对应备用。
+    loss_check['reserve_requirements'] = {
+        row['uid']: row['reserve_groups'] for row in result['rows']
+        if row.get('reserve_groups') and row['decision'] == 'discard'
+    }
     after = loss_check['after']['all_roles']
     loss = [f"{row['scope']}:{row['role']}" for row in loss_check['losses']]
     ablation = {r["uid"]: r["decision"] for r in without_future["rows"]}
@@ -378,6 +409,9 @@ def run_warehouse_trial(
         future_policy="saved combination rules and per-use reserve; distinct useful-stat signatures; known blueprint shape multiplicity",
     )
     result["counts"] = dict(Counter(r["decision"] for r in result["rows"]))
+    result["preview_summary"] = preview_summary(result)
+    if result.get("compact_reserves"):
+        result["future_policy"] = "five future directions, three matching positive substats, flat attack/HP/defense excluded"
     result["violations"].extend("reallocation_loss:" + r for r in loss)
     if timings is not None:
         timings.note("recommendation", role_count=len(selected), item_count=len(items),

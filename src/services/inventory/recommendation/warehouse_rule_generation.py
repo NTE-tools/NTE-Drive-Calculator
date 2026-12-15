@@ -1,10 +1,11 @@
 # 从正式静态目录直接生成全角色规则草稿，不读取账号库存或执行配装计算。
 from src.domain.equipment.warehouse.intelligent_rules import generated_rules, RULE_SCHEME_VERSION, policy_from_rules
 from src.services.allocation.inputs.inventory import legacy_shape_id
+from src.domain.equipment.warehouse.drive_retention import drive_percent
 from src.storage.sqlite.static_game_data_dao import StaticGameDataDao
 
 
-def generate_warehouse_rules(static_database, rules, *, grade_choice=None):
+def generate_warehouse_rules(static_database, rules, *, grade_choice=None, auto_percent=False):
     policy_from_rules(rules)  # 拒绝同种动态规则多条启用，不能猜测顶部参数归属。
     def current(kind):
         candidates = [r for r in rules if r.get('smart_kind') == kind]
@@ -15,12 +16,17 @@ def generate_warehouse_rules(static_database, rules, *, grade_choice=None):
                'grade': grade.get('grade', 'SSS') if grade and grade.get('enabled', True)
                         else 'none' if grade else 'SSS'}
     if grade_choice is not None:
-        options['grade'] = grade_choice
+        options['grade'] = 'none' if grade_choice == 'none' else f'{drive_percent(grade_choice)}%'
+    if grade and options['grade'] == 'none':
+        options['disabled_threshold'] = f"{drive_percent(grade['grade'])}%"
+    if auto_percent:
+        options['auto_percent'] = True
     # 首次评级可能使用任务副本；连接在查询完成后物理关闭，便于清理。
     with StaticGameDataDao(static_database, reuse_connection=False) as static:
         suits = {str(row['suit_id']): row['name_zh'] for row in static.list_suits()}
         shapes = [legacy_shape_id(row['shape_id']) for row in static.list_shapes()]
-    return {'options': {'rule_scheme_version': RULE_SCHEME_VERSION, 'last_drive_grade':options['grade']},
+    return {'options': {'rule_scheme_version': RULE_SCHEME_VERSION, 'last_drive_grade': options['grade'],
+                        **({'auto_percent': True} if auto_percent else {})},
             'rules': generated_rules(options, strong_set_name=suits.get('Suit6'),
                                      support_set_name=suits.get('Suit11'),
                                      all_sets=list(suits.values()), all_shapes=shapes)}

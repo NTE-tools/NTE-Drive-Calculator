@@ -1,4 +1,4 @@
-# 首次评级建议只冻结库存、批量评分和统计蓝图需求，不执行装备分配或游戏写入。
+# 生成驱动保留线时冻结库存、批量评分并统计蓝图需求，不执行装备分配或游戏写入。
 from src.observability.stage_timings import timed_call
 from pathlib import Path
 from concurrent.futures import CancelledError
@@ -6,6 +6,7 @@ import time
 from copy import deepcopy
 from collections import Counter, defaultdict
 
+from src.domain.equipment.warehouse.drive_retention import mapped_percent
 from src.domain.equipment.warehouse.warehouse_quality import summarize_warehouse_quality
 from src.domain.equipment.warehouse.intelligent_rules import policy_from_rules, merge_generated
 from src.domain.equipment.warehouse.warehouse_recommendation import WarehouseFact, shape_demands, future_profiles
@@ -30,7 +31,7 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
     started = time.perf_counter()
     def checkpoint():
         if cancel_check():
-            raise CancelledError('首次评级评估已取消')
+            raise CancelledError('驱动保留线评估已取消')
     checkpoint()
     data = timed_call(timings, "quality.inventory", inputs.values)
     snapshot = inputs.snapshot_id
@@ -48,7 +49,7 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
         set_matching_suits(matching,1036,default_id,(*effective_matching_suits(matching,1036,default_id),'Suit6'))
     context = timed_call(timings, "quality.matching", build_equipment_match_context,orchestrator, matching, cancel_check=cancel_check)
     if context.errors or context.missing_character_ids:
-        raise ValueError('角色评分资料不完整，暂不能自动推荐评级；请补齐资料或手动添加评级保护规则。')
+        raise ValueError('角色评分资料不完整，请补齐资料后重新生成驱动保留线。')
     scorer = ScoringEngine(config_dir, static_database_path=static_database,
         roles_db=orchestrator.roles_db, stat_catalog=stats)
     profiles = ([{'key':r,'weights':d.get('weights') or {},'main_weights':d.get('main_weights'),'max_weight':None}
@@ -97,7 +98,7 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
 
 
 def generate_first_rules(*, database, static_database, config_dir, config, matching, check_context, cancel_check,
-                         staging=None):
+                         staging=None, grade_choice=None):
     database, static_database, config_dir = map(Path,(database,static_database,config_dir))
     files = (static_database, static_database.with_name('manifest.json'), config_dir/'stats.json')
     template = configured_workshop_weight_template_file()
@@ -115,14 +116,18 @@ def generate_first_rules(*, database, static_database, config_dir, config, match
         initial=generate_warehouse_rules(workspace.static,config['preserve_rules'])
         quality=assess_quality(frozen,workspace.static,workspace.config,matching,cancel_check,
                                preserve_rules=merge_generated(config['preserve_rules'],initial['rules']),advise_grade=True)
+        percent = mapped_percent(quality['score'])
+        # 每次主动生成刷新提示值。手动门槛和显式关闭仍优先，不随新快照变动。
+        threshold = f'{percent}%' if percent is not None else '70%'
         result=generate_warehouse_rules(workspace.static,config['preserve_rules'],
-                                       grade_choice=quality['recommended_drive_grade'])
+                                       grade_choice=threshold if grade_choice is None else grade_choice,
+                                       auto_percent=grade_choice is None)
     check_context()
     if cancel_check():
-        raise CancelledError('首次评级评估已取消')
+        raise CancelledError('驱动保留线评估已取消')
     if recommendation_account_identity(database)!=identity or file_identity(files)!=version:
         raise ValueError('评估期间账号或资料变化，请重新生成规则')
     result['options']['initial_grade_advice']={k:quality[k] for k in
-        ('recommended_drive_grade','drive_rate','drive_count','elapsed_seconds','snapshot_id')}
+        ('score','recommended_drive_grade','drive_rate','drive_count','elapsed_seconds','snapshot_id')}
     result['options']['initial_grade_advice']['budget']=quality.get('grade_advice')
     return result

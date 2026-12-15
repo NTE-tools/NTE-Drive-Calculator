@@ -15,7 +15,7 @@ from PySide6.QtGui import QFontDatabase
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QMessageBox, QPushButton, QWidget, QLabel
 
-from src.domain.equipment.warehouse.intelligent_rules import attach_origin
+from src.domain.equipment.warehouse.intelligent_rules import attach_origin, generated_rules
 from src.domain.equipment.eligibility.management_settings import MatchingScope, normalize_warehouse_config
 from src.domain.equipment.warehouse.warehouse_rule_sections import RuleSection
 from src.domain.localization.catalog import make_catalog
@@ -77,6 +77,54 @@ def ordinary(identity, intelligent=False):
 def retire(dialog):
     QDialog.done(dialog, QDialog.Rejected)
     dialog.deleteLater()
+
+
+def test_overflow_settings_and_warning_follow_the_draft(app, tmp_path):
+    catalog = bundled_text_catalog()
+    dialog = WarehouseManagementDialog(catalog, config_dir=Path("config"))
+    try:
+        dialog.install(editor_data())
+        dialog.show_rules()
+        dialog.show()
+        generated = {
+            "rules": generated_rules({"grade": "ACE"}, strong_set_name=None),
+            "options": {"rule_scheme_version": 3, "initial_grade_advice": {
+                "recommended_drive_grade": "ACE", "budget": {"target": 1000, "fits_target": False}}},
+        }
+        editor = dialog.rules
+        editor.install_generated(generated)
+        app.processEvents()
+        mode = editor.grouped
+        assert mode.isEnabled() and mode.isChecked() is True
+        assert editor.budget.grade.value() == 80
+        assert editor.skip_scoring.isChecked()
+        editor.skip_scoring.click()
+        mode.setFocus()
+        QTest.keyClick(mode, Qt.Key_Space)
+        assert mode.isChecked() is False
+        assert editor.budget.hint.isVisible() and "1000" in editor.budget.hint.text()
+        assert dialog.collect()[0]["recommendation"]["compact_reserves"] is False
+        editor.install_generated(generated)
+        assert mode.isChecked() is False
+        assert not editor.skip_scoring.isChecked()
+        editor.skip_scoring.click()
+        QTest.keyClick(mode, Qt.Key_Space)
+        assert mode.isChecked() is True
+        config, matching = dialog.collect()
+        path = tmp_path / "test.sqlite3"
+        with UserDataDao(path, account_id="test"):
+            pass
+        service = ManagementSettingsService(path, scope=MatchingScope.WAREHOUSE)
+        expected, initial = service.load()
+        service.save(config, matching, expected_config=expected, expected_matching=initial)
+        saved = service.load()[0]
+        assert saved["recommendation"]["compact_reserves"]
+        editor.budget.amount.setValue(0)
+        assert mode.isChecked() is True
+        editor.clear_intelligent()
+        assert not mode.isVisible()
+    finally:
+        retire(dialog)
 
 
 def test_successful_generation_enables_skip_and_manual_choice_keeps_thresholds(app, monkeypatch):
@@ -332,8 +380,16 @@ def test_direct_projection_preserves_manual_no_change_and_replaces_old_generated
              "decision_status": "blocked", "reasons": ["state_protected"]},
         ],
         "conflicts": [{"uid": "manual"}, {"uid": "rule-conflict"}],
+        "compact_reserves": True,
+        "preview_summary": {"retained": 4, "discard": 1, "lock": 0, "restore": 0, "review": 2,
+                            "target": 3, "excess": 1, "equipped": 0, "spares": 1, "high": 1,
+                            "tapes": 0, "drives": 1},
     }
+    host.warehouse_hint = Mock()
     project_management_preview(host, expected, result, guard)
+    message = host.warehouse_hint.setText.call_args.args[0]
+    assert host.text_catalog.render("warehouse.reserve.summary", equipped=0, spares=1,
+                                    high=1, tapes=0, drives=1) in message
     assert host._warehouse_pending_state_changes == {"new": "discarded"}
     assert controller.manual_targets == {"manual": "normal", "protected": "discarded"} and controller.recommendation_targets == {
         "new": "discarded"

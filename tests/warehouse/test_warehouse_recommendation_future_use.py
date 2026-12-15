@@ -83,14 +83,21 @@ def test_universal_link_stagger_health_defense_combinations_across_suits_and_sta
         assert preview_targets(result) == ({value.uid: 'normal'} if discarded and not locked else {})
 
 
-def test_unknown_cross_element_cannot_bypass_gate_through_automatic_premium_rules():
+def test_priority_combo_is_independent_of_automatic_cross_element_rules():
     rules = generated_rules({}, strong_set_name='Suit6', all_sets=['Suit1', 'Suit6'])
     value = replace(item(suit='Suit1', main='灵属性异能伤害增强%',
         stats={'暴击率%': 10, '暴击伤害%': 20, '伤害增加%': 10, '攻击力%': 12.5}),
         eligible_roles=(), discarded=True)
     result = evaluate_automatic(value, rules)
-    assert result['rows'][0]['decision'] == 'review'
-    assert preview_targets(result) == {}
+    # 自动组合仍需用途证据；双暴增伤加攻击百分比有独立的仓库保护，先前的弃置也提示恢复。
+    assert result['rows'][0]['decision'] == 'keep'
+    assert preview_targets(result) == {value.uid: 'normal'}
+    # 三条已证实的副属性足以保护。缺失通用增伤时仍需独立证据。
+    for stats in (value.stats[:3], value.stats[:3] + (('攻击力', 80),)):
+        kept = evaluate_automatic(replace(value, stats=stats), rules)
+        assert kept['rows'][0]['decision'] == 'keep'
+        assert preview_targets(kept) == {value.uid: 'normal'}
+    assert evaluate_automatic(replace(value, stats=value.stats[:2]), rules)['rows'][0]['decision'] == 'review'
     # 同元素、当前角色证明及明确光套例外均可保留；编辑过的规则继续归用户所有。
     for good in (replace(value, main_stat='暗属性异能伤害增强%'),
                  replace(value, eligible_roles=('明确适配角色',)),

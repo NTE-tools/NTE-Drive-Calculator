@@ -49,6 +49,11 @@ def main():
     logger.remove()  # 离线命令不保留进程启动时的控制台 sink。
     sources = [
         ROOT / "src/domain/equipment/warehouse/warehouse_recommendation.py",
+        ROOT / "src/domain/equipment/warehouse/warehouse_grouped_reserves.py",
+        ROOT / "src/domain/equipment/warehouse/drive_retention.py",
+        ROOT / "src/domain/equipment/warehouse/warehouse_targets.py",
+        ROOT / "src/domain/equipment/warehouse/warehouse_reserve_budget.py",
+        ROOT / "src/domain/equipment/warehouse/warehouse_rule_order.py",
         ROOT / "src/domain/equipment/warehouse/intelligent_rules.py",
         ROOT / "src/domain/inventory/post_actions.py",
         ROOT / "src/domain/equipment/warehouse/warehouse_decisions.py",
@@ -100,6 +105,7 @@ def main():
                 for k in [
                     "total_items",
                     "counts_by_kind",
+                    "preview_summary",
                     "role_count",
                     "warehouse_score",
                     "elapsed_seconds",
