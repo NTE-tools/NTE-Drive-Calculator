@@ -10,9 +10,12 @@ on:
 jobs:
   mirrorchyan:
     if: ${{ github.repository_owner == 'NTE-tools' }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
 
     steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: MirrorChyan/uploading-action@v1
         with:
           filetype: latest-release
