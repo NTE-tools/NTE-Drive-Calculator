@@ -9,7 +9,7 @@ on:
 
 jobs:
   mirrorchyan:
-    if: ${{ github.repository_owner == 'hxwd94666' }}
+    if: ${{ github.repository_owner == 'NTE-tools' }}
     runs-on: macos-latest
 
     steps:
@@ -20,7 +20,7 @@ jobs:
           mirrorchyan_rid: NTE-Drive-Calc
           tag: ${{ inputs.tag }}
 
-          owner: hxwd94666
+          owner: NTE-tools
           repo: NTE-Drive-Calculator
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}
