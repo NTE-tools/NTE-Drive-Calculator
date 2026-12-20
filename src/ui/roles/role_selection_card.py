@@ -29,6 +29,7 @@ class _ScoreLabel(ElidedTextLabel):
 
 class _ElidedLabel(QLabel):
     def setText(self, text):
+        self._caption_source = text
         self._full_text = str(text)
         self.setAccessibleName(self._full_text)
         self._refresh_text()

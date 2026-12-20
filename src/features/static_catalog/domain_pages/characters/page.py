@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.features.static_catalog.display_text import catalog_caption
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -276,7 +278,7 @@ class CharacterCatalogPage(QWidget):
         body_layout.addLayout(availability_row)
 
         element_options = [("全部", "all", True, "")]
-        element_options.extend((value, value, True, "") for value in _ELEMENT_ORDER)
+        element_options.extend((catalog_caption(self.text_catalog, value, "term"), value, True, "") for value in _ELEMENT_ORDER)
         element_row, self.element_group = self._filter_row(
             filters, "属性", tuple(element_options),
         )
@@ -296,7 +298,7 @@ class CharacterCatalogPage(QWidget):
         body_layout.addLayout(quality_row)
         acquisition_options = [("全部", "all", True, "")]
         acquisition_options.extend(
-            (label, stable_key, True, "")
+            (catalog_caption(self.text_catalog, label, "term"), stable_key, True, "")
             for label, stable_key in self._controller.acquisition_filter_options()
         )
         acquisition_row, self.acquisition_group = self._filter_row(
@@ -458,6 +460,7 @@ class CharacterCatalogPage(QWidget):
         if (
             query
             and query not in summary.name_zh.casefold()
+            and query not in game_text(self.text_catalog, "character", summary.character_id, summary.name_zh).casefold()
             and not any(query in str(character_id) for character_id in variant_ids)
         ):
             return False

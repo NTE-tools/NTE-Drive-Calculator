@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import display_cell, joined, role_title
+from src.features.battle_report.display_text import actor, scene
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from collections.abc import Sequence
@@ -93,8 +96,8 @@ def _buff_value(
 
 def _buff_name(result: BattleBuffCounterfactualResult, *, text_catalog=None) -> str:
     if str(getattr(result, "method", "")).startswith("approximate_"):
-        return localized_text(text_catalog, 'auto.features.battle_report.marginal.results.buff_name.f0a1f0065', '{buff_name}（估算）', buff_name=f'{result.buff_name}')
-    return result.buff_name
+        return localized_text(text_catalog, 'auto.features.battle_report.marginal.results.buff_name.f0a1f0065', '{buff_name}（估算）', buff_name=scene(text_catalog, result.buff_name, "mechanics"))
+    return scene(text_catalog, result.buff_name, "mechanics")
 
 
 def display_projection(
@@ -141,8 +144,9 @@ def render_attribute_results(
             if result.is_percent
             else f"+{result.unit:g}"
         )
+        unknown_share = result.quantification.status == "unavailable"
         values = (
-            f"{result.label} {unit}",
+            joined(" ", (gear_text(text_catalog, result.label), unit)),
             _property_value(getattr(result, "panel_value", 0.0), percent=result.is_percent),
             _property_value(
                 getattr(result, "weighted_effective_value", None),
@@ -160,13 +164,19 @@ def render_attribute_results(
                 result.quantified_team_gain_percent,
                 getattr(result, "estimated_team_gain_percent", None),
             ),
-            f"{getattr(result, 'related_role_share_percent', 0.0):.1f}%",
+            "—" if unknown_share else f"{getattr(result, 'related_role_share_percent', 0.0):.1f}%",
             f"{getattr(result, 'role_share_percent', result.damage_share_percent):.1f}%",
-            f"{getattr(result, 'related_team_share_percent', 0.0):.1f}%",
+            "—" if unknown_share else f"{getattr(result, 'related_team_share_percent', 0.0):.1f}%",
         )
         tooltip = (
             resolve_text_catalog(text_catalog).render('frontend.battle_report.marginal.results.render_attribute_results.text', assumption=f'{result.assumption}', value=f'{quantification_status_text(result.role_denominator_status)}', value_2=f'{quantification_status_text(result.team_denominator_status)}', value_3=f'{_quantification_tooltip(result.quantification, text_catalog=text_catalog)}')
         )
+        if result.quantification.unavailable_damage > 0:
+            tooltip += localized_text(
+                text_catalog, 'battle.marginal.unavailable_share',
+                '\n有 {damage} 点伤害无法量化，未计入相关伤害占比。原伤害总量保持不变。',
+                damage=f'{result.quantification.unavailable_damage:,.0f}',
+            )
         if result.property_id.startswith("DamagePenetrate"):
             tooltip += (
                 "\n此处只显示角色侧面板穿透；精确调频等目标减抗已经进入"
@@ -181,6 +191,7 @@ def render_attribute_results(
             item = QTableWidgetItem(value)
             item.setToolTip(tooltip)
             table.setItem(row_index, column, item)
+            display_cell(table, row_index, column, value)
 
 
 def _gain_status(
@@ -259,8 +270,15 @@ def render_buff_benefit_results(
         result
         for result in filtered
         if not result.beneficiaries and result.affected_hits <= 0
+        and not getattr(result, "observed_recipients", ())
     )
-    table.setRowCount(len(rows) + len(unattributed) + len(uncovered))
+    # 受益估值与命中时实际携带分开。快照可以证明某次采样存在效果，不能证明贡献量。
+    observations = tuple(
+        (result, observed) for result in filtered
+        for observed in getattr(result, "observed_recipients", ())
+        if not any(observed.character_id == person.character_id for person in result.beneficiaries)
+    )
+    table.setRowCount(len(rows) + len(unattributed) + len(uncovered) + len(observations))
     row_index = 0
     for result, beneficiary in rows:
         status = beneficiary.quantification.status
@@ -270,9 +288,9 @@ def render_buff_benefit_results(
             else status
         )
         values = (
-            result.source_character_name,
+            role_title(text_catalog, result.source_character_name, getattr(result, "source_character_id", None)),
             _buff_name(result, text_catalog=text_catalog),
-            beneficiary.character_name,
+            actor(text_catalog, beneficiary),
             _buff_value(
                 status=status,
                 complete=beneficiary.damage_gain,
@@ -300,10 +318,14 @@ def render_buff_benefit_results(
         tooltip = (
             localized_text(text_catalog, 'auto.features.battle_report.marginal.results.render_buff_benefit_results.f9ac99035', '{explanation}\n作用范围：{target_scope}；置信度：{confidence}。\n{value}', explanation=f'{result.explanation}', target_scope=f'{result.target_scope}', confidence=f'{result.confidence}', value=f'{_quantification_tooltip(beneficiary.quantification, text_catalog=text_catalog)}')
         )
+        for observed in getattr(result, "observed_recipients", ()):
+            if observed.character_id == beneficiary.character_id:
+                tooltip += "\n" + localized_text(text_catalog, "battle.observed.hits", "结算快照中有 {hits} 击携带此效果。携带击数与量化击数分开统计。", hits=observed.hits)
         for column, value in enumerate(values):
             item = QTableWidgetItem(value)
             item.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.battle_report.render_buff_benefit_results.item', tooltip=f'{tooltip}', buff_asset_path=f'{result.buff_asset_path}')))
             table.setItem(row_index, column, item)
+            display_cell(table, row_index, column, value)
         row_index += 1
     for result in unattributed:
         gain = _unattributed_gain(result)
@@ -321,7 +343,7 @@ def render_buff_benefit_results(
             else "无法归因"
         )
         values = (
-            result.source_character_name,
+            role_title(text_catalog, result.source_character_name, getattr(result, "source_character_id", None)),
             _buff_name(result, text_catalog=text_catalog),
             beneficiary_label,
             "—" if gain is None else f"{gain:+,.0f}",
@@ -336,6 +358,7 @@ def render_buff_benefit_results(
             item = QTableWidgetItem(value)
             item.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.battle_report.render_buff_benefit_results.item_2', tooltip=f'{tooltip}', buff_asset_path=f'{result.buff_asset_path}')))
             table.setItem(row_index, column, item)
+            display_cell(table, row_index, column, value)
         row_index += 1
     for result in uncovered:
         scope_label = (
@@ -346,7 +369,7 @@ def render_buff_benefit_results(
             else "未量化"
         )
         values = (
-            result.source_character_name,
+            role_title(text_catalog, result.source_character_name, getattr(result, "source_character_id", None)),
             _buff_name(result, text_catalog=text_catalog),
             scope_label,
             "—",
@@ -364,6 +387,20 @@ def render_buff_benefit_results(
             item = QTableWidgetItem(value)
             item.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.battle_report.render_buff_benefit_results.item_3', tooltip=f'{tooltip}', buff_asset_path=f'{result.buff_asset_path}')))
             table.setItem(row_index, column, item)
+            display_cell(table, row_index, column, value)
+        row_index += 1
+
+    for result, observed in observations:
+        label = localized_text(text_catalog, "battle.observed.person", "{name}（{hits} 击）", name=actor(text_catalog, observed), hits=observed.hits)
+        values = (
+            role_title(text_catalog, result.source_character_name, getattr(result, "source_character_id", None)), _buff_name(result, text_catalog=text_catalog),
+            label, localized_text(text_catalog, "battle.observed.only", "仅观测"), "—", "—", "—", "—", localized_text(text_catalog, "battle.observed.present", "命中时携带"),
+        )
+        for column, value in enumerate(values):
+            item = QTableWidgetItem(value)
+            item.setToolTip(plain_tooltip(localized_text(text_catalog, "battle.observed.note", "结算快照中观测到该效果。击数只统计当前范围内的携带记录，不代表已量化的受益或持续时间。")))
+            table.setItem(row_index, column, item)
+            display_cell(table, row_index, column, value)
         row_index += 1
 
 

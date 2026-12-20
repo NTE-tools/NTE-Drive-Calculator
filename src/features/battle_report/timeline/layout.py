@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from src.domain.localization.catalog import localized_text
+from src.ui.common.enum_text import ui_enum_text
 from src.services.battle_report.timeline.clock import visible_time_stop_intervals
 
 from collections import defaultdict
@@ -99,13 +100,13 @@ def format_time(value_us: int) -> str:
     return f"{minutes:02d}:{seconds - minutes * 60:06.3f}"
 
 
-def format_analysis_evidence(analysis: BattleAnalysisSnapshot) -> str:
-    capability = {
+def format_analysis_evidence(analysis: BattleAnalysisSnapshot, *, text_catalog=None) -> str:
+    capability = ui_enum_text(text_catalog, {
         "hit_axis": "正式逐击证据",
         "summary_only": "聚合摘要",
-    }.get(analysis.capability_level, analysis.capability_level)
-    axis = "完整轴" if analysis.axis_complete else "不完整轴"
-    return f"{capability} · {axis} · {format_time_stop_evidence(analysis)}"
+    }).get(analysis.capability_level, analysis.capability_level)
+    axis = ui_enum_text(text_catalog, "完整轴" if analysis.axis_complete else "不完整轴")
+    return f"{capability} · {axis} · {format_time_stop_evidence(analysis, text_catalog=text_catalog)}"
 
 
 def format_time_stop_evidence(analysis: BattleAnalysisSnapshot, *, text_catalog=None) -> str:
@@ -127,7 +128,7 @@ def format_time_stop_evidence(analysis: BattleAnalysisSnapshot, *, text_catalog=
         "inferred_q_and_linko_e": (
             localized_text(text_catalog, 'auto.features.battle_report.timeline.layout.format_time_stop_evidence.f49f541ca', 'Q / 灵可 E 推算时停 {count} 段（低置信）', count=f'{count}')
         ),
-    }.get(getattr(analysis, "time_stop_source_kind", "none"), "未取得时停")
+    }.get(getattr(analysis, "time_stop_source_kind", "none"), ui_enum_text(text_catalog, "未取得时停"))
 
 
 @dataclass(frozen=True, slots=True)

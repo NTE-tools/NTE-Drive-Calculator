@@ -1,6 +1,11 @@
 # 以参与方头像、结算对照和可点击因子展示已有逐击结果，不重算伤害。
 from __future__ import annotations
 
+from src.ui.common.live_language import LiveCatalog, Rendered
+from src.ui.common.enum_text import ui_enum_text
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined, role_title
+from src.features.battle_report.display_text import actor, scene
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
@@ -17,6 +22,26 @@ from src.services.official_role.skill_names import battle_hit_skill_label
 def factor_name(factor) -> str:
     return {"Atk 乘区": "攻击力", "HPMax 乘区": "生命上限", "Def 乘区": "防御力",
             "倍率区": "技能倍率", "暴击伤害倍率": "暴击倍率"}.get(factor.label, factor.label)
+
+
+class _FactorName(Rendered):
+    def translated(self, catalog):
+        return _factor_text(catalog, self.raw)
+
+
+def _factor_text(catalog, raw):
+    projected = gear_text(catalog, raw)
+    return projected if projected != raw else ui_enum_text(catalog, raw)
+
+
+def _factor_caption(catalog, factor):
+    raw = factor_name(factor)
+    value = _factor_text(catalog, raw)
+    if not isinstance(catalog, LiveCatalog):
+        return value
+    result = _FactorName(value)
+    result.raw = raw
+    return result
 
 
 def formula_layout(replay):
@@ -109,7 +134,7 @@ class ParticipantButton(QPushButton):
 
     def set_person(self, name, icon_path):
         self.name.setText(name)
-        self.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_person.self', value=f'{self.side.text()}', name=f'{name}'))
+        self.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_person.self', value=f'{self.side.text()}', name=name))
         self.portrait.clear()
         image = QPixmap(str(icon_path)) if icon_path else QPixmap()
         if image.isNull():
@@ -208,7 +233,8 @@ class HitFormulaOverview(QWidget):
         box = QVBoxLayout(button)
         box.setContentsMargins(12, 9, 12, 9)
         box.setSpacing(3)
-        name = _label(factor_name(factor), secondary=True)
+        caption = _factor_caption(self.text_catalog, factor)
+        name = _label(caption, secondary=True)
         owner = _label({"skill": "技能", "state_coefficient": "状态", "scaling": "属性方",
                         "damage_up": "属性方", "critical": "属性方", "defense": "双方",
                         "resistance": "双方", "vulnerability": "受击方"}.get(factor.factor_id, "结算"), secondary=True)
@@ -222,22 +248,22 @@ class HitFormulaOverview(QWidget):
         for label in (name, owner, amount):
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         box.addWidget(amount)
-        button.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.tile.button', value=f'{factor_name(factor)}', value_2=f'{value}'))
-        button.setToolTip(f"{factor.label}：{factor.value:.15g}\n{factor.formula}\n{factor.evidence_basis}")
+        button.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.tile.button', value=caption, value_2=f'{value}'))
+        button.setToolTip(joined("", (scene(self.text_catalog, factor.label, "mechanics"), f"：{factor.value:.15g}\n{factor.formula}\n{factor.evidence_basis}")))
         button.clicked.connect(lambda _checked=False, f=factor: self.factor_requested.emit(f))
         return button
 
     def set_hit(self, hit, replay, raw, *, participant_names=None, target_resolutions=()):
         catalog = self._catalog
-        self.attacker.set_person(hit.character_name, catalog.character_icon(hit.character_id) if catalog else None)
+        self.attacker.set_person(actor(self.text_catalog, hit), catalog.character_icon(hit.character_id) if catalog else None)
         monster, portrait_basis = target_portrait_identity(hit, raw, target_resolutions)
         victim_icon = (catalog.monster_variant_icon(monster) or catalog.monster_family_icon(monster)) if catalog and monster else None
-        self.victim.set_person(hit.target_name or "未知目标", victim_icon)
+        self.victim.set_person(scene(self.text_catalog, hit.target_name, "monster") or "未知目标", victim_icon)
         self.victim.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.victim', portrait_basis=f'{portrait_basis}') + (resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.victim_2', monster=f'{monster}') if monster else "")
                               + (resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.victim_3') if monster and victim_icon is None else "")))
         self.hit_identity.setText(f"Hit #{hit.sequence} · {hit.relative_time_us / 1_000_000:.3f} s")
         self.hit_identity.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.hit_identity', event_id=f'{hit.event_id}', value=f"{hit.ability_id or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('battle_report.hit_inspection.value.unavailable')}")))
-        self.skill_name.setText(battle_hit_skill_label(hit.damage_name, hit.skill_name, hit.ability_id))
+        self.skill_name.setText(scene(self.text_catalog, battle_hit_skill_label(hit.damage_name, hit.skill_name, hit.ability_id), "mechanics"))
         self.skill_name.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.skill_name', skill_name=f'{hit.skill_name}', damage_name=f'{hit.damage_name}', event_id=f'{hit.event_id}')))
         catalog = resolve_text_catalog(getattr(self, 'text_catalog', None))
         # 暴击判定为稳定状态码；展示文字只经文本目录渲染，未登记状态按“暴击未知”展示。
@@ -251,8 +277,8 @@ class HitFormulaOverview(QWidget):
         self.skill_meta.setText(" · ".join(x for x in (formula, crit) if x))
         panel = None if replay is None else replay.formula_panel_character_id
         self.formula_party.setVisible(panel not in (None, 0, hit.character_id))
-        name = (participant_names or {}).get(panel, str(panel))
-        self.formula_party.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.formula_party', name=f'{name}'))
+        name = role_title(self.text_catalog, (participant_names or {}).get(panel, str(panel)), panel)
+        self.formula_party.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.formula_party', name=name))
         selected = None if replay is None else replay.selected_damage
         observed = hit.damage if replay is None else getattr(replay, "observed_damage", hit.damage)
         self.calculated.setText("—" if selected is None else f"{selected:,.0f}")
@@ -275,7 +301,10 @@ class HitFormulaOverview(QWidget):
         elif not operator:
             self.expression.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.expression_2'))
         else:
-            self.expression.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.expression_3') + f" {operator} ".join(factor_name(f) for f in primary))
+            self.expression.setText(joined("", (
+                self.text_catalog.render('ui.battle_report.set_hit.expression_3'),
+                joined(f" {operator} ", (_factor_caption(self.text_catalog, f) for f in primary)),
+            )))
         self.formula_title.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.formula_title', value=f'{len(primary)}') if primary else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.init.formula_title'))
         for i, factor in enumerate(primary):
             self._tiles.append(self._tile(factor, factor_value(factor, replay.critical_state), operator if i else ""))

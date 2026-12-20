@@ -1,4 +1,21 @@
 {
   "theme": "black",
-  "data_reading_options_expanded": false
+  "data_reading_options_expanded": false,
+  "locale": "zh-CN",
+  "main_window_v1": {
+    "screen": "G24H2",
+    "area": [
+      0,
+      0,
+      2048,
+      1152
+    ],
+    "normal": [
+      349,
+      139,
+      1255,
+      860
+    ],
+    "maximized": false
+  }
 }

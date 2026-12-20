@@ -22,6 +22,9 @@ _DIVINATION_PROPERTIES = {
     "Divination_MagBase": ("原质驱力增加60", "MagBase", False),
 }
 
+# 仅登记核实过的跨赛季复用关系；不对其他赛季按名称或时间自动套用。
+_AUDITED_SHARED_SEASON_BUFFS = {"Abyss_18": "Abyss_17"}
+
 _AUDITED_OUTER_REALM_BUFF_COMPONENTS = {
     # 测试服 P13/P14 的六属性穿透由各自 GE Modifier 逐条核对；数值仍读同版曲线。
     "Abyss_13": tuple(("whole_battle", "DamagePenetrate" + element,
@@ -34,6 +37,17 @@ _AUDITED_OUTER_REALM_BUFF_COMPONENTS = {
          "Buff_Abyss_Phase_014_Penetrate", "Buff_Abyss_Phase_014_CD", None, 1)
         for element in ("Cosmos", "Nature", "Incantation", "Chaos", "Psyche", "Lakshana")),
     "Abyss_15": (("whole_battle_summon", "DamageUpGeneralBase", "Buff_Abyss_Phase_015_SummonDmgUp", None, None, 1),),
+    # CN 1.9.2 P16/P17 由各自根 GE Modifiers 逐条核对；P17 的终结技限定 CustomApplicationModifierInfos
+    # （State.Damage.UltraSkill, 0.3, 无曲线）不伪装为全队通用增伤，保留为待扩展机制缺口。
+    "Abyss_16": (
+        ("whole_battle", "DamageUpPsycheBase", "Buff_Abyss_Phase_016_PsycheUp", None, None, 1),
+        ("whole_battle", "DamageUpChaosBase", "Buff_Abyss_Phase_016_ChaosUp", None, None, 1),
+        ("whole_battle", "DamageUpPsychicallyBase", "Buff_Abyss_Phase_016_PsychicallyUp", None, None, 1),
+    ),
+    "Abyss_17": tuple(
+        ("whole_battle", "DamagePenetrate" + element, f"Buff_Abyss_Phase_017_{element}Pen", None, None, 1)
+        for element in ("Chaos", "Cosmos", "Incantation", "Lakshana", "Nature", "Psyche", "Psychically")
+    ),
 
     "Abyss_10": (
         ("whole_battle_qte", "DamageUpGeneralBase", "Buff_Abyss_Phase_010_Up", None, None, 1),
@@ -248,11 +262,14 @@ class EncounterImportMixin(FeastImportMixin):
             )
         }
         # 仅为显式选择的时期保留已支持的历史/未来定义。
-        active_configs |= set(_AUDITED_OUTER_REALM_BUFF_COMPONENTS) & {
+        audited = _AUDITED_OUTER_REALM_BUFF_COMPONENTS.keys() | _AUDITED_SHARED_SEASON_BUFFS.keys()
+        active_configs |= audited & {
             str(row[0]) for row in self.connection.execute("SELECT level_config_id FROM outer_realm_rotation")
         }
         for config_id in sorted(active_configs):
-            components = _AUDITED_OUTER_REALM_BUFF_COMPONENTS.get(config_id)
+            # P18 只复用经核对的 P17 根 GE；两个赛季的身份和行来源必须独立保留。
+            definition_id = _AUDITED_SHARED_SEASON_BUFFS.get(config_id, config_id)
+            components = _AUDITED_OUTER_REALM_BUFF_COMPONENTS.get(definition_id)
             if components is None:
                 raise StaticDatabaseError(f"当前轨外配置尚未审计赛季 Buff：{config_id}")
             season = self.rows["abyss_seasons"].get(config_id) or {}
@@ -265,6 +282,16 @@ class EncounterImportMixin(FeastImportMixin):
             gameplay_effect_path = (
                 asset_path(buff_entries[0].get("BuffGE")) if buff_entries else None
             )
+            if config_id == "Abyss_18" and (
+                buff_id != "abyss_17_buff_01"
+                or len(buff_entries) != 1
+                or buff_entries[0].get("bAddToCharacter") is not True
+                or gameplay_effect_path != (
+                    "/Game/Blueprints/Abilities/Buff/Abyss/Phases/P17/"
+                    "Buff_Abyss_Phase_017.Buff_Abyss_Phase_017_C"
+                )
+            ):
+                raise StaticDatabaseError(f"当前轨外配置尚未审计赛季 Buff：{config_id}")
             if not all((buff_id, season_name, buff_name, description, gameplay_effect_path)):
                 raise StaticDatabaseError(f"轨外赛季 Buff 元数据不完整：{config_id}")
             self.connection.execute(

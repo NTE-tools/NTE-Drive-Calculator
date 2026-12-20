@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QL
 from src.app.theme import current_theme_name, themed_style
 from src.domain.teams.models import TeamRole
 from src.domain.teams.report_matching import MatchStatus
-from src.features.teams.cards import role_button, set_role
+from src.features.teams.cards import member_title, role_button, set_role
 from src.features.teams.report_matching.report_match_presentation import candidate_label, candidate_parts, scope_label, status_label
 from src.integrations.runtime.bundled_resources import bundled_game_ui_asset_root
 from src.integrations.game_assets.catalog import GameUiAssetCatalog
@@ -71,7 +71,7 @@ class TeamAxisCard(QWidget):
                 icon = str(assets.character_icon(key) or '')
                 role = TeamRole(key, names.get(key, text('teams.report.role', id=key)), icon, custom=not bool(icon))
                 set_role(button, role)
-                button.setAccessibleName(text('teams.selection.role_accessible', team=team.name, role=role.name))
+                button.setAccessibleName(text('teams.selection.role_accessible', team=team.name, role=member_title(self._catalog, role)))
             button.clicked.connect(self.check.toggle)
         self.config = QWidget(self)
         form = QHBoxLayout(self.config)

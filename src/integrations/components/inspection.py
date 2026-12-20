@@ -165,6 +165,7 @@ class NativePluginDeploymentInspection:
     shared_verified_against: NativePluginBundleInspection | None = field(default=None, repr=False, compare=False)
     verified_repair_available: bool = False
     missing_shared_catalog: bool = False
+    read_interrupted: bool = False
 
     @property
     def observation_stable(self) -> bool:
@@ -297,7 +298,7 @@ def inspect_deployed_native_plugin(
             and not toolkit_directory_clear(game_directory)):
         issues.append(toolkit_directory_issue(text_catalog))
     shared_members: Mapping[str, tuple[int, str]] = {}
-    rejected_manifest = False
+    rejected_manifest = read_interrupted = False
     pending_signed_upgrade = False
     verified_repair = missing_catalog = False
     pending_dlls = frozenset()
@@ -332,13 +333,15 @@ def inspect_deployed_native_plugin(
                     verified_repair = plan.changes_files
                     if plan.changes_files and not pending_dlls and SHARED_CATALOG_NAME in plan.previous_files:
                         raise ValueError('signed manifest requires replacement')
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                read_interrupted = isinstance(error, OSError) and not isinstance(error, FileNotFoundError)
                 rejected_manifest = True
                 issues.append(_text(
                     text_catalog, "issue.mismatched_file",
                     "实际原生组件尚未与配套整包核对匹配：{relative}", relative="d3d12.dll / plugins" if toolkit else SHARED_CATALOG_NAME,
                 ))
             if before != _deployed_layout_stamp(game_directory, original_paths):
+                read_interrupted |= not rejected_manifest
                 stamp = None
     conflicts = stamp.name_conflicts if stamp is not None else set(paths)
     for role, relative in deployment_paths.items():
@@ -374,6 +377,7 @@ def inspect_deployed_native_plugin(
                 if strict_names:
                     present = False
             except OSError:
+                read_interrupted = True
                 issues.append(_text(
                     text_catalog, "issue.unreadable_file", "无法读取实际原生组件：{relative}", relative=relative))
             # 无共用清单时仍核对旧整套前驱，但新交付不要求补装旧旁签。
@@ -427,6 +431,7 @@ def inspect_deployed_native_plugin(
     if rejected_manifest or (
         stamp is not None and game_directory is not None and stamp != _deployed_layout_stamp(game_directory, paths)
     ):
+        read_interrupted |= not rejected_manifest
         stamp = None
     return NativePluginDeploymentInspection(
         game_directory, MappingProxyType(files), bundle.ready, tuple(issues),
@@ -435,6 +440,6 @@ def inspect_deployed_native_plugin(
         verified_shared_paths=frozenset(shared_members) if stamp is not None else frozenset(),
         pending_signed_upgrade=pending_signed_upgrade and stamp is not None,
         verified_repair_available=verified_repair and stamp is not None and not stamp.name_conflicts,
-        missing_shared_catalog=missing_catalog,
+        missing_shared_catalog=missing_catalog, read_interrupted=read_interrupted,
         shared_verified_against=bundle if stamp is not None and MIN_SHARED_VERSIONS.keys() <= shared_members.keys() else None,
     )

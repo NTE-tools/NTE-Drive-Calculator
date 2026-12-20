@@ -1,9 +1,51 @@
 # 按战报当前范围投影顶部指标，避免将整场摘要混入半场统计。
 from dataclasses import dataclass
+from math import fsum, isclose
 
 from src.services.battle_report.timeline.clock import (
     ACTIVE_TIME_MODE, menu_pause_intervals, projected_range_duration_us, time_stop_overlap_us,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class DirectionBreakdown:
+    whole: bool
+    outgoing: float | None
+    pending: float | None
+    pending_hits: int
+    reconciled: bool
+
+
+def _metric_range(analysis):
+    # 只含时钟的整场投影没有局部起止，和顶部总伤害使用同一范围判定。
+    battle_start = int(getattr(analysis, "battle_start_us", 0))
+    battle_end = int(analysis.battle_end_us)
+    start = int(getattr(analysis, "range_start_us", battle_start))
+    end = int(getattr(analysis, "range_end_us", battle_end))
+    return battle_start, battle_end, start, end, start != battle_start or end != battle_end
+
+
+def direction_breakdown(summary, analysis=None) -> DirectionBreakdown | None:
+    """对账只解释原始口径，不把未知方向当作可归属伤害或修改分析结果。"""
+    if analysis is not None and (
+        _metric_range(analysis)[-1] or getattr(analysis, "discarded_attempt_intervals", ())
+    ):
+        pending = [h for h in analysis.hits if h.direction in {"unknown", "other"}]
+        if not pending:
+            return None
+        return DirectionBreakdown(False, None, fsum(h.damage for h in pending),
+                                  len({h.sequence for h in pending}), False)
+    quality = summary.quality
+    if not quality.unknown_direction_hits and not quality.unknown_direction_damage:
+        return None
+    outgoing = quality.outgoing_damage
+    pending = quality.unknown_direction_damage
+    reconciled = (
+        outgoing is not None and pending is not None and quality.unknown_direction_hits > 0
+        and quality.outgoing_hits + quality.unknown_direction_hits == summary.total_hits
+        and isclose(outgoing + pending, summary.total_damage, rel_tol=1e-9, abs_tol=1e-6)
+    )
+    return DirectionBreakdown(True, outgoing, pending, quality.unknown_direction_hits, reconciled)
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,11 +63,7 @@ class BattleReportMetrics:
 
 
 def project_report_metrics(summary, analysis) -> BattleReportMetrics:
-    battle_start = int(getattr(analysis, "battle_start_us", 0))
-    battle_end = int(analysis.battle_end_us)
-    start = int(getattr(analysis, "range_start_us", battle_start))
-    end = int(getattr(analysis, "range_end_us", battle_end))
-    scoped = start != battle_start or end != battle_end
+    battle_start, battle_end, start, end, scoped = _metric_range(analysis)
     intervals = tuple(getattr(analysis, "time_stop_intervals", ()))
     partial_clock = getattr(analysis, "time_stop_source_kind", "") == "nte_core_partial"
     discarded = tuple(getattr(analysis, "discarded_attempt_intervals", ()))

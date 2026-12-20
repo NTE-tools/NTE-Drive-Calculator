@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from collections.abc import Callable, Mapping
@@ -105,7 +106,7 @@ class _MaterialCard(QFrame):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(7)
         root.addWidget(ProgressionMaterialCard(
-            name=material.display_name,
+            name=game_text(self.text_catalog, "progression_item", material.canonical_id, material.display_name),
             amount_text=material.requirement_text,
             icon_path=icon_path,
             parent=self,
@@ -434,7 +435,7 @@ class ProgressionCalculatorDialog(QDialog):
             material = session_materials.get(deficit.item_id)
             icon = self._asset_catalog.progression_item_icon(deficit.item_id)
             self.result_layout.addWidget(ProgressionMaterialCard(
-                name=(material.display_name if material is not None else deficit.item_id),
+                name=game_text(self.text_catalog, "progression_item", deficit.item_id, material.display_name) if material is not None else deficit.item_id,
                 amount_text=localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.progression_calculator.render_result.f6253f4de', '缺口 × {deficit_quantity}', deficit_quantity=f'{deficit.deficit_quantity:,}'),
                 icon_path=icon,
                 detail_text=(

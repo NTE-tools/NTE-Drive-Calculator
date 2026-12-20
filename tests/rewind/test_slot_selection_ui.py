@@ -447,3 +447,53 @@ def test_visible_score_sort_tracks_selected_slot_without_changing_rewind_draft(a
     finally:
         dialog.close()
         dialog.deleteLater()
+
+
+def test_select_all_only_checks_roles_with_saved_loadout_records(application):
+    from dataclasses import replace
+    from src.domain.rewind.rewind_loadout import RewindSlotReference
+    from src.features.toolbox.rewind.dual_role_picker import DualRoleSelectionDialog
+    from src.integrations.preferences.locale_files import bundled_text_catalog
+
+    with_plan = role_fixture(1004, "有配装角色")
+    no_slots = replace(role_fixture(1005, "无槽位角色"), slots=())
+    empty_slot = replace(
+        role_fixture(1006, "空槽位角色"),
+        slots=(replace(
+            role_fixture(1006, "空槽位角色").slots[0],
+            reference=RewindSlotReference(1006, 1, None),
+            score=None,
+            state="empty",
+        ),),
+    )
+    second_with_plan = role_fixture(1007, "第二有配装角色")
+
+    dialog = picker((with_plan, no_slots, empty_slot, second_with_plan))
+    try:
+        dialog._set_visible_checked(True)
+        # 选择顺序跟随实际卡片排序，不依赖机器的中文排序区域设置。
+        from src.features.toolbox.rewind.role_selection import rewind_role_sort_key
+        expected = sorted((with_plan, second_with_plan), key=rewind_role_sort_key)
+        assert dialog.selected_character_ids() == tuple(role.character_id for role in expected)
+        # 手动勾选无配装角色后，清空仍应能清除全部可见角色。
+        dialog._wrappers[1005].selection_button.setChecked(True)
+        assert set(dialog.selected_character_ids()) == {1004, 1005, 1007}
+        dialog._set_visible_checked(False)
+        assert dialog.selected_character_ids() == ()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+    dual = DualRoleSelectionDialog(
+        None,
+        roles=(with_plan, no_slots, empty_slot, second_with_plan),
+        groups={"improve": {}, "push": {1007: second_with_plan.slots[0].reference}},
+        active_group="improve",
+        catalog=bundled_text_catalog(),
+    )
+    try:
+        dual._set_visible_checked(True)
+        assert dual.selected_character_ids() == (1004,)
+    finally:
+        dual.close()
+        dual.deleteLater()

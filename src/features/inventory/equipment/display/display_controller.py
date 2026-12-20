@@ -10,6 +10,7 @@ from typing import Any
 from copy import deepcopy
 from dataclasses import replace
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import (
     QInputDialog,
     QMessageBox,
@@ -139,11 +140,16 @@ def invalidate_saved_equipment_cache(self: Any) -> None:
     if lane is not None:
         # 只撤销交付和排队请求；原 IO 仍由页面通道持有至物理收尾，不阻塞账号切换。
         lane.cancel()
+    # 锁定等局部写回可能只撤销旧读。若它打断了后台同步，仍需核验后再开放操作。
+    if getattr(self, "_equip_profile_read", None) is not None:
+        self._equip_profile_read = None
+        _queue_profile_read(self)
 
 
 def reset_equipment_account_state(self: Any) -> None:
     """Discard account-owned projections before the shell refreshes a page."""
 
+    self._equip_sync_pending = self._equip_profile_read = None
     invalidate_saved_equipment_cache(self)
     release_assembly_surface(self)
     self._equipment_graduation_tokens = {}
@@ -160,6 +166,29 @@ def reset_equipment_account_state(self: Any) -> None:
         if widget is not None:
             widget.setEnabled(False)
 
+
+
+def refresh_equipment_after_profile_sync(self):
+    # 立即撤销旧读和交互；只合并本轮事件队列中的同步通知，写入回执不走延迟。
+    invalidate_saved_equipment_cache(self)
+    _queue_profile_read(self)
+
+
+def _queue_profile_read(self):
+    if getattr(self, "_equip_sync_pending", None) is not None:
+        return
+    self._equip_sync_pending = ticket = object()
+    if not getattr(self, "_equip_sync_disabled", ()):
+        self._equip_sync_disabled = tuple(b for b in self._equip_saved_action_buttons if b.isEnabledTo(self))
+    for widget in (self.equip_content, self.equip_role_strip, self.equip_import_all_btn,
+                   self.equip_practice_share_btn, *self._equip_sync_disabled):
+        widget.setEnabled(False)
+
+    def flush():
+        if self._equip_sync_pending is ticket:
+            self._refresh_equip(profile_sync=True)
+
+    QTimer.singleShot(0, self, flush)
 
 
 def refresh_saved_equipment_after_mutation(
@@ -488,6 +517,7 @@ class EquipmentDisplayControllerMixin:
     _page_equipment = _page_equipment
     _set_equipment_mode = _set_equipment_mode
     _refresh_equip = _refresh_equip
+    refresh_equipment_after_profile_sync = refresh_equipment_after_profile_sync
     _request_equipment_graduation_rate = _request_equipment_graduation_rate
     invalidate_saved_equipment_cache = invalidate_saved_equipment_cache
     reset_equipment_account_state = reset_equipment_account_state

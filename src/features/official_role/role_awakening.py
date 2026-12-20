@@ -1,6 +1,9 @@
 # 构建独立觉醒等级、普通效果选择与共鸣显示控件。
 from __future__ import annotations
 
+from src.ui.common.live_language import remember
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 import re
@@ -36,7 +39,9 @@ def _build_awakening_group(
     awakening_level = NoWheelSpinBox()
     awakening_level.setObjectName("officialRoleAwakeningLevel")
     awakening_level.setRange(0, 6)
-    awakening_level.setPrefix(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_awakening_group.awakening_level'))
+    unit = resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_awakening_group.awakening_level')
+    awakening_level.setPrefix(unit)
+    remember(awakening_level, "setPrefix", (unit,))
     awakening_level.setToolTip(
         plain_tooltip(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_awakening_group.awakening_level_2'))
     )
@@ -63,11 +68,12 @@ def _build_awakening_group(
     ]
     for index, effect in enumerate(normal_effects, start=1):
         effect_id = str(effect.get("effect_id") or "")
-        title = str(effect.get("title_zh") or localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.build_awakening_group.f8de2dc3e', '觉醒 {index}', index=f'{index}'))
-        check = QCheckBox(f"{index}. {title}")
+        title = game_text(getattr(window, "text_catalog", None), "character_awaken_effect",
+                              (character_id, effect.get("effect_id")), effect.get("title_zh"), "title_zh") or localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.build_awakening_group.f8de2dc3e', '觉醒 {index}', index=f'{index}')
+        check = QCheckBox(joined('. ', (str(index), title)))
         check.setChecked(effect_id in selected_ids)
         layout.addWidget(check)
-        description = plain_label(_plain_effect_text(effect.get("description_zh")) or resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_awakening_group.description'))
+        description = plain_label(game_text(getattr(window, "text_catalog", None), "character_awaken_effect", (character_id, effect_id), effect.get("description_zh"), "description_zh", transform=_plain_effect_text) or resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_awakening_group.description'))
         description.setWordWrap(True)
         description.setContentsMargins(24, 0, 8, 2)
         description.setStyleSheet("color:#8b949e;")
@@ -84,11 +90,9 @@ def _build_awakening_group(
         threshold = _resonance_threshold(effect)
         if threshold is None:
             continue
-        title = str(effect.get("title_zh") or localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.build_awakening_group.f07009404', '{threshold} 觉效果', threshold=f'{threshold}'))
         label = plain_label()
         label.setWordWrap(True)
         label.setContentsMargins(8, 0, 8, 0)
-        label.setProperty("resonance_title", title)
         resonance_labels.append((effect, threshold, label))
         layout.addWidget(label)
 
@@ -112,12 +116,19 @@ def _build_awakening_group(
         }
 
     def rendered_description(effect: dict) -> str:
-        rendered = render_awaken_effect_description(
-            effect,
-            current_profile(),
-            detail.get("awakenings") or (),
-        )
-        return _plain_effect_text(rendered) or "暂无效果说明"
+        # 只给展示格式化器传副本，觉醒选择和伤害参数仍来自原始记录。
+        catalog = getattr(window, "text_catalog", None)
+        profile = current_profile()
+        awakenings = detail.get("awakenings") or ()
+
+        def format_effect(value):
+            return _plain_effect_text(render_awaken_effect_description(
+                {**effect, "description_zh": value}, profile, awakenings))
+
+        return game_text(catalog, "character_awaken_effect",
+                         (character_id, effect.get("effect_id")), effect.get("description_zh"),
+                         "description_zh", transform=format_effect) or resolve_text_catalog(catalog).render(
+                             "ui.official_role.build_awakening_group.description")
 
     def refresh_descriptions() -> None:
         for effect, label in description_labels:
@@ -127,11 +138,11 @@ def _build_awakening_group(
         level = awakening_level.value()
         for effect, threshold, label in resonance_labels:
             active = level >= threshold
-            state = "已激活" if active else localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.refresh_resonance.f9eb2cdc6', '未激活（需要 {threshold} 觉）', threshold=f'{threshold}')
-            label.setText(
-                f"{state}｜{label.property('resonance_title')}\n"
-                f"{rendered_description(effect)}"
-            )
+            title = game_text(getattr(window, "text_catalog", None), "character_awaken_effect",
+                              (character_id, effect.get("effect_id")), effect.get("title_zh"), "title_zh") or localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.build_awakening_group.f07009404', '{threshold} 觉效果', threshold=f'{threshold}')
+            state = resolve_text_catalog(getattr(window, "text_catalog", None)).render(
+                "auto.features.official_role.role_awakening.refresh_resonance.b1eea7b8") if active else localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.role_awakening.refresh_resonance.f9eb2cdc6', '未激活（需要 {threshold} 觉）', threshold=f'{threshold}')
+            label.setText(joined("", (state, "｜", title, "\n", rendered_description(effect))))
             label.setStyleSheet(
                 "color:#3fb950;font-weight:600;" if active else "color:#8b949e;"
             )

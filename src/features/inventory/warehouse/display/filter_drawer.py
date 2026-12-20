@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog, set_button_text
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -343,15 +344,22 @@ class WarehouseFilterDrawer(QFrame):
         grid.setSpacing(7)
         row_height = 56 if visual else 42
         for index, option in enumerate(options):
-            button = QPushButton(
-                f"{option.label}  {option.count}" if option.count else option.label
-            )
+            caption = option.label
+            suffix = f"  {option.count}" if option.count else ""
+            if group in ("main_property_ids", "sub_property_ids") or (
+                group == "item_type_ids" and self._page_kind == "core"
+            ):
+                table = "equipment_suit" if group == "item_type_ids" else "equipment_attribute"
+                caption = gear_text(self.text_catalog, option.label, table)
+                button = QPushButton(gear_text(self.text_catalog, option.label, table, suffix=suffix))
+            else:
+                button = QPushButton(f"{option.label}{suffix}")
             button.setObjectName(
                 "warehouseFilterVisualChip" if visual else "warehouseFilterChip"
             )
             button.setCheckable(True)
             button.setChecked(option.value in selected)
-            button.setToolTip(option.label)
+            button.setToolTip(caption)
             if group == 'management':
                 set_button_text(button, self.text('warehouse.management.filter.count', label=option.label, count=option.count))
             if visual:

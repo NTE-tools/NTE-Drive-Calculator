@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.features.static_catalog.domain_pages.characters.skill_caption import plain as _plain, skill_hint
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
@@ -42,7 +45,6 @@ from src.services.static_catalog.common.terminology import (
 )
 
 
-_MARKUP = re.compile(r"<[^>]+>")
 _PLACEHOLDER = re.compile(r"\{(\d+)\}")
 _HAN_CHARACTER = re.compile(r"[\u3400-\u9fff]")
 _PRIMARY_ORDER = {1: "A", 2: "E", 3: "Q", 4: "QTE"}
@@ -56,11 +58,6 @@ _SLOT_LABELS = {
     "PECULIARITY": "固有能力",
     "OTHER": "技能",
 }
-
-
-def _plain(value: str | None) -> str:
-    text = _MARKUP.sub("", value or "")
-    return " ".join(text.replace("</>", "").split())
 
 
 def _passive_unlock_text(passive: CharacterPassive, *, text_catalog=None) -> str:
@@ -254,16 +251,16 @@ def _multiplier_lines(
             continue
         values = tuple(result[1] for _effect_id, result in projected)
         bases = tuple(dict.fromkeys(result[0] for _effect_id, result in projected))
-        template = _plain(hint.value_description_zh) or "{0}%"
-        label = _plain(hint.description_zh) or localized_text(
+        template = game_text(text_catalog, "gameplay_ability_level_hint", (skill.skill_id, hint.ordinal), hint.value_description_zh, "value_description_zh", transform=lambda raw, v=values: _fill_template(_plain(raw) or "{0}%", v)) or _fill_template("{0}%", values)
+        label = game_text(text_catalog, "gameplay_ability_level_hint", (skill.skill_id, hint.ordinal), hint.description_zh, "description_zh", transform=_plain) or localized_text(
             text_catalog,
             "static_catalog.skills.multiplier.segment",
             "倍率段 {index}",
             index=len(lines) + 1,
         )
         if bases != ("攻击",):
-            label += " · " + "/".join(ui_enum_text(text_catalog, bases))
-        lines.append((label, _fill_template(template, values)))
+            label = joined(" · ", (label, joined("/", ui_enum_text(text_catalog, bases))))
+        lines.append((label, template))
         used.update(effect_id for effect_id, _result in projected)
     for item in skill.damage_items:
         if item.damage_id in used:
@@ -342,6 +339,7 @@ class SkillActionCard(QFrame):
         root.setContentsMargins(12, 8, 12, 8)
         root.setSpacing(7)
         self.heading = _SkillRowHeader(self, text_catalog=text_catalog)
+        self.heading.setToolTip(skill_hint(self.text_catalog, action))
         self.heading.activated.connect(self._toggle_from_row)
         heading = QHBoxLayout(self.heading)
         heading.setContentsMargins(0, 0, 0, 0)
@@ -353,7 +351,7 @@ class SkillActionCard(QFrame):
         slot.setStyleSheet(themed_style(
             "color:#58a6ff;font-size:13px;font-weight:900"
         ))
-        name = plain_label(action.title, self)
+        name = plain_label(game_text(self.text_catalog, "gameplay_ability_catalog", action.ability_id, action.title), self)
         name.setObjectName("characterSkillTitle")
         name.setWordWrap(True)
         name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -498,7 +496,11 @@ class SkillActionCard(QFrame):
         ) or passive.descriptions[:1]
         rendered = False
         for item in descriptions:
-            text = _plain(item.description_zh or item.short_description_zh)
+            text = game_text(
+                self.text_catalog, "gameplay_ability_description", (passive.ability_id, item.ordinal),
+                item.description_zh or item.short_description_zh,
+                "description_zh" if item.description_zh else "short_description_zh", transform=_plain,
+            )
             if not text:
                 continue
             label = plain_label(text, self.drawer)
@@ -635,7 +637,8 @@ class CharacterSkillTrainingView(QWidget):
         self.skill.clear()
         for action in self._actions:
             self.skill.addItem(
-                f"{ui_enum_text(getattr(self, 'text_catalog', None), _SLOT_LABELS).get(action.slot, action.slot)} · {action.title}",
+                joined(" · ", (ui_enum_text(self.text_catalog, _SLOT_LABELS).get(action.slot, action.slot),
+                                game_text(self.text_catalog, "gameplay_ability_catalog", action.ability_id, action.title))),
                 action.ability_id,
             )
         self.skill.blockSignals(False)
@@ -694,16 +697,16 @@ class CharacterSkillTrainingView(QWidget):
                 )
                 for index, item in enumerate(projection.requirements, start=1)
             )
-            summary = resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.characters.skills.refresh_costs.text') + "、".join(
-                f"{term.display_name} × {item.required_quantity:,}"
+            summary = joined("", (self.text_catalog.render("frontend.static_catalog.domain_pages.characters.skills.refresh_costs.text"), joined("、", (
+                joined(" × ", (game_text(self.text_catalog, "progression_item", item.item_id, term.display_name), f"{item.required_quantity:,}"))
                 for item, term in zip(projection.requirements, terms)
-            )
+            ))))
             if projection.gaps:
-                summary += localized_text(
+                summary = joined("", (summary, localized_text(
                     getattr(self, 'text_catalog', None),
                     "static_catalog.skills.training.gaps",
                     "\n部分正式数量尚未提供，以上仅为已知合计。",
-                )
+                )))
         elif start >= end:
             summary = resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.characters.skills.refresh_costs.text_2')
         else:
@@ -742,15 +745,15 @@ class CharacterSkillTrainingView(QWidget):
                 )
                 for index, item in enumerate(level.costs, start=1)
             )
-            text = "、".join(
-                f"{projection.display_name} × " + (
+            text = joined("、", (
+                joined(" × ", (game_text(self.text_catalog, "progression_item", item.item_id, projection.display_name),
                     _number(item.quantity) if not item.hidden_amount else ui_enum_text(
                         getattr(self, 'text_catalog', None), "数量未提供",
                     )
-                )
+                ))
                 for item, projection in zip(level.costs, projections)
-            ) or "消耗暂未提供"
-            label = plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.refresh_costs.label', value=f'{cost_level + 1}', text=ui_enum_text(getattr(self, 'text_catalog', None), f'{text}')), self)
+            )) or "消耗暂未提供"
+            label = plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.refresh_costs.label', value=f'{cost_level + 1}', text=ui_enum_text(self.text_catalog, text)), self)
             label.setWordWrap(True)
             label.setStyleSheet(themed_style(
                 "color:#c9d1d9;border-bottom:1px solid #30363d;padding:6px 2px"

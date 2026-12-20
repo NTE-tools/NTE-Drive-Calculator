@@ -77,8 +77,8 @@ class StaticCatalogMiscQueryTests(unittest.TestCase):
         with StaticCatalogMiscDao(STATIC_DATABASE) as dao:
             coverage = dao.get_skill_damage_relation_coverage()
 
-        self.assertEqual(coverage["missing_ability_targets"], 128)
-        self.assertEqual(coverage["absent_ability_ids"], 93)
+        self.assertEqual(111, coverage["missing_ability_targets"])
+        self.assertEqual(92, coverage["absent_ability_ids"])
         self.assertEqual(coverage["missing_gameplay_effect_targets"], 9)
 
     def test_montage_notifies_are_paged_independently(self) -> None:

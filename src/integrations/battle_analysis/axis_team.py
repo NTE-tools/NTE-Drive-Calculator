@@ -45,7 +45,7 @@ def _validate_selection(selector, selected_character_ids):
                 or len(set(selected)) != len(selected) or selector.get("selected_character_id") is not None):
             raise ValueError("selection")
         start, end, scope = (selector.get(key) for key in ("start_us", "end_us", "detail_scope"))
-        if scope not in {None, "first", "second"} or ((start is None) != (end is None)) or (start is not None and scope is not None):
+        if scope not in {None, "first", "middle", "second"} or ((start is None) != (end is None)) or (start is not None and scope is not None):
             raise ValueError("scope")
         selected.sort()
         return selected
@@ -123,14 +123,14 @@ def validate_team_response(client, result, selector, selected, capability):
         team, fixed, outside = (set(result[key]) for key in ("team_character_ids", "fixed_character_ids", "outside_character_ids"))
         scopes, digest = result["scopes"], result["source_input_digest"]
         if (not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
-                or not isinstance(scopes, list) or any(s not in {"combat", "upper", "lower"} for s in scopes)
+                or not isinstance(scopes, list) or any(s not in {"combat", "upper", "middle", "lower"} for s in scopes)
                 or scopes != sorted(set(scopes))):
             raise ValueError("scope identity")
         if team:
             if (len(team) != 4 or not scopes or fixed != team - set(selected) or outside != set(selected) - team
                     or result["ready"] != (not outside)
                     or result["reason"] != ("axis_selected_outside_team" if outside else None)
-                    or scope == "first" and scopes != ["upper"] or scope == "second" and scopes != ["lower"]):
+                    or scope == "first" and scopes != ["upper"] or scope == "middle" and scopes != ["middle"] or scope == "second" and scopes != ["lower"]):
                 raise ValueError("team partition")
         elif fixed or outside or scopes or result["ready"] or result["reason"] in {None, "axis_selected_outside_team"}:
             raise ValueError("gap masquerades as team")

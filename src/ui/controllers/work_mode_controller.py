@@ -11,8 +11,9 @@ from PySide6.QtWidgets import QDialog, QMessageBox, QInputDialog
 from src.domain.preferences.work_mode import allowed_capabilities
 from src.app.theme import theme_color
 from src.ui.common.operation_guidance import allow_operation_entry, explain_operation_unavailable
+from src.features.settings.cleanup_result_dialog import CleanupResultDialog
 from src.features.settings.work_mode_card import (
-    MODE_LABELS, CleanupResultDialog, confirm_mode, report_summary,
+    MODE_LABELS, confirm_mode, report_summary,
 )
 from src.integrations.components.environment import EquipmentPluginDeploymentError
 from src.services.components.loader_service import ModPluginLoadingError
@@ -482,6 +483,10 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
         if self._closed:
             return
         if isinstance(result, UpgradeResult):
+            if not self._upgrade_guidance_applicable():
+                self._upgrade_evidence = None
+                self._refresh_upgrade_banner()
+                return
             if (result.revision, result.generation) != (
                 self.policy.settings.revision, self.window.app_context.generation,
             ):
@@ -498,8 +503,15 @@ class WorkModeController(ComponentUpgradeGuideMixin, WorkModeReportActionsMixin,
                     pass  # 本机引导标记清理失败留待下次启动，不改变组件确认事实。
             self._refresh_upgrade_banner()
             if self._upgrade_cleanup_resume:
-                self._upgrade_cleanup_assessed = True
-                self._resume_upgrade_after_cleanup_if_ready()
+                if self._upgrade_stage() == "cleanup":
+                    # 清理结束后若核对仍停留在清理阶段，禁止回跳同一弹窗形成死循环。
+                    self._upgrade_cleanup_resume = False
+                    self._upgrade_cleanup_assessed = False
+                    if self._cleanup_dialog is not None:
+                        self._cleanup_dialog.continue_button.setVisible(False)
+                else:
+                    self._upgrade_cleanup_assessed = True
+                    self._resume_upgrade_after_cleanup_if_ready()
             if (result.startup and self._upgrade_stage() is not None
                     and not self._upgrade_prompted):
                 self._upgrade_prompted = True

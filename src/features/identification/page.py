@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined, role_title
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 import os
@@ -76,6 +78,14 @@ def build_identify_page(window, text_edit_cls):
     layout.setSpacing(12)
 
     input_card = window._card(_ui_text('identification.page.build_identify_page.input_card'))
+    header = QHBoxLayout()
+    header.setSpacing(12)
+    header.addWidget(input_card.layout().takeAt(0).widget())
+    hint = plain_label(_ui_text("identification.page.build_identify_page.ocr_language"))
+    hint.setStyleSheet(themed_style("color:#8b949e;font-size:12px"))
+    header.addWidget(hint)
+    header.addStretch()
+    input_card.layout().insertLayout(0, header)
     type_row = QHBoxLayout()
     type_row.setSpacing(12)
     type_row.addWidget(plain_label(_ui_text('identification.page.build_identify_page.label')))
@@ -319,7 +329,7 @@ def render_identify_result_page(window, pages: list[dict]):
                 rank,
                 row,
                 game_ui_asset_root=window.app_context.paths.game_ui_asset_root,
-                catalog=window.role_suit_matching.catalog if window.role_suit_matching is not None else None,
+                catalog=window.role_suit_matching.catalog if window.role_suit_matching is not None else getattr(window, "text_catalog", None),
             )
         )
     window.ident_result_layout.addStretch()
@@ -364,7 +374,7 @@ def build_identify_result_row(
     else:
         avatar.setPixmap(portrait.scaled(avatar.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
     role_header.addWidget(avatar)
-    role = plain_label(row["role"])
+    role = plain_label(role_title(catalog, row["role"], row.get("character_id"), custom=row.get("is_custom", False)))
     role.setStyleSheet(themed_style("font-size:14px;font-weight:700;color:#c9d1d9;border:none"))
     role_header.addWidget(role)
     role_header.addStretch()
@@ -381,10 +391,10 @@ def build_identify_result_row(
             "QToolButton{color:#58a6ff;background:transparent;border:1px solid transparent;padding:2px 4px}"
             "QToolButton:hover,QToolButton:checked{background:#161b22}"
             "QToolButton:focus{border:1px solid #58a6ff;border-radius:4px}"))
-        details = plain_label("\n".join(catalog.render("matching.result_suit",
-            suit=match["name"], source=catalog.render("matching.source.default" if match["is_default"] else "matching.source.extra"),
-            positions=" / ".join(catalog.render("matching.position." + position) for position in match["positions"]))
-            for match in row["matched_suits"]))
+        details = plain_label(joined("\n", (catalog.render("matching.result_suit",
+            suit=gear_text(catalog, match["name"], "equipment_suit"), source=catalog.render("matching.source.default" if match["is_default"] else "matching.source.extra"),
+            positions=joined(" / ", (catalog.render("matching.position." + position) for position in match["positions"])))
+            for match in row["matched_suits"])))
         details.setTextFormat(Qt.PlainText)
         details.setWordWrap(True)
         details.setStyleSheet(themed_style("color:#8b949e;background:transparent;border:none;padding:0"))

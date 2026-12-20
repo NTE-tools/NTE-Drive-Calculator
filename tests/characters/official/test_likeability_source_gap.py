@@ -1,4 +1,4 @@
-# 验证新版好感缺项保留来源、未知不补零，真实观测与账号选择不被改写。
+# 验证新版好感缺项保留来源、跳过缺失十级好感参与计算，真实观测、账号选择与个人毕业基准语义不被改写。
 from pathlib import Path
 import sqlite3
 from types import SimpleNamespace
@@ -111,28 +111,79 @@ def test_malformed_present_modifier_still_fails_instead_of_becoming_gap(inputs, 
         builder._import_character_likeability_bonuses()
 
 
-def test_enabled_unknown_is_not_zero_but_disabled_unknown_is_known_omission():
+def test_enabled_unknown_is_skipped_in_panel_and_direct_calculations():
     from src.services.official_role.panel.attributes import _likeability_property_stats, _role_panel_damage_inputs
-    from src.services.official_role.equipment.marginal_scoring import calculate_official_role_margins
-    from src.services.official_role.panel.panel_explanation import calculate_official_role_damage_breakdown
-    detail = {"likeability_bonus": gap(), "profile": {"likeability_level_10_enabled": True}}
-    with pytest.raises(ValueError, match="好感"):
-        _likeability_property_stats(detail)
-    assert _role_panel_damage_inputs(detail, "current") == ()
-    assert calculate_official_role_margins(detail, "current") is None
-    assert calculate_official_role_damage_breakdown(detail, "current") is None
+    detail = {
+        "character": {"character_id": 1090, "element_type": "NATURE"},
+        "likeability_bonus": gap(),
+        "profile": {"character_level": 80, "breakthrough_stage": 6, "likeability_level_10_enabled": True},
+        "growth_rows": [{"level": 80, "breakthrough_stage": 6, "hp_base": 1000.0, "atk_base": 500.0, "def_base": 300.0}],
+        "equipment_contexts": {"current": {"items": []}},
+        "forks": [],
+        "attributes": {},
+    }
+    assert _likeability_property_stats(detail) == {}
+    inputs_enabled = _role_panel_damage_inputs(detail, "current")
+    assert len(inputs_enabled) == 1
     detail["profile"]["likeability_level_10_enabled"] = False
     assert _likeability_property_stats(detail) == {}
+    assert _role_panel_damage_inputs(detail, "current") == inputs_enabled
 
 
-def test_legacy_scoring_blocks_explicit_unknown_without_changing_default_or_saved_choice():
+def test_legacy_scoring_skips_missing_likeability_without_changing_default_or_saved_choice():
     from src.services.allocation.execution.legacy_allocation_static_catalog import _likeability_crit_rate_bonus
     dao = SimpleNamespace(get_character_likeability_bonus=lambda _identity: gap())
     assert _likeability_crit_rate_bonus(dao, None, 1090) == 0
     assert _likeability_crit_rate_bonus(dao, None, 1090, enabled_override=False) == 0
+    assert _likeability_crit_rate_bonus(dao, None, 1090, enabled_override=True) == 0
     account = SimpleNamespace(get_character_profile=lambda _: {"likeability_level_10_enabled": True})
-    with pytest.raises(ValueError, match="好感"):
-        _likeability_crit_rate_bonus(dao, account, 1090)
+    assert _likeability_crit_rate_bonus(dao, account, 1090) == 0
+
+
+def test_direct_projection_and_team_axis_inputs_skip_missing_likeability():
+    from src.services.allocation.direct.direct_projection import freeze_direct_projection_inputs
+    from src.services.teams.axis_graduation.inputs import _profile_inputs
+
+    request = SimpleNamespace(inventory=(), role_order=("妮夏",))
+    detail = {
+        "character": {"character_id": 1090, "element_type": "NATURE"},
+        "profile": {
+            "character_level": 80, "breakthrough_stage": 6, "fork_id": None,
+            "fork_level": None, "fork_breakthrough_stage": None, "fork_refinement_level": None,
+            "likeability_level_10_enabled": True,
+        },
+        "growth_rows": [{"level": 80, "breakthrough_stage": 6, "hp_base": 1000.0, "atk_base": 500.0, "def_base": 300.0}],
+        "forks": [], "shape_bonus": {}, "attributes": {}, "likeability_bonus": gap(), "world_bonus": {},
+    }
+    projected = freeze_direct_projection_inputs(request, (("妮夏", detail),), ())
+    frozen_role = projected["details"]["妮夏"]
+    assert frozen_role["profile"]["likeability_level_10_enabled"] is False
+    assert frozen_role["likeability_bonus"] == {}
+    assert detail["profile"]["likeability_level_10_enabled"] is True
+
+    dao = SimpleNamespace(
+        get_character_profile=lambda _cid: {
+            "character_level": 80, "breakthrough_stage": 6, "awakening_level": 0,
+            "selected_awaken_effect_ids": [], "awakening_selection_initialized": True,
+            "likeability_level_10_enabled": True, "fork_id": None,
+            "fork_level": None, "fork_breakthrough_stage": None, "fork_refinement_level": None,
+            "skill_levels": {"S1": 1},
+        },
+        get_native_character_profile_observation=lambda _cid: {
+            "likeability_level": 10, "likeability_level_10_enabled": True,
+        },
+    )
+    static = SimpleNamespace(
+        get_character=lambda _cid: {"character_id": 1090},
+        list_character_panel_growth=lambda _cid: [{"level": 80, "breakthrough_stage": 6}],
+        list_character_skills=lambda _cid: [{"skill_id": "S1"}],
+        get_character_likeability_bonus=lambda _cid: gap(),
+    )
+    evidence, missing, gaps = _profile_inputs(dao, static, 1090)
+    assert missing == () and gaps == []
+    assert evidence["account"]["likeability_level_10_enabled"] is True
+    assert evidence["native"]["likeability_level_10_enabled"] is True
+    assert evidence["effective"]["likeability_level_10_enabled"] is False
 
 
 def test_known_and_unknown_cannot_both_claim_same_character(inputs):
@@ -208,5 +259,4 @@ def test_old_mainline_missing_affinity_evidence_remains_unknown(inputs):
     assert bonus["availability"] == "unavailable" and bonus["properties"] is None
     assert bonus["reason"] == "legacy_source_unverified"
     from src.domain.official_role.likeability import enabled_likeability_properties
-    with pytest.raises(ValueError, match="好感"):
-        enabled_likeability_properties(bonus, enabled=True)
+    assert enabled_likeability_properties(bonus, enabled=True) == ()

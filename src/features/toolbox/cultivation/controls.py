@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import field_caption
 from src.ui.common.text_catalog import resolve_text_catalog
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
@@ -83,12 +84,13 @@ class _ParticipationToggle(QToolButton):
         painter.end()
 
 
-def participation_toggle(parent: QWidget, label: str) -> QToolButton:
+def participation_toggle(parent: QWidget, label: str, *, text_catalog=None) -> QToolButton:
     toggle = _ParticipationToggle(parent)
     toggle.setObjectName("cultivationParticipationToggle")
     toggle.setCheckable(True)
     toggle.setChecked(True)
-    toggle.setProperty("participationLabel", label)
+    toggle.text_catalog = resolve_text_catalog(text_catalog or getattr(parent, "text_catalog", None))
+    toggle.participation_label = field_caption(toggle.text_catalog, label)
     refresh_participation_tooltip(toggle)
     toggle.toggled.connect(lambda _enabled: refresh_participation_tooltip(toggle))
     toggle.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -98,10 +100,12 @@ def participation_toggle(parent: QWidget, label: str) -> QToolButton:
 
 def refresh_participation_tooltip(toggle: QToolButton) -> None:
     """历史恢复屏蔽信号时仍更新参与状态提示，不派发编辑或计算动作。"""
-    label = toggle.property("participationLabel")
+    label = toggle.participation_label
     state = "参与计算（点击关闭）" if toggle.isChecked() else "不参与计算（点击开启）"
-    toggle.setToolTip(f"{label}：{state}")
-    toggle.setAccessibleDescription(f"{label}：{state}")
+    caption = toggle.text_catalog.render("cultivation.toggle.status", label=label,
+                                         state=field_caption(toggle.text_catalog, state))
+    toggle.setToolTip(caption)
+    toggle.setAccessibleDescription(caption)
 
 
 def level_spinbox(parent: QWidget, *, text_catalog=None) -> QSpinBox:

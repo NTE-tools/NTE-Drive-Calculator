@@ -10,7 +10,7 @@ from src.integrations.vision.recognition.image_resources import CaptureTemplateF
 
 
 def start_incremental_capture(owner, mode, *, text_catalog=None):
-    if not request_input_entry(owner, "interface_input", "增量截图扫描"):
+    if not request_input_entry(owner, "interface_input", resolve_text_catalog(text_catalog).render("scan.operation.incremental")):
         return
     dependencies = current_scanning_dependencies(owner)
     owner._scan_dependencies = dependencies
@@ -52,7 +52,8 @@ def finish_incremental_capture(owner, count, worker, dependencies, *, text_catal
         return
     capture_template = worker.capture_template
     if worker.mode == 'auto' and not isinstance(capture_template, CaptureTemplateFile):
-        fail_incremental_capture(owner, "自动采集结果缺少本批扫描标记，请重新采集。", text_catalog=text_catalog)
+        fail_incremental_capture(owner, "自动采集结果缺少本批扫描标记，请重新采集。",
+                                 text_catalog=text_catalog, guidance_key="scan.operation.recapture")
         return
     try:
         if capture_template is not None:
@@ -77,7 +78,7 @@ def finish_incremental_capture(owner, count, worker, dependencies, *, text_catal
         QMessageBox.information(owner.dialog_parent, resolve_text_catalog(text_catalog).render('ui.scanning.finish_incremental_capture.qmessagebox'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.scanning.finish_incremental_capture.qmessagebox_2')))
 
 
-def fail_incremental_capture(owner, error, *, text_catalog=None):
+def fail_incremental_capture(owner, error, *, text_catalog=None, guidance_key=None):
     scan_event(owner, "ERROR", "scanning.failed", "扫描捕获失败", stage="capture", error=error)
     owner._stop_scan_hotkeys()
     owner.showNormal()
@@ -85,4 +86,6 @@ def fail_incremental_capture(owner, error, *, text_catalog=None):
     owner.btn_run.setEnabled(True)
     owner.btn_run.setText(resolve_text_catalog(text_catalog).render('ui.scanning.on_vision_canceled.caption'))
     owner._pending_parse_only = False
-    show_input_unavailable(owner, "截图扫描", str(error))
+    catalog = resolve_text_catalog(text_catalog)
+    detail = catalog.render(guidance_key) if guidance_key else str(error)
+    show_input_unavailable(owner, catalog.render("scan.operation.capture"), detail)

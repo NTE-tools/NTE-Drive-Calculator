@@ -1,6 +1,7 @@
 # 展示本次 DLL 与抓包采集的独立结果，明确计时口径和差值分母。
 from __future__ import annotations
 
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 import math
 
@@ -75,7 +76,9 @@ class BattleCaptureComparisonPanel(QFrame):
         labels["records"].setText(f"{summary.total_hits:,}" if summary else "—")
         labels["duration"].setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.render_source.labels_duration', value=f'{_number(summary.duration_seconds, 2)}') if summary else "—")
         labels["clock"].setText(
-            _CLOCK_NAMES.get(summary.dps_time_mode, f"未识别（{summary.dps_time_mode}）")
+            ui_enum_text(self.text_catalog, _CLOCK_NAMES).get(
+                summary.dps_time_mode, self.text_catalog.render("battle.clock.unknown_mode", mode=str(summary.dps_time_mode))
+            )
             if summary else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.render_source.labels_clock')
         )
         labels["dps"].setText(_number(summary.total_dps, 2) if summary else "—")

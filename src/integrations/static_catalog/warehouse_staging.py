@@ -1,7 +1,7 @@
 # 为三条仓库计算路径管理本机独占副本，任务结束关闭 pin 后才清理。
 from collections.abc import Callable, Iterator
 from concurrent.futures import CancelledError
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 import hashlib
 import os
@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 from tempfile import mkdtemp
 from threading import Lock
+from time import monotonic, sleep
 
 from src.integrations.static_catalog._static_release_pin import (
     WindowsStaticFilePin, _check_path_member, _is_fixed_drive, _reject_reparse_path,
@@ -159,7 +160,7 @@ class WarehouseStaging:
 
     @contextmanager
     def freeze(self, source: Path, stats: Path, *, cancel_check: Callable[[], bool],
-               timings=None, phase: str = "input") -> Iterator[StagedWarehouseInputs]:
+               timings=None, phase: str = "input", check_context: Callable[[], None] | None = None) -> Iterator[StagedWarehouseInputs]:
         def checkpoint():
             if cancel_check():
                 raise CancelledError()
@@ -169,7 +170,7 @@ class WarehouseStaging:
         try:
             checkpoint()
             expected_manifest = timed_call(
-                timings, f"{phase}.static_copy", _copy_release, source, workspace, checkpoint,
+                timings, f"{phase}.static_copy", _copy_release, source, workspace, checkpoint, check_context,
             )
             if timings is not None:
                 try:
@@ -240,11 +241,47 @@ def _read_pin(path: Path, stage: str) -> Iterator[WindowsStaticFilePin]:
         yield pin
 
 
-def _copy_release(source: Path, workspace: StagedWarehouseInputs, checkpoint: Callable[[], None]) -> str:
-    _reject_sidecars(source)
-    # 先清单后数据库，与正式提交的锁顺序一致；读各自的存活句柄，不靠路径重开。
-    with _read_pin(source.with_name("manifest.json"), "source_manifest_open") as manifest, \
-            _read_pin(source, "source_database_open") as database:
+def _wait_for_source(delay: float, checkpoint: Callable[[], None]) -> None:
+    deadline = monotonic() + delay
+    while True:
+        checkpoint()
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return
+        sleep(min(remaining, 0.025))
+
+
+@contextmanager
+def _source_pins(source: Path, checkpoint: Callable[[], None], check_context: Callable[[], None] | None):
+    # 两个源文件共用一次退避预算。退出 ExitStack 后才等待，不持清单阻塞发行替换。
+    delays = iter((0.05, 0.1, 0.2, 0.4, 0.8))
+    while True:
+        checkpoint()
+        _reject_sidecars(source)
+        with ExitStack() as pins:
+            try:
+                stage = "source_manifest_open"
+                manifest = pins.enter_context(WindowsStaticFilePin(source.with_name("manifest.json")))
+                stage = "source_database_open"
+                database = pins.enter_context(WindowsStaticFilePin(source))
+            except OSError as error:
+                code = _read_error(error)
+                delay = next(delays, None) if code == "static_sharing" else None
+                if delay is None:
+                    _report(stage, code, error)
+                    raise WarehouseStagingError(code) from error
+            else:
+                # 复制开始后任何错误都原样向外传递，不重放部分复制或业务计算。
+                yield manifest, database
+                return
+        _wait_for_source(delay, checkpoint)
+        if check_context is not None:
+            check_context()
+
+
+def _copy_release(source: Path, workspace: StagedWarehouseInputs, checkpoint: Callable[[], None],
+                  check_context: Callable[[], None] | None = None) -> str:
+    with _source_pins(source, checkpoint, check_context) as (manifest, database):
         _reject_sidecars(database.path)
         try:
             identity = manifest.sha256()[0]

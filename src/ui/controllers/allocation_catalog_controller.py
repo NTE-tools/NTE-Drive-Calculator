@@ -39,14 +39,21 @@ class AllocationCatalogController(QObject):
     def _current(self):
         return not self._closed and self.dependencies == CatalogDependencies.from_context(self.window.app_context)
 
+    def _run_button(self):
+        return (
+            getattr(self.window, "btn_run", None)
+            or getattr(getattr(self.window, "scanning_controller", None), "btn_run", None)
+        )
+
     def _set_ready(self, ready):
         window = self.window
         readiness = getattr(window, "set_allocation_catalog_ready", None)
         if callable(readiness):
             readiness(ready)
-        if hasattr(window, "btn_run"):
-            window.btn_run.setEnabled(ready and not window.scanning_controller.is_running())
-            window.btn_run.setToolTip(plain_tooltip("" if ready else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.controllers.set_ready.btn_run')))
+        btn_run = self._run_button()
+        if btn_run is not None:
+            btn_run.setEnabled(ready and not window.scanning_controller.is_running())
+            btn_run.setToolTip(plain_tooltip("" if ready else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.controllers.set_ready.btn_run')))
         selector = window.scanning_controller.role_selector
         if hasattr(selector, "setEnabled"):
             selector.setEnabled(ready)
@@ -100,8 +107,9 @@ class AllocationCatalogController(QObject):
             if self._current():
                 self._discard_continuation()
                 self._set_ready(False)
-                if hasattr(self.window, "btn_run"):
-                    self.window.btn_run.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.controllers.failed.btn_run')))
+                btn_run = self._run_button()
+                if btn_run is not None:
+                    btn_run.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.controllers.failed.btn_run')))
                 logger.warning(f"allocation.catalog_refresh_failed | {error}")
 
         def read():

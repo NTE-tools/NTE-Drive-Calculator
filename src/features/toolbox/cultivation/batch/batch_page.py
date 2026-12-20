@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from src.domain.localization.catalog import localized_text
 from collections.abc import Callable
@@ -345,8 +346,9 @@ class CultivationBatchContent(CultivationBatchResultMixin, QWidget):
             return
         selected = select_cultivation_item(
             self,
+            table="fork_item",
             title=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build_hero.name'),
-            description=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.select_fork.selected_2', character_name=f'{card.seed.character_name}'),
+            description=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.select_fork.selected_2', character_name=game_text(self.text_catalog, "character", card.seed.character_id, card.seed.character_name)),
             options=tuple(
                 (
                     item.fork_id,
@@ -596,7 +598,7 @@ class CultivationBatchContent(CultivationBatchResultMixin, QWidget):
             count=len(plan.target_plans),
         )]
         for material in self._visible(plan.remaining_totals):
-            lines.append(f"{material.name} × {material.quantity:,}")
+            lines.append(f"{game_text(self.text_catalog, 'progression_item', material.item_id, material.name)} × {material.quantity:,}")
         if plan.combined_stamina.total_stamina is not None:
             lines.append(localized_text(
                 getattr(self, 'text_catalog', None),

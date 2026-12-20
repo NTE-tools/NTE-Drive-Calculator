@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 import json
 
+from src.domain.teams.report_matching import member_keys, report_bindings
 from src.integrations.analysis_core.nte_analysis_core import NativeAnalysisCancelled
 from src.services.allocation.axis.axis_selection import AxisAllocationSelection
 from src.services.equipment.loadouts.saved_state_loadout_bridge import resolve_character_id_for_allocation_role, SavedStateLoadoutError
@@ -63,7 +64,8 @@ def prepare_axis_team_selection(client, selection, selected_roles, *, user_datab
                 mapped.append((name, cid))
     if unknown:
         raise ValueError("这些角色缺少正式身份：" + "、".join(unknown) + "。请移除后再执行轴伤优化。")
-    if len({cid for _, cid in mapped}) != len(mapped):
+    selected = tuple(cid for _, cid in mapped)
+    if len(member_keys(selected)) != len(mapped):
         raise ValueError("多个所选角色对应同一正式身份，请检查角色列表。")
     selector = dict(account_id=selection.account_id, generation=selection.generation,
                     user_database_path=str(selection.user_database_path), static_database_path=str(selection.static_database_path),
@@ -71,8 +73,19 @@ def prepare_axis_team_selection(client, selection, selected_roles, *, user_datab
                     start_us=selection.battle.start_us, end_us=selection.battle.end_us,
                     detail_scope=selection.battle.detail_scope, detail_level="hit")
     try:
-        team = client.resolve_battle_axis_fixed_team(selector, [cid for _, cid in mapped], selection.anchor_mode,
+        team = client.resolve_battle_axis_fixed_team(selector, list(selected), selection.anchor_mode,
                                                      identities, checkpoint=check)
+        pairs = report_bindings(selected, team) if selection.rank_baseline else ()
+        if pairs:
+            check()
+            # 使用战报实际身份重新核验冻结装备，不能沿用首次队外判定的证明。
+            actual = dict(pairs)
+            verified = client.resolve_battle_axis_fixed_team(
+                selector, [actual.get(cid, cid) for cid in selected], selection.anchor_mode, identities, checkpoint=check)
+            if (team["source_input_digest"] != verified["source_input_digest"]
+                    or set(team["team_character_ids"]) != set(verified["team_character_ids"])):
+                raise CancelledError
+            team = verified
     except NativeAnalysisCancelled:
         raise CancelledError from None
     check()
@@ -99,13 +112,15 @@ def prepare_axis_team_selection(client, selection, selected_roles, *, user_datab
         raise ValueError("轴伤优化尚未开始：" + detail + "。请更换具有完整冻结输入的战报或调整选择。")
     proof = {"source_input_digest": team["source_input_digest"], "fixed_build_sha256": team["fixed_build_sha256"],
              "inventory_identities": identities}
-    return replace(selection, participating_character_ids=tuple(team["team_character_ids"]),
+    local = {actual: template for template, actual in pairs}
+    return replace(selection, report_id_pairs=pairs,
+                   participating_character_ids=tuple(local.get(cid, cid) for cid in team["team_character_ids"]),
                    team_source_input_digest=team["source_input_digest"],
-                   selected_team_character_ids=tuple(cid for _, cid in mapped),
+                   selected_team_character_ids=selected,
                    fixed_team_reserved_uids=tuple(team["reserved_uids"]),
                    fixed_team_proof_json=json.dumps(proof, ensure_ascii=False, allow_nan=False),
                    fixed_team_members_json=json.dumps(team["fixed_members"], ensure_ascii=False, allow_nan=False),
-                   damage_priority_groups=tuple(tuple(group) for group in team.get("damage_priority_groups") or ()),
+                   damage_priority_groups=tuple(tuple(local.get(cid, cid) for cid in group) for group in team.get("damage_priority_groups") or ()),
                    damage_priority_reason=None if team.get("damage_priority_groups") else
                        "组件或战报缺少队内伤害排序，本次基础配装按所选成员同级分配",
                    team_inventory_snapshot_id=snapshot)

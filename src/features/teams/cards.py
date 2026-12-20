@@ -1,31 +1,61 @@
 # 队伍成员共用头像按钮，显示名仅用于展示，选择始终绑定正式角色身份。
+from functools import lru_cache
+import os
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QGridLayout, QSizePolicy, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QGridLayout, QSizePolicy, QToolButton, QWidget
 
+from src.ui.common.game_display import game_hint, joined, role_title
 from src.app.theme import themed_style
-from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
+from src.ui.common.text_catalog import resolve_text_catalog
 from src.ui.roles.role_portrait import custom_role_portrait, temporary_role_portrait
+
+
+@lru_cache(maxsize=256)
+def _cached_role_icon(app_key: int, icon_path: str, file_stamp: tuple[int, int] | None,
+                      icon_note: str, custom: bool, dpr: float) -> QIcon:
+    # 缓存按当前 QApplication 实例、文件时间与大小以及 DPR 区分，替换图片或切换缩放立即失效。
+    del app_key, file_stamp
+    if custom:
+        return QIcon(custom_role_portrait(72, dpr))
+    if icon_note:
+        return QIcon(temporary_role_portrait(icon_path, 36, dpr))
+    return QIcon(icon_path) if icon_path else QIcon()
+
+
+def _role_icon(role, dpr: float) -> QIcon:
+    file_stamp = None
+    if not role.custom and role.icon_path:
+        try:
+            info = os.stat(role.icon_path)
+            file_stamp = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            file_stamp = None
+    app = QApplication.instance()
+    return _cached_role_icon(id(app) if app is not None else 0, role.icon_path, file_stamp,
+                             role.icon_note, bool(role.custom), round(float(dpr or 1.0), 2))
 
 
 def role_button(role=None, *, parent=None, checkable=False, compact=False, dense=False, catalog=None):
     button = QToolButton(parent)
     button._text_catalog = resolve_text_catalog(catalog)
-    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-    button.setIconSize(QSize(36, 36))
-    button.setMinimumSize(140, 58)
-    button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
     button.setCheckable(checkable)
     button.setFocusPolicy(Qt.StrongFocus)
-    button.setStyleSheet(themed_style(
-        "QToolButton{background:#161b22;color:#c9d1d9;border:1px solid #30363d;"
-        "border-radius:8px;padding:7px;font-size:13px;font-weight:600;}"
-        "QToolButton:hover{border-color:#58a6ff;}"
-        "QToolButton:checked{background:#1f6feb;color:#ffffff;border:2px solid #58a6ff;}"
-        "QToolButton:focus{border:2px solid #58a6ff;}"
-        "QToolButton:disabled{color:#6e7681;background:#0d1117;border-color:#30363d;}"
-    ))
-    if compact:
+    if dense:
+        # 靠右紧凑布局必须保留列的自然宽度；Ignored 配合 AlignLeft 会把列压成零并导致头像重叠。
+        button.setToolButtonStyle(Qt.ToolButtonTextUnderIcon if compact else Qt.ToolButtonTextBesideIcon)
+        button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        button.setMinimumSize(86, 42)
+        if compact:
+            button.setMaximumWidth(88)
+        button.setIconSize(QSize(28, 28))
+        button.setStyleSheet(themed_style(
+            "QToolButton{background:transparent;color:#c9d1d9;border:1px solid transparent;"
+            "border-radius:5px;padding:4px;font-size:12px;font-weight:500;}"
+            "QToolButton:hover{background:#21262d;border-color:#30363d;}"
+            "QToolButton:focus{border-color:#58a6ff;}QToolButton:disabled{color:#6e7681;}"))
+    elif compact:
         # 列表只保留头像与名称，不把每名成员画成一张大卡；编辑选人仍沿用可选卡片。
         button.setMinimumSize(72, 74)
         button.setMaximumWidth(88)
@@ -38,18 +68,25 @@ def role_button(role=None, *, parent=None, checkable=False, compact=False, dense
             "QToolButton:hover{background:#161b22;border-color:#30363d;}"
             "QToolButton:focus{border-color:#58a6ff;}"
             "QToolButton:disabled{color:#6e7681;}"))
-    if dense:
-        # 靠右紧凑布局必须保留列的自然宽度；Ignored 配合 AlignLeft 会把列压成零并导致头像重叠。
-        button.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
-        button.setMinimumSize(86, 42)
-        button.setIconSize(QSize(28, 28))
+    else:
+        button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        button.setIconSize(QSize(36, 36))
+        button.setMinimumSize(140, 58)
+        button.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         button.setStyleSheet(themed_style(
-            "QToolButton{background:transparent;color:#c9d1d9;border:1px solid transparent;"
-            "border-radius:5px;padding:4px;font-size:12px;font-weight:500;}"
-            "QToolButton:hover{background:#21262d;border-color:#30363d;}"
-            "QToolButton:focus{border-color:#58a6ff;}QToolButton:disabled{color:#6e7681;}"))
+            "QToolButton{background:#161b22;color:#c9d1d9;border:1px solid #30363d;"
+            "border-radius:8px;padding:7px;font-size:13px;font-weight:600;}"
+            "QToolButton:hover{border-color:#58a6ff;}"
+            "QToolButton:checked{background:#1f6feb;color:#ffffff;border:2px solid #58a6ff;}"
+            "QToolButton:focus{border:2px solid #58a6ff;}"
+            "QToolButton:disabled{color:#6e7681;background:#0d1117;border-color:#30363d;}"
+        ))
     set_role(button, role)
     return button
+
+
+def member_title(catalog, role):
+    return role_title(catalog, role.name, role.character_id, custom=role.custom)
 
 
 def set_role(button, role):
@@ -57,13 +94,11 @@ def set_role(button, role):
         button.setText(button._text_catalog.render("teams.member.empty"))
         button.setIcon(QIcon())
         return
-    button.setText(role.name)
-    button.setToolTip(plain_tooltip(role.name + ('\n' + role.icon_note if role.icon_note else '')))
-    button.setAccessibleName(role.name)
-    icon = QIcon(custom_role_portrait(72, button.devicePixelRatioF())) if role.custom else QIcon(role.icon_path)
-    if role.icon_note and not role.custom:
-        icon = QIcon(temporary_role_portrait(role.icon_path, 36, button.devicePixelRatioF()))
-    button.setIcon(icon)
+    caption = member_title(button._text_catalog, role)
+    button.setText(caption)
+    button.setToolTip(game_hint(joined("\n", filter(None, (caption, role.icon_note)))))
+    button.setAccessibleName(caption)
+    button.setIcon(_role_icon(role, button.devicePixelRatioF()))
 
 
 class MemberSlots(QWidget):

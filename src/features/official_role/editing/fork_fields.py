@@ -1,7 +1,11 @@
 # 编辑正式弧盘身份及成长草稿，展示已证实的常驻属性与直伤投影。
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtWidgets import QGroupBox, QHBoxLayout, QVBoxLayout, QWidget
 
@@ -38,8 +42,9 @@ def _build_fork_group(
     # itemData 保留正式 fork_id；名称和专属外观后缀都不参与选择或保存身份。
     for fork in detail["forks"]:
         exclusive = str(character_id) in {str(value) for value in fork.get("exclusive_character_ids") or []}
-        suffix = "（专属外观）" if exclusive else "（同类型）"
-        fork_combo.addItem(f"{fork.get('name_zh') or fork['fork_id']} {suffix}", fork["fork_id"])
+        suffix = ui_enum_text(getattr(window, "text_catalog", None), "（专属外观）" if exclusive else "（同类型）")
+        label = game_text(getattr(window, "text_catalog", None), "fork_item", fork["fork_id"], fork.get("name_zh"))
+        fork_combo.addItem(joined(" ", (label or str(fork['fork_id']), suffix)), fork["fork_id"])
     fork_index = fork_combo.findData(profile.get("fork_id"))
     fork_combo.setCurrentIndex(fork_index if fork_index >= 0 else 0)
     identity.addWidget(fork_combo, 1)
@@ -136,10 +141,10 @@ def _build_fork_group(
             stats_layout.addWidget(plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('teams.target_view.no_fork')))
         for property_id, value in stats.items():
             row = QHBoxLayout()
-            property_label = _attribute_name(detail, property_id)
+            property_label = gear_text(getattr(window, "text_catalog", None), _attribute_name(detail, property_id))
             permanent_value = permanent_stats.get(property_id)
             if permanent_value is not None:
-                property_label += localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.editing.fork_fields.refresh_fork_summary.fcaa497b4', '（常驻 {value}）', value=f'{_display_property_value(detail, property_id, permanent_value)}')
+                property_label = joined("", (property_label, localized_text(getattr(window, 'text_catalog', None), 'auto.features.official_role.editing.fork_fields.refresh_fork_summary.fcaa497b4', '（常驻 {value}）', value=f'{_display_property_value(detail, property_id, permanent_value)}')))
             row.addWidget(plain_label(property_label))
             row.addStretch()
             shown = plain_label(_display_property_value(detail, property_id, value))
@@ -180,8 +185,15 @@ def _build_fork_group(
             star_rows[0] if star_rows else None,
         )
         if star:
-            description = render_fork_skill_description(star)
-            effect_text.setText(f"{star.get('title_zh') or ''}\n{description}".strip())
+            pack = star.get("star_pack_id") or (fork or {}).get("star_pack_id")
+            identity = (pack, star.get("star_level"))
+            catalog = getattr(window, "text_catalog", None)
+            title = game_text(catalog, "fork_star_level", identity, star.get("title_zh"), "title_zh")
+            description = game_text(
+                catalog, "fork_star_level", identity, star.get("description_zh"), "description_zh",
+                transform=lambda value, row=dict(star): render_fork_skill_description({**row, "description_zh": value}),
+            )
+            effect_text.setText(joined("\n", filter(None, (title, description))))
         else:
             effect_text.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh_fork_summary.effect_text'))
 

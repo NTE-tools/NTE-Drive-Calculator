@@ -29,8 +29,22 @@ class CharacterImportMixin:
     def _select_role_rows(self):
         """来源行已镜像；只将身份、成长和技能完整的记录投影为可用角色。"""
         self.excluded_roles = []
+        self.excluded_forks = {}
         selected = {}
-        overrides = json.loads(self.overrides_path.read_text(encoding="utf-8"))["character_overrides"]
+        raw_overrides = json.loads(self.overrides_path.read_text(encoding="utf-8"))
+        overrides = raw_overrides["character_overrides"]
+        fork_overrides = raw_overrides.get("fork_overrides") or {}
+        for fork_id, cfg in fork_overrides.items():
+            if isinstance(cfg, dict) and cfg.get("exclusion_reason"):
+                reason = cfg["exclusion_reason"]
+                if not isinstance(reason, str) or not reason.strip():
+                    raise StaticDatabaseError(f"弧盘排除原因无效：{fork_id}")
+                self.excluded_forks[str(fork_id)] = reason
+        if self.excluded_forks and "fork_items" in self.rows:
+            self.rows["fork_items"] = {
+                key: row for key, row in self.rows["fork_items"].items()
+                if key not in self.excluded_forks
+            }
         for key, row in self.rows["character"].items():
             element = row.get("ElementData") or {}
             base = str(element.get("PropModifyID") or "")

@@ -1,4 +1,5 @@
 # 用仓库卡片审查冻结建议，筛选和比较始终按装备身份保持采用状态。
+from src.ui.common.gear_text import matches_caption
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from PySide6.QtCore import Qt
@@ -33,7 +34,7 @@ class RecommendationReview(QWidget):
         self.text_catalog = resolve_text_catalog(text_catalog)
         self.by_uid, self.targets = {}, {}
         self.weight_profiles = {}
-        self.model = RecommendationCardModel(self)
+        self.model = RecommendationCardModel(self, text_catalog=self.text_catalog)
         root = QVBoxLayout(self)
         filters = QHBoxLayout()
         self.search = QLineEdit()
@@ -116,7 +117,9 @@ class RecommendationReview(QWidget):
             view = self.model.views[uid]
             text = ' '.join([view['display_name'], row['shape_id'], best_role(row) or '', self.model.bases[uid],
                              *(str(s['label']) for s in [*view['main_stats'], *view['sub_stats']]), *row['reasons']]).casefold()
-            if matches and (not kind or row['kind'] == kind) and needle in text:
+            if matches and (not kind or row['kind'] == kind) and (
+                needle in text or matches_caption(self.text_catalog, view, needle, best_role(row))
+            ):
                 visible.append(uid)
         descending = self.order.currentData() == 'descending'
         # 未评估始终放末尾，同分保持冻结库存顺序。
@@ -161,8 +164,8 @@ class RecommendationReview(QWidget):
                 grade = value.get('best_current_grade')
             return EquipmentReplacementCard(value['uid'], view, score, grade, None, None, note, ratio, tuple(changes.items()))
         rule = row.get('winning_rule') or {}
-        reason = ('命中第 ' + str(rule['position']) + ' 条规则\n') if rule.get('position') is not None else ''
-        reason += '\n'.join(row['reasons'])
+        reason = (self.text_catalog.render('warehouse.review.match_position', position=str(rule['position'])) + '\n') if rule.get('position') is not None else ''
+        reason += '\n'.join(ui_enum_text(self.text_catalog, line) for line in row['reasons'])
         show_equipment_replacement_dialog(self, title=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.show_candidates.caption'), role_name=role or '未确认',
             summary=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.show_candidates.caption_2'),
             current=card(row), candidates=others, candidate_adapter=card,

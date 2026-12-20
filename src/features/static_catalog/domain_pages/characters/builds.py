@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_text import game_text
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -103,7 +106,11 @@ class CharacterBuildView(QWidget):
             stable_id=plan.core_item_id,
             identity_label="空幕",
         )
-        summary.addWidget(self._chip(f"{core.display_name} · Lv.{plan.core_level}"))
+        core_name = (
+            game_text(self.text_catalog, "equipment_item", plan.core_item_id, core.display_name)
+            if core.display_name != "名称暂未提供" else self.text_catalog.render("static_catalog.term.name_unavailable")
+        )
+        summary.addWidget(self._chip(joined(" · ", (core_name, f"Lv.{plan.core_level}"))))
         summary.addWidget(self._chip(localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.plan_card.f7fadc07a', '驱动模板 · Lv.{module_level}', module_level=f'{plan.module_level}')))
         summary.addStretch(1)
         card.layout().addLayout(summary)
@@ -116,18 +123,18 @@ class CharacterBuildView(QWidget):
             0,
             Qt.AlignmentFlag.AlignHCenter,
         )
-        modules = "、".join(
-            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.plan_card.fb289d213', '{value} {grid_count} 格', value=f"{module.display_name or ui_enum_text(getattr(self, 'text_catalog', None), '名称暂未提供')}", grid_count=f'{module.grid_count}')
+        modules = joined("、", (
+            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.plan_card.fb289d213', '{value} {grid_count} 格', value=game_text(self.text_catalog, "equipment_item", module.item_id, module.display_name) or ui_enum_text(self.text_catalog, '名称暂未提供'), grid_count=f'{module.grid_count}')
             for module in plan.modules
-        )
+        ))
         card.layout().addWidget(self._info("驱动配置", modules))
         names = self._property_names(plan.core_attributes)
         card.layout().addWidget(self._info(
-            "空幕主属性", "、".join(names) or "名称暂未提供",
+            "空幕主属性", joined("、", names) or "名称暂未提供",
         ))
         recommended = self._property_names(plan.recommended_attributes)
         card.layout().addWidget(self._info(
-            "正式推荐属性", "、".join(recommended) or "名称暂未提供",
+            "正式推荐属性", joined("、", recommended) or "名称暂未提供",
         ))
         return card
 
@@ -139,18 +146,18 @@ class CharacterBuildView(QWidget):
             return card
         attributes = tuple(
             (
-                display_name
+                gear_text(self.text_catalog, display_name)
                 if display_name and display_name != property_id
                 else self._property_name(BuildProperty(property_id, None))
             )
             for property_id, display_name in guide.attribute_recommendations
         )
         card.layout().addWidget(self._info(
-            "培养属性", "、".join(attributes) or "名称暂未提供",
+            "培养属性", joined("、", attributes) or "名称暂未提供",
         ))
         if not guide.fork_recommendations:
             card.layout().addWidget(self._muted("当前正式数据未提供推荐弧盘"))
-        for fork_id, formal_name, description in guide.fork_recommendations:
+        for ordinal, (fork_id, formal_name, description) in enumerate(guide.fork_recommendations):
             fork_term = project_character_term(
                 self._terminology,
                 entity_kind="fork",
@@ -158,13 +165,16 @@ class CharacterBuildView(QWidget):
                 identity_label="弧盘",
             )
             title = plain_label(
-                formal_name
+                game_text(self.text_catalog, "fork_item", fork_id, formal_name)
                 if formal_name and formal_name != fork_id
                 else fork_term.display_name,
                 card,
             )
             title.setStyleSheet(themed_style("color:#f0f6fc;font-weight:800"))
-            note = plain_label(description or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.cultivation_card.note'), card)
+            note = plain_label(game_text(
+                self.text_catalog, "character_cultivation_fork_recommendation",
+                (detail.character.character_id, ordinal), description, "description_zh",
+            ) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.cultivation_card.note'), card)
             note.setWordWrap(True)
             note.setStyleSheet(themed_style("color:#8b949e;font-size:10px"))
             card.layout().addWidget(title)
@@ -195,21 +205,21 @@ class CharacterBuildView(QWidget):
         if graduation.fork_id:
             card.layout().addWidget(self._info(
                 "推荐弧盘",
-                f"{graduation.fork_name_zh or '名称暂未提供'} · "
-                f"Lv.{graduation.fork_level or '—'}",
+                joined(" · ", (game_text(self.text_catalog, "fork_item", graduation.fork_id, graduation.fork_name_zh)
+                               or "名称暂未提供", f"Lv.{graduation.fork_level or '—'}")),
             ))
         if graduation.core_suit_id:
             card.layout().addWidget(self._info(
                 "空幕套装",
-                graduation.core_suit_name_zh or "名称暂未提供",
+                game_text(self.text_catalog, "equipment_suit", graduation.core_suit_id, graduation.core_suit_name_zh) or "名称暂未提供",
             ))
         core_stats = self._property_values(graduation.core_main_stats)
         drive_stats = self._property_values(graduation.drive_template_stats)
         card.layout().addWidget(self._info(
-            "空幕主属性", "、".join(core_stats) or "名称暂未提供",
+            "空幕主属性", joined("、", core_stats) or "名称暂未提供",
         ))
         card.layout().addWidget(self._info(
-            "驱动模板", "、".join(drive_stats) or "名称暂未提供",
+            "驱动模板", joined("、", drive_stats) or "名称暂未提供",
         ))
         card.layout().addWidget(self._info(
             "底盘目标", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.graduation_card.fb11315fa', '{drive_area} 格 · 额外形状 {extra_shape_count} 个', drive_area=f'{graduation.drive_area}', extra_shape_count=f'{graduation.extra_shape_count}'),
@@ -236,16 +246,31 @@ class CharacterBuildView(QWidget):
         if guide is None or not guide.stages:
             card.layout().addWidget(self._muted("当前正式数据未提供阶段培养路线"))
             return card
-        skill_names = {skill.skill_id: skill.name_zh for skill in detail.skills}
+        skill_names = {skill.skill_id: game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name_zh) for skill in detail.skills}
+        # 培养表有大小写不一致的引用。只接受当前角色内唯一的同名 ID；
+        # 其他分支角色按正式术语查询，不按槽位或中文名猜测。
+        missing = self.text_catalog.render("static_catalog.term.name_unavailable")
+        for skill_id in {sid for stage in guide.stages for _, sid, _ in stage.recommended_skills}:
+            if not skill_id or skill_id in skill_names:
+                continue
+            matches = [row.skill_id for row in detail.skills if row.skill_id.casefold() == skill_id.casefold()]
+            if len(matches) == 1:
+                skill_names[skill_id] = skill_names[matches[0]]
+            elif self._terminology is not None:
+                term = self._terminology.resolve("gameplay_ability", skill_id)
+                if term.display_name:
+                    skill_names[skill_id] = game_text(
+                        self.text_catalog, "gameplay_ability_catalog", term.canonical_id or skill_id, term.display_name,
+                    )
         for stage in guide.stages:
-            skills = "、".join(
-                f"{'' if slot in {'', 'default'} else f'{slot} '}"
-                f"{skill_names.get(skill_id) or '名称暂未提供'} Lv.{level}"
+            skills = joined("、", (
+                joined("", ("" if slot in {"", "default"} else f"{slot} ",
+                            skill_names.get(skill_id) or missing, f" Lv.{level}"))
                 for slot, skill_id, level in stage.recommended_skills
-            ) or "名称暂未提供"
+            )) or missing
             card.layout().addWidget(self._info(
                 localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.stages_card.f362e315b', '阶段 {value}', value=f'{stage.ordinal + 1}'),
-                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.stages_card.f4eabf271', '人物 Lv.{character_level} · 弧盘 Lv.{fork_level} · 空幕 Lv.{core_level} · 驱动 Lv.{equipment_level}\n{skills}', character_level=f'{stage.character_level}', fork_level=f'{stage.fork_level}', core_level=f'{stage.core_level}', equipment_level=f'{stage.equipment_level}', skills=f'{skills}'),
+                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.characters.builds.stages_card.f4eabf271', '人物 Lv.{character_level} · 弧盘 Lv.{fork_level} · 空幕 Lv.{core_level} · 驱动 Lv.{equipment_level}\n{skills}', character_level=f'{stage.character_level}', fork_level=f'{stage.fork_level}', core_level=f'{stage.core_level}', equipment_level=f'{stage.equipment_level}', skills=skills),
             ))
         return card
 
@@ -259,12 +284,12 @@ class CharacterBuildView(QWidget):
             if value.value is not None:
                 number = value.value * 100 if value.show_percent else value.value
                 suffix = f" {_number(number)}{'%' if value.show_percent else ''}"
-            rows.append(f"{self._property_name(value)}{suffix}")
+            rows.append(joined("", (self._property_name(value), suffix)))
         return tuple(rows)
 
     def _property_name(self, value: BuildProperty) -> str:
         if value.display_name and value.display_name != value.property_id:
-            return value.display_name
+            return gear_text(self.text_catalog, value.display_name)
         return project_character_term(
             self._terminology,
             entity_kind="equipment_attribute",
@@ -407,18 +432,19 @@ class CharacterAwakeningView(QWidget):
             self.layout_host.addWidget(CharacterBuildView._muted(
                 resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.characterbuildview'),
             ))
-        skill_names = {skill.skill_id: skill.name_zh for skill in detail.skills}
+        skill_names = {skill.skill_id: game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name_zh) for skill in detail.skills}
         for awakening in detail.awakenings:
-            self.layout_host.addWidget(self._card(awakening, skill_names))
+            self.layout_host.addWidget(self._card(awakening, skill_names, detail.character.character_id))
         self.layout_host.addStretch(1)
 
     def _card(
         self,
         awakening: AwakeningEffect,
         skill_names: dict[str, str | None],
+        character_id: int,
     ) -> QFrame:
         card = CharacterBuildView._panel(
-            awakening.title_zh or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.card'),
+            game_text(self.text_catalog, "character_awaken_effect", (character_id, awakening.effect_id), awakening.title_zh, "title_zh") or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.card'),
         )
         stage = plain_label(_awakening_stage(awakening), card)
         stage.setObjectName("characterAwakeningStage")
@@ -427,7 +453,7 @@ class CharacterAwakeningView(QWidget):
         ))
         card.layout().insertWidget(0, stage)
         description = plain_label(
-            _plain(awakening.description_zh) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.description'),
+            game_text(self.text_catalog, "character_awaken_effect", (character_id, awakening.effect_id), awakening.description_zh, "description_zh", transform=_plain) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.description'),
             card,
         )
         description.setWordWrap(True)
@@ -443,7 +469,7 @@ class CharacterAwakeningView(QWidget):
                     identity_label="技能",
                 ).display_name
             card.layout().addWidget(CharacterBuildView._chip(
-                resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.characterbuildview', name=f'{name}', level_delta=f'{bonus.level_delta:+d}'),
+                resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.characterbuildview', name=name, level_delta=f'{bonus.level_delta:+d}'),
             ))
         return card
 

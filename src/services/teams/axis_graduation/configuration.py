@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from src.domain.equipment.properties.equipment_normalizer import equipment_quality_coefficient
+from src.domain.official_role.likeability import likeability_unavailable
 from src.domain.teams.graduation.axis_graduation_configuration import (
     ConfigurationMember,
     GraduationConfiguration,
@@ -65,8 +66,9 @@ def load_graduation_configuration(inputs, team, *, scoring_rules_path, cancelled
                     defaults.append((skill, max(valid)))
                 fork = (TargetFork(profile["fork_id"], profile["fork_level"], profile["fork_breakthrough_stage"],
                                    profile["fork_refinement_level"]) if profile["fork_id"] is not None else None)
+                likeability_available = not likeability_unavailable(unit.dao.get_character_likeability_bonus(cid))
                 member = TargetMember(cid, level, stage, profile["awakening_level"],
-                    tuple(profile["selected_awaken_effect_ids"]), True, fork, tuple(defaults))
+                    tuple(profile["selected_awaken_effect_ids"]), likeability_available, fork, tuple(defaults))
                 name = (unit.dao.get_character(cid) or {}).get("name_zh") or str(cid)
                 members.append(ConfigurationMember(name, member, growth, tuple(choices), source.slot_id))
                 board = unit.dao.get_equipment_plan(cid)

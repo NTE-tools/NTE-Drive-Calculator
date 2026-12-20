@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.domain.equipment.scoring.allocation_rating import loadout_total_grade
 from src.domain.rewind.rewind_loadout import RewindSlotReference, finite_score
@@ -19,6 +21,14 @@ class RewindRoleCardPresentation:
     detail: str
     slot_detail: str
     can_switch: bool
+
+
+def role_has_loadout_record(role: RewindTargetRole) -> bool:
+    """判断角色是否至少拥有一条已保存的配装记录。"""
+    return any(
+        slot.state != "empty" and slot.reference.plan_id is not None
+        for slot in role.slots
+    )
 
 
 def rewind_role_sort_key(role: RewindTargetRole):
@@ -48,12 +58,13 @@ def rewind_role_card_presentation(
         caption = "选择槽位"
     else:
         caption = slot.slot_name
+    name = (role.name if role.is_custom else game_text(text_catalog, "character", role.character_id, role.name))
     if slot is not None:
         exact_score = localized_text(text_catalog, 'auto.features.toolbox.rewind.role_selection.rewind_role_card_presentation.fb73f0f86', '{score}分（{grade}）', score=f'{score:g}', grade=f'{grade}') if score is not None else score_text
-        detail = f"{role.name}\n{slot.slot_name}：{exact_score}\n{slot.reason}"
+        detail = joined("", (name, "\n", slot.slot_name, "：", exact_score, "\n", slot.reason))
     else:
-        detail = f"{role.name}\n{score_text}\n{caption}"
-    slot_detail = localized_text(text_catalog, 'auto.features.toolbox.rewind.role_selection.rewind_role_card_presentation.f322f38ae', '切换 {name} 的配装槽位\n{detail}', name=f'{role.name}', detail=f'{detail}') if role.slots else detail
+        detail = joined("\n", (name, score_text, caption))
+    slot_detail = localized_text(text_catalog, 'auto.features.toolbox.rewind.role_selection.rewind_role_card_presentation.f322f38ae', '切换 {name} 的配装槽位\n{detail}', name=name, detail=detail) if role.slots else detail
     return RewindRoleCardPresentation(score, score_text, grade, caption, detail, slot_detail, bool(role.slots))
 
 

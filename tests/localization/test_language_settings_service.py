@@ -42,7 +42,7 @@ def test_partial_catalog_falls_back_and_named_values_are_literal(service, tmp_pa
     patch = write_patch(tmp_path, payload(**{"settings.language.saved": "Saved {language}"}))
     catalog = service.install(patch)
     assert catalog.render("settings.language.saved", language="{plain}") == "Saved {plain}"
-    assert catalog.render("settings.language.save") == "确认语言"
+    assert catalog.render("settings.language.save") == service.files.bundled("en-US").render("settings.language.save")
     with pytest.raises(CatalogError, match="parameter_mismatch"):
         catalog.render("settings.language.saved", count=1)
     assert not service.preferences.path.exists()  # 安装不隐式改变选择。
@@ -137,7 +137,7 @@ def test_confirm_chinese_account_switch_and_restart_keep_distinct_language_state
     context = AppContext(paths, account("first"))
     context.switch_account(account("second"))
     assert paths.locale_patch_dir == service.files.patch_dir
-    assert service.startup().catalog is current
+    assert service.startup().catalog.locale == "en-US"
     restarted = LanguageSettingsService(service.preferences, service.files)
     assert restarted.startup().catalog.locale == "en-US"
     service.select("zh-CN")
@@ -153,8 +153,9 @@ def test_corrupt_selected_catalog_falls_back_without_rewriting_choice(service, t
     (service.files.patch_dir / "en-US.json").write_text("broken", encoding="utf-8")
     next_run = LanguageSettingsService(service.preferences, service.files)
     selection = next_run.startup()
-    assert selection.catalog.locale == "zh-CN"
+    assert selection.catalog.locale == "en-US"
     assert selection.warning_code == "invalid_json"
+    assert next_run.select("en-US") == service.files.bundled("en-US")
     assert service.preferences.path.read_bytes() == original
 
 
@@ -168,7 +169,7 @@ def test_unselected_bad_json_is_skipped_and_corrupt_preferences_have_bounded_fal
         bad.write_bytes(data)
         restarted = LanguageSettingsService(service.preferences, service.files)
         assert restarted.startup().catalog.locale == "zh-CN"
-        assert [c.locale for c in restarted.choices()] == ["zh-CN"]
+        assert [c.locale for c in restarted.choices()] == ["zh-CN", "zh-Hant", "en-US", "ko-KR"]
         with pytest.raises(CatalogError, match="invalid_json"):
             restarted.install(bad)
         service.preferences.path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,3 +193,24 @@ def test_locale_case_collision_is_rejected_without_replacing_valid_resource(serv
         assert (service.files.patch_dir / "en-US.json").read_bytes() == original_patch
         assert service.preferences.path.read_bytes() == original_preferences
     assert LanguageSettingsService(service.preferences, service.files).startup().catalog.locale == "en-US"
+
+
+def test_traditional_script_legacy_preference_and_override(service, tmp_path):
+    assert service.files.bundled("zh-Hant").display_name == "繁體中文"
+    service.preferences.update({"locale": "zh-TW"})
+    original = service.preferences.path.read_bytes()
+    old = service.files.patch_dir / "zh-TW.json"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    value = payload(**{"common.close": "Close A"})
+    value.update(locale="zh-TW", display_name="Custom")
+    old.write_bytes(write_patch(tmp_path, value).read_bytes())
+    previous = old.read_bytes()
+    restarted = LanguageSettingsService(service.preferences, service.files)
+    active = restarted.startup()
+    assert active.catalog.locale == restarted.preferred_locale() == "zh-Hant"
+    assert active.catalog.render("common.close") == "Close A"
+    assert [c.locale for c in restarted.choices()] == ["zh-CN", "zh-Hant", "en-US", "ko-KR"]
+    value["messages"]["common.close"] = "Close B"
+    assert restarted.install(write_patch(tmp_path, value)).locale == "zh-Hant"
+    assert restarted.files.load("zh-Hant").render("common.close") == "Close B"
+    assert service.preferences.path.read_bytes() == original and old.read_bytes() == previous

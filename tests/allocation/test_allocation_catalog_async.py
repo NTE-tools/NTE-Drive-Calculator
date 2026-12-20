@@ -304,3 +304,20 @@ def test_priority_failed_switch_and_same_account_bad_load_keep_exit_save_valid(p
     selector.save_temporary_priority_config()
     saved = json.loads((first.user_config_dir / "priority_config.temp.json").read_text("utf-8"))
     assert saved["priority_list"] == ["A", "B"] and not second.user_config_dir.exists()
+
+
+def test_catalog_failure_disables_and_explains_scanning_controller_run_button(page, monkeypatch):
+    window, owner, _applied, _running = page
+    run_btn = QPushButton(window)
+    delattr(window, "btn_run")
+    window.scanning_controller.btn_run = run_btn
+
+    def fail(**_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(owner.service, "read", fail)
+    owner.refresh()
+    wait(lambda: not owner.lane.is_running())
+    assert not run_btn.isEnabled()
+    assert not window.scanning_controller.role_selector.isEnabled()
+    assert "更新失败" in run_btn.toolTip()

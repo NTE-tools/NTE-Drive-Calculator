@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.features.static_catalog.display_text import catalog_caption
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from collections.abc import Iterable
@@ -89,7 +90,7 @@ class MechanicsGalleryCard(QFrame):
         root.setSpacing(7)
 
         top = QHBoxLayout()
-        eyebrow = plain_label(model.eyebrow, self)
+        eyebrow = plain_label(catalog_caption(self.text_catalog, model.eyebrow, "mechanics"), self)
         eyebrow.setStyleSheet(themed_style(
             "color:#58a6ff;font-size:11px;font-weight:900;letter-spacing:1px;"
         ))
@@ -99,14 +100,14 @@ class MechanicsGalleryCard(QFrame):
             top.addWidget(status_pill(model.status, self, text_catalog=text_catalog))
         root.addLayout(top)
 
-        title = plain_label(model.title, self)
+        title = plain_label(catalog_caption(self.text_catalog, model.title, "mechanics"), self)
         title.setObjectName("mechanicsCardTitle")
         title.setWordWrap(True)
         title.setStyleSheet(themed_style(
             "color:#f0f6fc;font-size:17px;font-weight:900;"
         ))
         root.addWidget(title)
-        subtitle = plain_label(model.subtitle, self)
+        subtitle = plain_label(catalog_caption(self.text_catalog, model.subtitle, "mechanics"), self)
         subtitle.setObjectName("mechanicsCardSubtitle")
         subtitle.setWordWrap(True)
         subtitle.setMaximumHeight(54)
@@ -129,6 +130,7 @@ class FieldCard(QFrame):
         fields: Iterable[PlayerField],
         *,
         accent: str = "#30363d",
+        text_catalog=None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -140,7 +142,7 @@ class FieldCard(QFrame):
         root = QVBoxLayout(self)
         root.setContentsMargins(14, 10, 12, 10)
         root.setSpacing(9)
-        heading = plain_label(title, self)
+        heading = plain_label(catalog_caption(text_catalog, title, "mechanics"), self)
         heading.setStyleSheet(themed_style(
             "color:#f0f6fc;font-size:16px;font-weight:900;"
         ))
@@ -150,11 +152,11 @@ class FieldCard(QFrame):
             row_layout = QVBoxLayout(row)
             row_layout.setContentsMargins(0, 4, 0, 5)
             row_layout.setSpacing(3)
-            label = plain_label(field.label, row)
+            label = plain_label(catalog_caption(text_catalog, field.label, "mechanics"), row)
             label.setStyleSheet(themed_style(
                 "color:#8b949e;font-size:11px;font-weight:800;"
             ))
-            value = plain_label(field.value, row)
+            value = plain_label(catalog_caption(text_catalog, field.value, "mechanics"), row)
             value.setObjectName("mechanicsFieldValue")
             value.setWordWrap(True)
             value.setTextInteractionFlags(Qt.TextSelectableByMouse)

@@ -2,8 +2,15 @@
 from dataclasses import dataclass, field
 from threading import Event, Lock
 from time import monotonic
-from src.integrations.native_core.nte_core_protocol import NteCoreProcessError, NteCoreRpcError, NteCoreTimeoutError
+from src.integrations.native_core.nte_core_protocol import (
+    NteCoreProcessError, NteCoreRpcError, NteCoreTimeoutError, is_equipment_not_dispatched,
+    is_mods_plugin_busy_error,
+)
 from src.observability import OperationContext, log_event
+from src.integrations.native_core.native_transport_diagnostics import (
+    RuntimeCostLog, SnapshotReadLog, archive_failed,
+)
+from src.integrations.native_core.snapshots.native_snapshot_baseline import NativeSnapshotBaseline
 from src.integrations.native_core.snapshots.native_inventory_snapshot import NativeSnapshotPending
 from src.services.inventory.sync.capture_wait import InventorySyncCancelled
 from typing import Any
@@ -17,6 +24,23 @@ class NativePluginsStarting(NteCoreProcessError):
         super().__init__("等待原生插件就绪")
 
 
+STARTUP_MAX_RETRIES = 4
+REHANDSHAKE_COOLDOWN_SECONDS = 15.0
+
+
+def missing_bundle_plugins(client) -> tuple[bool, bool]:
+    """相对随包能力声明，核对本次真实 hello 是否缺少 User 或 Training 能力。"""
+    expected = getattr(client, "bundle_capabilities", ())
+    if not expected:
+        return False, False
+    caps = (client.hello_result or {}).get("capabilities", ())
+    user = ("equipment.execute.v1" in expected and not {"equipment", "native_equipment_v1"}.issubset(caps)
+            or "equipment.state_batch.v1" in expected and "native_equipment_state_batch_v1" not in caps
+            or "inventory.all_items.v1" in expected and "inventory.all_items.v1" not in caps)
+    training = "calc.quick_wheel.v2" in expected and "native_quick_wheel_v2" not in caps
+    return user, training
+
+
 class PluginStartup:
     """仅在会话锁内检查未发布的候选连接；不持锁睡眠，也不重放业务。"""
 
@@ -24,26 +48,29 @@ class PluginStartup:
         self.target = None
         self.retries = 0
         self.next_check = 0.0
+        self.next_rehandshake = 0.0
 
     def before_connect(self, pid, context):
         if self.target != (pid, context):
-            self.target, self.retries, self.next_check = (pid, context), 0, 0.0
+            self.target, self.retries, self.next_check, self.next_rehandshake = (pid, context), 0, 0.0, 0.0
         if pid is None or monotonic() < self.next_check:
             raise NativePluginsStarting()
+
+    def rehandshake_due(self) -> bool:
+        return monotonic() >= self.next_rehandshake
+
+    def mark_rehandshake(self) -> None:
+        self.next_rehandshake = monotonic() + REHANDSHAKE_COOLDOWN_SECONDS
+
+    def mark_complete(self) -> None:
+        self.retries = 0
+        self.next_rehandshake = 0.0
 
     def check_hello(self, client, pid):
         if getattr(client, "native_target_pid", pid) != pid:
             raise NativePluginsStarting()
-        expected = getattr(client, "bundle_capabilities", ())
-        if not expected:
-            return
-        # 随包声明只用于识别启动期间的缺项；可用性始终以这次真实 hello 为准。
-        caps = (client.hello_result or {}).get("capabilities", ())
-        user = ("equipment.execute.v1" in expected and not {"equipment", "native_equipment_v1"}.issubset(caps)
-                or "equipment.state_batch.v1" in expected and "native_equipment_state_batch_v1" not in caps
-                or "inventory.all_items.v1" in expected and "inventory.all_items.v1" not in caps)
-        training = "calc.quick_wheel.v2" in expected and "native_quick_wheel_v2" not in caps
-        retry = (user or training) and self.retries < 2
+        user, training = missing_bundle_plugins(client)
+        retry = (user or training) and self.retries < STARTUP_MAX_RETRIES
         if user or training or self.retries:
             log_event("INFO" if retry or not (user or training) else "WARNING",
                       "native_session.plugin_hello", "Native plugin handshake",
@@ -53,8 +80,76 @@ class PluginStartup:
             self.retries += 1
             self.next_check = monotonic() + 0.5 * self.retries
             raise NativePluginsStarting()
-        if not user and not training:
-            self.retries = 0
+        if user or training:
+            # 启动预算耗尽先放行已有连接，同时登记冷却窗口，避免后续高频断连。
+            self.mark_rehandshake()
+        else:
+            self.mark_complete()
+
+
+def recover_missing_capabilities(session, *, force: bool = False) -> bool:
+    """持有快照锁与会话锁时，对缺少随包能力的空闲连接原地重新握手，不丢弃库存租约。"""
+    client = session._client
+    if (client is None or not client.is_running or session._failed
+            or session._closing or session._close_requested.is_set()
+            or session._connection_pinned()
+            or (session._hud_applied is not None and any(session._hud_applied[1].values()))
+            or not session._context_matches()):
+        return False
+    lease = session._inventory_lease
+    if lease is not None and not lease.can_rebind_client():
+        return False
+    if missing_bundle_plugins(client) == (False, False):
+        return False
+    if not force and not session._startup.rehandshake_due():
+        return False
+    context = session._current_context()
+    pid = None
+    if session._game_pid is not None:
+        pid = session._game_pid()
+        if pid is None or session.dps_requested() or getattr(client, "native_target_pid", pid) != pid:
+            return False
+    session._startup.mark_rehandshake()
+    old_client = session._detach_client()
+    if old_client is not None:
+        old_client.close()
+    new_client = session._factory()
+    try:
+        if session._close_requested.is_set():
+            raise RuntimeError("原生连接已取消。")
+        new_client.start()
+        if session._close_requested.is_set():
+            raise RuntimeError("原生连接已取消。")
+        if not new_client.native_capture:
+            raise RuntimeError("原生会话来源不符，未连接。")
+        if context != session._current_context():
+            raise RuntimeError("原生连接期间账号上下文已改变。")
+        if session._game_pid is not None:
+            if session.dps_requested() or session._game_pid() != pid or getattr(new_client, "native_target_pid", pid) != pid:
+                raise NativePluginsStarting()
+    except Exception:
+        new_client.close()
+        session._failed = True
+        raise
+    session._client = new_client
+    session._connected_context = context
+    session._diagnostics_applied = None
+    session._runtime_cost_log = RuntimeCostLog()
+    session._snapshot_read_log = SnapshotReadLog()
+    session._baseline = NativeSnapshotBaseline()
+    new_client.add_event_handler("event.native.diagnostics.error", archive_failed)
+    session._failed = False
+    session._snapshots_disabled = False
+    if lease is not None and session._inventory_lease is lease:
+        lease._rebind_client(new_client)
+    user, training = missing_bundle_plugins(new_client)
+    log_event("INFO" if not (user or training) else "WARNING",
+              "native_session.plugin_hello", "Native plugin re-handshake",
+              OperationContext.create("native_session"), user_missing=user, training_missing=training,
+              rehandshake=True, recovered=not (user or training))
+    if not user and not training:
+        session._startup.mark_complete()
+    return True
 
 
 @dataclass
@@ -120,6 +215,7 @@ def _inspect_snapshot(self, *, refresh: bool = False, check_equipment: bool = Tr
     from src.services.native_session.session import SNAPSHOT_DOMAINS, NATIVE_EQUIPMENT_CAPABILITIES
     with self._lock:
         self._check_inspection()
+        recover_missing_capabilities(self, force=refresh)
         client = self._connect()
     try:
         capabilities = (client.hello_result or {}).get("capabilities", [])
@@ -177,14 +273,22 @@ def _inspect_snapshot(self, *, refresh: bool = False, check_equipment: bool = Tr
             self._check_inspection(client)
             domains = client.call("native.snapshot.status", {})
         equipment = None
-        # 装备接口检测在游戏线程执行，后台同步观察不应反复发起；实际装配仍逐次复核。
+        # 装备接口检测在游戏线程执行，仅用于显式检测，不是极速装配的前置步骤。
         if check_equipment and NATIVE_EQUIPMENT_CAPABILITIES.issubset(capabilities):
             try:
                 equipment = self.equipment_status(client)
             except NteCoreRpcError as error:
-                if error.code != -32001 or error.message not in {"not_ready", "source_changed"}:
+                # 仅降级装备只读探测；不把提供方未就绪当作整条同步/战报连接失效。
+                if is_mods_plugin_busy_error(error):
+                    reason = "control_busy"
+                elif is_equipment_not_dispatched(error) or (error.code == -32001 and error.message in {
+                    "not_ready", "source_changed", "equipment_not_ready",
+                    "equipment_provider_unavailable", "user_plugin_unavailable",
+                }):
+                    reason = error.message
+                else:
                     raise
-                equipment = {"ready": False, "reason": error.message}
+                equipment = {"ready": False, "reason": reason}
         with self._lock:
             self._guard("native_sync")
             if self._client is not client or not self._context_matches():

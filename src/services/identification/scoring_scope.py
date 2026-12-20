@@ -1,5 +1,6 @@
 # 为扫描与仓库分别冻结评分上下文及角色范围；只复用基础评分，不编排状态决策。
 from concurrent.futures import CancelledError
+from functools import partial
 from pathlib import Path
 from typing import Any
 from src.domain.equipment.eligibility.matching import EquipmentMatchContext
@@ -34,13 +35,16 @@ def prepare_management_scoring(config, inventory, *, config_dir, database, stati
             scoring = None
             context = EquipmentMatchContext(errors=(("", "", "评分资料准备失败"),))
     checkpoint()
+    # 仓库副本只属于当前任务；不得让全局共享池延长文件句柄的寿命。
+    resolve_roles = (partial(selected_role_names, reuse_connection=False)
+                     if frozen_inputs is not None else selected_role_names)
     roles, incomplete = {}, set()
     for name in ("discard", "lock"):
         module = config[name]
         roles[name] = []
         if scoring is not None and module["enabled"] and module["role_scope"] == "selected":
             try:
-                roles[name] = selected_role_names(scoring.roles_db, module["selected_character_ids"], static_database)
+                roles[name] = resolve_roles(scoring.roles_db, module["selected_character_ids"], static_database)
             except (ValueError, RuntimeError, OSError):
                 incomplete.add(name)
     return scoring, context, roles, frozenset(incomplete)
@@ -50,6 +54,7 @@ def selected_role_names(
     roles_db: dict[str, Any],
     selected_character_ids: list[int] | tuple[int, ...],
     static_database_path: str | Path | None = None,
+    *, reuse_connection: bool | None = None,
 ) -> list[str]:
     """Resolve the management dialog's role IDs to scoring role names.
 
@@ -69,7 +74,8 @@ def selected_role_names(
     if not selected_ids:
         return []
     with (
-        StaticGameDataDao(static_database_path) if static_database_path is not None else StaticGameDataDao()
+        StaticGameDataDao(static_database_path, reuse_connection=reuse_connection)
+        if static_database_path is not None else StaticGameDataDao()
     ) as static_dao:
         selected_keys = {
             static_dao.get_logical_character_key(character_id) or f"custom:{character_id}"

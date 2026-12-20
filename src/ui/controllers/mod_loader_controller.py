@@ -13,6 +13,7 @@ from src.integrations.components.environment import (
     EquipmentPluginDeploymentError,
 )
 from src.services.components.loader_service import ModPluginLoadingError
+from src.services.components.upgrade_guide import loader_upgrade_pending
 
 
 def selected_plugin_loading_method(window: Any) -> str:
@@ -39,6 +40,10 @@ def equipment_plugin_loading_method_changed(window: Any, _index: int) -> None:
         window.work_mode_service.update_deployment(record)
         window.work_mode_runtime.invalidate()
         window._refresh_equipment_plugin_status()
+        # 重新评估当前方式，避免沿用上一次选择的升级横幅；切换本身不触发部署。
+        assess = getattr(window.work_mode_controller, "request_upgrade_assessment", None)
+        if assess is not None:
+            assess()
     except (EquipmentPluginDeploymentError, ModPluginLoadingError) as error:
         QMessageBox.warning(window, resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.equipment_plugin_loading_method_changed.qmessagebox'), ui_enum_text(getattr(window, 'text_catalog', None), str(error)))
 
@@ -75,7 +80,33 @@ def start_equipment_mod_loader(window: Any) -> None:
     if not executable.strip():
         window.operation_unavailable("启动 Mod Loader", "尚未选择游戏主程序 HTGame.exe。", target="deployment")
         return
-    from src.ui.controllers.native_plugin_deployment_ui import start_native_loader_from_settings
+    from src.ui.controllers.native_plugin_deployment_ui import _run_deployment_worker, start_native_loader_from_settings
+
+    workspace = getattr(window._mod_plugin_loading_service, "native_workspace_path", None)
+    if workspace is not None:
+        policy, context = window.work_mode_service, window.app_context
+        root = context.paths.root
+        frozen = policy.settings.revision, context.generation
+
+        def current():
+            return ((policy.settings.revision, context.generation) == frozen
+                    and selected_plugin_loading_method(window) == "loader")
+
+        # 确认放在暂停同步、关闭会话之前。检查期间有嵌套事件循环，返回后重新核对意图。
+        pending = _run_deployment_worker(
+            window, lambda: loader_upgrade_pending(root, workspace), phase="check",
+        )
+        if not current():
+            return
+        if pending:
+            catalog = resolve_text_catalog(getattr(window, "text_catalog", None))
+            answer = QMessageBox.question(
+                window, catalog.render("ui.controllers.start_equipment_mod_loader.qmessagebox"),
+                catalog.render("ui.controllers.start_equipment_mod_loader.confirm_upgrade"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes or not current():
+                return
     start_native_loader_from_settings(window)
 
 

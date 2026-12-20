@@ -35,6 +35,7 @@ from src.features.inventory.equipment.display.master_detail_view import (
     clear_equipment_master_detail,
     filter_equipment_master_detail,
     show_equipment_master_detail,
+    select_equipment_role,
     sorted_equipment_role_states,
 )
 from src.features.inventory.equipment.display.display_context import equipment_presentation
@@ -218,6 +219,16 @@ def _publish_equipment_states(self, states):
             widget.setEnabled(True)
     if (getattr(self, "_equip_rendered_mode", None) == mode
             and getattr(self, "_equip_rendered_states", None) == states):
+        if getattr(self, "_equip_profile_read", None) is not None:
+            # 毕业率回调核对方案对象身份。保留筛选及按钮，但各角色须绑定本次读取的槽位。
+            self._equip_rendered_states = dict(states)
+            self._equip_role_states = {name: row for name, row in sorted_equipment_role_states(states)
+                                       if name in self._equip_role_states}
+            role = self._equip_selected_role_by_mode.get(mode)
+            if role in self._equip_role_states:
+                select_equipment_role(self, role, force_refresh=True,
+                                      restore_detail_scroll_value=self.equip_scroll.verticalScrollBar().value())
+            self._equip_pending_role_name = None
         log_perf(logger, "equipment.render", elapsed_ms=(perf_counter() - started) * 1000,
                  mode=mode, skipped=True)
         return
@@ -353,6 +364,7 @@ def _on_game_equipment_display_loaded(self, token, result):
     if projection is None:
         _on_game_equipment_display_error(self, token, "游戏内方案投影结果无效")
         return
+    previous_message = getattr(self, "_game_loadout_message", "")
     if projection.supported:
         ready_count = sum(
             isinstance(state, dict)
@@ -388,6 +400,9 @@ def _on_game_equipment_display_loaded(self, token, result):
     self._saved_equipment_states = dict(saved_states)
     self._saved_equipment_cache_valid = True
     self.equip_mode_status.hide()
+    if not scored_states and self._game_loadout_message != previous_message:
+        # 空列表也可能由「暂无装备」变为「当前来源不支持」。
+        self._equip_rendered_states = None
     _publish_equipment_states(self, scored_states)
 
 
@@ -413,7 +428,22 @@ def _on_game_equipment_display_error(self, token, error):
             widget.setEnabled(False)
 
 
-def _refresh_equip(self, *, restore_role_name=None):
+def _read_identity(window):
+    context = getattr(window, "app_context", None)
+    state = getattr(getattr(window, "_inventory_sync_service", None), "state", None)
+    return (getattr(getattr(context, "account", None), "active_account_id", None),
+            getattr(context, "generation", None), getattr(window, "_equipment_mode", "saved"),
+            getattr(window, "_equip_load_token", None), getattr(window, "_inventory_sync_state_token", None),
+            getattr(state, "last_snapshot_id", None))
+
+
+def equipment_read_pending(window):
+    """只供当前侧栏重复点击使用。写入、换号及同步失效均更换令牌。"""
+    return getattr(window, "_equip_pending_read", None) == _read_identity(window)
+
+
+def _refresh_equip(self, *, restore_role_name=None, profile_sync=False):
+    self._equip_sync_pending = None
     _ui_text = resolve_text_catalog(getattr(self, 'text_catalog', None)).render
     button = getattr(self, 'equip_practice_share_btn', None)
     if button is not None:
@@ -431,11 +461,11 @@ def _refresh_equip(self, *, restore_role_name=None):
     self._equip_render_token = object()
     self._equip_lazy_entries = []
     self._equip_render_queue = []
-    # 同模式读取保留已验证投影；写操作与模式切换使其失效，并撤销旧按钮交互。
+    # 同模式同步只保留旧控件，不复用失效数据；写回和模式切换仍按原路径刷新。
     retain_view = (
         getattr(self, "_equip_rendered_mode", None)
         == getattr(self, "_equipment_mode", "saved")
-        and getattr(self, "_saved_equipment_cache_valid", False)
+        and (profile_sync or getattr(self, "_saved_equipment_cache_valid", False))
     )
     if not retain_view:
         _clear_equip_content(self)
@@ -481,17 +511,30 @@ def _refresh_equip(self, *, restore_role_name=None):
             # 正式窗口的 close_page_tasks 会发现此 owner，等真实 IO 结束再销毁父窗口。
             lane = PageTaskLane(self)
             self._equip_read_lane = lane
-        context = getattr(self, "app_context", None)
-        identity = (getattr(getattr(context, "account", None), "active_account_id", str(database_path)),
-                    getattr(context, "generation", None), "game" if game_mode else "saved", token)
+        identity = self._equip_pending_read = _read_identity(self)
+        self._equip_profile_read = token if profile_sync else None
         if game_mode:
             apply = partial(_on_game_equipment_display_loaded, self, token)
             failed = partial(_on_game_equipment_display_error, self, token)
         else:
             apply = partial(_on_sqlite_equipment_display_loaded, self, token)
             failed = partial(_on_sqlite_equipment_display_error, self, token)
-        # 单个运行读与一个最新请求；目标冻结路径参数，不反向持有 QWidget。
-        lane.submit(PageRequest(key=identity, read=target, apply=apply, failed=failed))
+
+        # 结果回调可能进入模态事件循环，返回后再次核对令牌，避免解禁新请求。
+        def deliver(callback, value):
+            if self._equip_load_token is not token:
+                return
+            self._equip_pending_read = None
+            callback(value)
+            if self._equip_load_token is token:
+                self._equip_profile_read = None
+                if callback is apply and self._saved_equipment_cache_valid:
+                    for action in getattr(self, "_equip_sync_disabled", ()):
+                        action.setEnabled(True)
+                    self._equip_sync_disabled = ()
+
+        lane.submit(PageRequest(key=identity, read=target, apply=partial(deliver, apply),
+                                failed=partial(deliver, failed)))
         return
     if getattr(self, "_equipment_mode", "saved") == "game":
         try:

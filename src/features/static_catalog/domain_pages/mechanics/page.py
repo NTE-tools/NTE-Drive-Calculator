@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.features.static_catalog.display_text import catalog_caption
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from collections.abc import Callable
 from pathlib import Path
@@ -161,7 +163,7 @@ class CombatMechanicsCatalogPage(QWidget):
         self.family_group.setExclusive(True)
         self.family_buttons: dict[str, QPushButton] = {}
         for family in self._service.families:
-            button = QPushButton(f"{family.glyph}  {family.title}", family_host)
+            button = QPushButton(joined("  ", (family.glyph, catalog_caption(self.text_catalog, family.title, "mechanics"))), family_host)
             button.setObjectName("mechanicsFamilyButton")
             button.setProperty("familyKey", family.key)
             button.setCheckable(True)
@@ -188,7 +190,7 @@ class CombatMechanicsCatalogPage(QWidget):
         self.family_combo.setObjectName("mechanicsFamilyCombo")
         self.family_combo.setFixedHeight(38)
         for family in self._service.families:
-            self.family_combo.addItem(f"{family.glyph}  {family.title}", family.key)
+            self.family_combo.addItem(joined("  ", (family.glyph, catalog_caption(self.text_catalog, family.title, "mechanics"))), family.key)
         self.family_combo.currentIndexChanged.connect(self._select_combo_family)
         self.family_combo.hide()
         deck.addWidget(self.family_combo)
@@ -311,7 +313,7 @@ class CombatMechanicsCatalogPage(QWidget):
         _clear_layout(self.detail_layout)
         self.detail_layout.addWidget(self._detail_hero(detail))
         if detail.card_kind == "effect":
-            panel = MechanicsEffectPanel(detail, self.open_link, self.detail_host)
+            panel = MechanicsEffectPanel(detail, self.open_link, self.detail_host, text_catalog=self.text_catalog)
         else:
             panel = MechanicsFormulaPanel(detail, self.open_link, self.detail_host, text_catalog=getattr(self, 'text_catalog', None))
         self.detail_layout.addWidget(panel)
@@ -329,7 +331,7 @@ class CombatMechanicsCatalogPage(QWidget):
         layout.setSpacing(7)
         top = QHBoxLayout()
         family = FAMILY_BY_KEY[detail.family_key]
-        eyebrow = plain_label(f"{family.glyph}  {family.title}", hero)
+        eyebrow = plain_label(joined("  ", (family.glyph, catalog_caption(self.text_catalog, family.title, "mechanics"))), hero)
         eyebrow.setStyleSheet(themed_style(
             f"color:{family.accent};font-size:11px;font-weight:900;letter-spacing:1px;"
         ))
@@ -338,13 +340,13 @@ class CombatMechanicsCatalogPage(QWidget):
             top.addWidget(status_pill(detail.status, hero, text_catalog=getattr(self, 'text_catalog', None)))
         top.addStretch(1)
         layout.addLayout(top)
-        title = plain_label(detail.title, hero)
+        title = plain_label(catalog_caption(self.text_catalog, detail.title, "mechanics"), hero)
         title.setWordWrap(True)
         title.setStyleSheet(themed_style(
             "color:#f0f6fc;font-size:23px;font-weight:900;"
         ))
         layout.addWidget(title)
-        subtitle = plain_label(detail.subtitle, hero)
+        subtitle = plain_label(catalog_caption(self.text_catalog, detail.subtitle, "mechanics"), hero)
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet(themed_style(
             "color:#c9d1d9;font-size:13px;font-weight:650;"

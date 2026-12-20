@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
@@ -350,7 +351,7 @@ class BattleMarginalPage(QWidget):
             self._editors.append(None)
             self._editor_character_ids.append(character_id)
             self.editor_stack.addWidget(QWidget())
-            self.character_combo.addItem(name, character_id)
+            self.character_combo.addItem(role_title(self.text_catalog, name, character_id), character_id)
         if selected_character_id is not None:
             selected_index = self.character_combo.findData(selected_character_id)
             if selected_index >= 0:
@@ -593,7 +594,7 @@ class BattleMarginalPage(QWidget):
         if not 0 <= index < len(self._details):
             return None
         scope = self._details[index].get("analysis_detail_scope")
-        return str(scope) if scope in {"first", "second"} else None
+        return str(scope) if scope in {"first", "middle", "second"} else None
 
     def equipment_editable(self) -> bool:
         return self._equipment_editable
@@ -641,14 +642,14 @@ class BattleMarginalPage(QWidget):
         parts = [
             character_level_summary(self._details[index], profile),
             localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.marginal.page.refresh_change_summary.f08c19bf8', '{awakening_count}觉', awakening_count=f'{awakening_count}'),
-            "好感10" if profile.get("likeability_level_10_enabled") else "未启用好感10",
+            ui_enum_text(self.text_catalog, "好感10" if profile.get("likeability_level_10_enabled") else "未启用好感10"),
             fork_level_summary(self._details[index], profile),
-            "技能 " + ("/".join(str(value) for value in skill_levels) or "未配置"),
+            self.text_catalog.render("battle.marginal.skills", levels="/".join(map(str, skill_levels)) or ui_enum_text(self.text_catalog, "未配置")),
             localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.marginal.page.refresh_change_summary.f022c219a', '空幕{core_count}/驱动{drive_count}', core_count=f'{core_count}', drive_count=f'{drive_count}'),
         ]
         summary = " · ".join(parts)
         if self._draft_dirty:
-            summary += " · 配置已变化，待重算"
+            summary += ui_enum_text(self.text_catalog, " · 配置已变化，待重算")
         self.change_summary.setText(summary)
         self.change_summary.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.refresh_change_summary.change_summary_4') + summary))
     def _ensure_editor(self, index: int) -> OfficialRoleProfileEditor:

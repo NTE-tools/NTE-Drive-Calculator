@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
 )
-from PySide6.QtCore import Qt, Signal, QPoint
+from PySide6.QtCore import QEvent, Qt, Signal, QPoint
 from PySide6.QtGui import QIcon
 from src.observability import OperationContext, log_event
 from src.utils.logger import (
@@ -97,13 +97,14 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
                 rebuild=lambda _account: self.equipment_persistence_controller.rebuild(), start=lambda: None),
         )
         self._language_settings = runtime.language_settings
-        self.text_catalog = self._language_settings.startup().catalog
+        from src.ui.common.live_language import LiveCatalog
+        self.text_catalog = LiveCatalog(self._language_settings.startup().catalog)
         from src.app.theme import install_dialog_defaults
         install_dialog_defaults(QApplication.instance(), catalog=self.text_catalog)
-        # 冻结目录后打开显示边界投影；中文目录为空操作，业务判断与数据仍用原文。
+        # 首屏即登记展示来源；后续只更新译文，不重建窗口和账号。
         from src.ui.common.display_projection import set_display_catalog
         from src.integrations.static_catalog.game_names import official_game_names
-        set_display_catalog(self.text_catalog, excluded=(
+        set_display_catalog(self.text_catalog.current, excluded=(
             frozenset() if self.text_catalog.locale == "zh-CN"
             else official_game_names(self.app_context.paths.static_database_path)))
         from src.ui.role_suit_matching.controller import RoleSuitMatchingController
@@ -139,8 +140,8 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         self.setWindowFlags(Qt.FramelessWindowHint)
         self.setAttribute(Qt.WA_TranslucentBackground, False)
         self._drag_pos: Optional[QPoint] = None
-        self._drag_edges: tuple[bool, bool, bool, bool] = (False,) * 4
-        self._resize_margin = 8
+        from src.ui.main_window.frameless_resize import FramelessEdgeResizeController
+        self._frameless_resize = FramelessEdgeResizeController(self, margin=6)
         self.move(
             screen_geo.x() + (screen_geo.width() - initial_w) // 2,
             screen_geo.y() + (screen_geo.height() - initial_h) // 2,
@@ -364,6 +365,10 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
             on_help=self._show_group_chat_notice,
             text_catalog=getattr(self, 'text_catalog', None),
         )
+        from src.integrations.preferences.update_credentials_store import UpdateCredentialsStore
+        self._update_credentials_store = UpdateCredentialsStore(
+            self.app_context.paths.config_dir / "update_credentials.json"
+        )
         self.calc_update_controller = CalcUpdateController(
             identity_provider=lambda: (self.app_context.account.active_account_id, self.app_context.generation),
             load_settings=lambda: self.app_context.account_settings.load("update"),
@@ -371,6 +376,7 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
             style_sheet=self._current_style_sheet, show_group=self._show_group_chat_notice,
             show_netdisk=self._show_netdisk_download_dialog, request_close=self.close, parent=self,
             update_channel=runtime.distribution.update_channel,
+            credential_store=self._update_credentials_store,
             text_catalog=getattr(self, 'text_catalog', None),
         )
         # rebuild 早于账号变更通知；回调直接读取新上下文，不借旧账号 settings 缓存。
@@ -401,6 +407,10 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         from src.ui.composition.quick_wheel_composition import build_quick_wheel
         self.quick_wheel_controller = build_quick_wheel(self)
         self._build_ui()
+        from src.ui.main_window.window_state import WindowStateController
+        self._window_state = WindowStateController(self, runtime.theme_settings.store)
+        if hasattr(self, "sponsor_plan_button"):
+            self.calc_update_controller.bind_sponsor_banner(self.sponsor_plan_button.set_beta_available)
         from src.ui.controllers.dashboard_controller import initialize_dashboard
         initialize_dashboard(self)
         from src.app.page_tasks import start_ui_latency_monitor
@@ -419,6 +429,8 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         self.onboarding_guide.maybe_show()
         self.work_mode_controller.start_upgrade_guidance()
         self.calc_update_controller.startup()
+        from src.features.settings.updates.notice_overlay import NoticeController
+        self.notice_controller = NoticeController(self)
 
     def _load_static_catalog_inventory(self):
         """Freeze the current account projection for the equipment archive."""
@@ -436,67 +448,6 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         )
 
     # ── Frameless
-    def _on_edge(self, pos):
-        w, h = self.width(), self.height()
-        m = self._resize_margin
-        return (pos.x() < m, pos.y() < m, pos.x() > w - m, pos.y() > h - m)
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._drag_pos = e.globalPosition().toPoint()
-            self._drag_edges = self._on_edge(e.position().toPoint())
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e):
-        drag_edges = getattr(self, "_drag_edges", (False,) * 4)
-        left_button_held = bool(e.buttons() & Qt.LeftButton)
-        if not left_button_held:
-            self._drag_pos = None
-            self._drag_edges = (False,) * 4
-            drag_edges = self._drag_edges
-        if self._drag_pos is not None and left_button_held and any(drag_edges):
-            d = e.globalPosition().toPoint() - self._drag_pos
-            g = self.geometry()
-            L, T, R, B = drag_edges
-            if L:
-                g.setLeft(g.left() + d.x())
-            if T:
-                g.setTop(g.top() + d.y())
-            if R:
-                g.setRight(g.right() + d.x())
-            if B:
-                g.setBottom(g.bottom() + d.y())
-            self.setGeometry(
-                g.normalized()
-                if g.width() >= self.minimumWidth() and g.height() >= self.minimumHeight()
-                else self.geometry()
-            )
-            self._drag_pos = e.globalPosition().toPoint()
-        elif not any(drag_edges):
-            pos = e.position().toPoint()
-            E = self._on_edge(pos)
-            if E[0] and E[1]:
-                self.setCursor(Qt.SizeFDiagCursor)
-            elif E[2] and E[3]:
-                self.setCursor(Qt.SizeFDiagCursor)
-            elif E[0] and E[3]:
-                self.setCursor(Qt.SizeBDiagCursor)
-            elif E[1] and E[2]:
-                self.setCursor(Qt.SizeBDiagCursor)
-            elif E[0] or E[2]:
-                self.setCursor(Qt.SizeHorCursor)
-            elif E[1] or E[3]:
-                self.setCursor(Qt.SizeVerCursor)
-            else:
-                self.setCursor(Qt.ArrowCursor)
-        super().mouseMoveEvent(e)
-
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._drag_pos = None
-            self._drag_edges = (False,) * 4
-        super().mouseReleaseEvent(e)
-
     def request_window_close(self):
         self.tray_controller.request_window_close()
 
@@ -504,19 +455,17 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
         self.tray_controller.restore()
 
     def _tb_press(self, e):
-        if e.button() == Qt.LeftButton:
+        if e.button() == Qt.LeftButton and not self.isMaximized():
             self._drag_pos = e.globalPosition().toPoint()
-            self._drag_edges = (False,) * 4
 
     def _tb_move(self, e):
-        if self._drag_pos is not None and bool(e.buttons() & Qt.LeftButton):
+        if self._drag_pos is not None and bool(e.buttons() & Qt.LeftButton) and not self.isMaximized():
             self.move(self.pos() + e.globalPosition().toPoint() - self._drag_pos)
             self._drag_pos = e.globalPosition().toPoint()
 
     def _tb_release(self, e):
         if e.button() == Qt.LeftButton:
             self._drag_pos = None
-            self._drag_edges = (False,) * 4
 
     def _tb_dbl(self, e):
         if e.button() == Qt.LeftButton:
@@ -524,6 +473,16 @@ class MainWindow(MainWindowLifecycleMixin, MainWindowThemeMixin, MainWindowNavig
 
     def _toggle_max(self):
         self.showNormal() if self.isMaximized() else self.showMaximized()
+        max_btn = getattr(self, "_max_window_button", None)
+        if max_btn is not None:
+            max_btn.update()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            max_btn = getattr(self, "_max_window_button", None)
+            if max_btn is not None:
+                max_btn.update()
 
     # ── Build
 

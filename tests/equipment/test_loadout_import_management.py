@@ -48,6 +48,7 @@ class StaticFixture:
 def game(tmp_path):
     path = tmp_path / "game.sqlite3"
     native = inventory_snapshot()
+    native["params"]["native_snapshot"] = {"provider": "fixture"}
     item = native["params"]["items"][0]
     native["params"]["items"] = []
     for character, serial in ((1003, 11), (1004, 12)):

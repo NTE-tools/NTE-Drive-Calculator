@@ -153,6 +153,22 @@ class BattlePartialQuantificationBuffUiTests(unittest.TestCase):
 
         self.assertEqual("+0.00%", panel.table.item(0, 8).text())
 
+    def test_snapshot_presence_does_not_invent_a_benefit(self) -> None:
+        table = QTableWidget(0, 10)
+        self.addCleanup(table.close)
+        result = _result(status="unavailable")
+        result.affected_hits = 0
+        result.observed_recipients = (SimpleNamespace(character_id=1002, character_name="队友", hits=3),)
+        panel = BattleBuffEvidencePanel()
+        self.addCleanup(panel.close)
+        panel.render(_analysis(result))
+        self.assertIn("队友（3 击）", panel.table.item(0, 9).toolTip())
+        render_buff_benefit_results(table, (result,), source_character_id=1001)
+        self.assertEqual(1, table.rowCount())
+        self.assertEqual("队友（3 击）", table.item(0, 2).text())
+        self.assertEqual("仅观测", table.item(0, 3).text())
+        self.assertEqual("—", table.item(0, 6).text())
+
     def test_source_without_covered_hits_keeps_an_explicit_empty_row(self) -> None:
         table = QTableWidget(0, 10)
         self.addCleanup(table.close)

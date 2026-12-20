@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-from src.domain.localization.catalog import localized_text
-from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
-from src.ui.common.enum_text import ui_enum_text
+from src.ui.common.game_display import game_hint, joined
+from src.ui.common.gear_text import display_stat, gear_text, item_caption
+from src.ui.common.text_catalog import resolve_text_catalog
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -71,22 +71,27 @@ class WarehouseResultCard(QWidget):
         ).strip()
         if replacement_callback is not None:
             self.setCursor(QCursor(Qt.PointingHandCursor))
-        tooltip = (
-            "点击卡片替换装备" if replacement_callback is not None else ""
-        )
+        parts = []
+        if replacement_callback is not None and not ratio_only:
+            parts.append(self.text_catalog.render("ui.inventory.init.tooltip_text"))
         if owner_name:
-            tooltip += (
-                ("\n" if tooltip else "")
-                + localized_text(text_catalog, 'auto.features.inventory.warehouse.display.result_card.init.f60a509c4', '当前装配方案持有者：{owner_name}', owner_name=f'{owner_name}')
-            )
-        weighted = [f"{s['label']}：{s['weight']:g}" for s in [*(self.item_view.get('main_stats') or ()),
-                    *(self.item_view.get('sub_stats') or ())] if 'weight' in s]
+            if parts:
+                parts.append("\n")
+            parts.append(self.text_catalog.render(
+                "auto.features.inventory.warehouse.display.result_card.init.f60a509c4",
+                owner_name=gear_text(self.text_catalog, owner_name, "character")))
+        weighted = [gear_text(self.text_catalog, stat["label"], suffix=f"：{stat['weight']:g}")
+                    for group in ("main_stats", "sub_stats")
+                    for stat in self.item_view.get(group) or () if "weight" in stat]
         if weighted:
-            tooltip += '\n冻结词条权重（灰、绿、蓝、金、橙递增）：\n' + '\n'.join(weighted)
-        if self.item_view.get('main_stats_at_max_level'):
-            tooltip += localized_text(text_catalog, 'auto.features.inventory.warehouse.display.result_card.init.f8e7032d2', '\n实际等级 {value}；主属性按满级预览', value=f"{self.item_view.get('level', 0)}")
-        if tooltip:
-            self.setToolTip(plain_tooltip(ui_enum_text(getattr(self, 'text_catalog', None), tooltip)))
+            parts.append(self.text_catalog.render("auto.features.inventory.warehouse.display.result_card.init.t296199df"))
+            parts.append(joined("\n", weighted))
+        if self.item_view.get("main_stats_at_max_level"):
+            parts.append(self.text_catalog.render(
+                "auto.features.inventory.warehouse.display.result_card.init.f8e7032d2",
+                value=str(self.item_view.get("level", 0))))
+        if parts:
+            self.setToolTip(game_hint(joined("", parts)))
 
     def set_selected(self, selected: bool) -> None:
         selected = bool(selected)
@@ -206,7 +211,7 @@ def paint_warehouse_result_card(painter, bounds, item, *, score=None, grade="", 
     WarehouseCardDelegate._text(
         painter,
         QRect(left + 52, top + 2, width - 52 - header_reserved, 20),
-        str(item.get("display_name") or item.get("item_name") or ""),
+        item_caption(text_catalog, item),
         theme_color("#f0f6fc"),
         name_size,
         bold=True,
@@ -250,7 +255,7 @@ def paint_warehouse_result_card(painter, bounds, item, *, score=None, grade="", 
             WarehouseCardDelegate._stat_row(
                 painter,
                 QRect(left, content_top + number * (18 if ratio_only else 20), width, 18),
-                stat,
+                display_stat(text_catalog, stat),
                 main=bool(stat.get("main")),
             )
 

@@ -1,12 +1,10 @@
 # 由单一应用所有者持有原生 Core，租约隔离战报并保护同步与退出边界。
 from __future__ import annotations
-
 from threading import Event, RLock
 from contextlib import contextmanager
 from concurrent.futures import CancelledError
 from time import monotonic
 from typing import Any, Callable
-
 from src.integrations.native_core.nte_core import NteCoreClient
 from src.integrations.native_core.nte_core_protocol import NteCoreError, NteCoreRpcError, NteCoreTimeoutError, NteCoreProtocolError, hud_receipt_matches
 from src.integrations.native_core.snapshots.native_inventory_snapshot import NativeSnapshotPending, read_native_projection
@@ -25,7 +23,6 @@ from src.integrations.native_core.native_transport_diagnostics import (
     RuntimeCostLog, SnapshotReadLog, archive_failed, archive_unavailable,
 )
 
-
 SNAPSHOT_DOMAINS = ("character", "inventory", "team", "environment")
 NATIVE_REFRESH_TIMEOUT_SECONDS = 65.0
 NATIVE_BATTLE_HANDOFF_TIMEOUT_SECONDS = 10.0
@@ -39,13 +36,12 @@ class NativeGameSession(NativeHandoff):
         diagnostics_enabled: Callable[[], bool] | None = None,
         game_pid: Callable[[], int | None] | None = None,
     ) -> None:
-        self._factory, self._guard = factory, guard
-        self._context_key = context_key
+        self._factory, self._guard, self._context_key = factory, guard, context_key
         self._game_pid, self._target_pid = game_pid, None
         self._yielding = False
         self._diagnostics_enabled = diagnostics_enabled
         self._diagnostics_applied = None
-        self._hud_applied = None
+        self._visibility_request = self._hud_applied = self._plugins_paused = None
         self._quick_wheel_active = False
         self._quick_wheel_client = None
         self._performance_active = False
@@ -315,6 +311,8 @@ class NativeGameSession(NativeHandoff):
                 failure_stage = active_stage
                 failure_code = (error.domain_code or error.message if isinstance(error, NteCoreRpcError)
                                 else type(error).__name__)
+                if domain == "inventory" and failure_code == "NATIVE_MAPPING_UNSUPPORTED":
+                    baseline.discard(domain)
                 if failure_code not in {"NATIVE_MAPPING_UNSUPPORTED", "NATIVE_SNAPSHOT_INCOMPLETE",
                                         "NATIVE_CAPABILITY_MISSING", "not_ready", "source_changed",
                                         "snapshot_not_found", "disabled", "control_timeout"}:
@@ -445,19 +443,17 @@ class NativeGameSession(NativeHandoff):
                 except Exception:
                     self._failed = True
 
-    def configure_hud(self, options: dict[str, bool], *, connect: bool) -> dict:
-        """共享唯一采集连接；关闭 HUD 不建立新连接。"""
+    def configure_hud(self, options: dict[str, bool], *, connect: bool, sync_off: bool = False) -> dict:
+        """首次全关只使用已有连接，主动同步仍须授权；撤权收尾不重连。"""
         enabled = bool(options.get('cooldown') or options.get('enemy_bars'))
-        enable_epoch = self._hud_enable_epoch
-        context = self._current_context()
-
+        active_request = enabled or connect or sync_off
+        enable_epoch, context = self._hud_enable_epoch, self._current_context()
         def check_enable():
-            if not enabled:
+            if not active_request:
                 return  # 撤权后的关闭仍由原会话收尾，不要求新的启用权限。
             self._guard("native_load")
             if (self._closing or self._close_requested.is_set() or self._permanently_closed.is_set()
-                    or enable_epoch is not self._hud_enable_epoch
-                    or context != self._current_context()):
+                    or enable_epoch is not self._hud_enable_epoch or context != self._current_context()):
                 raise NteCoreError('原生会话已停止或账号已改变，未启用 HUD。')
 
         with self._lock:
@@ -471,7 +467,7 @@ class NativeGameSession(NativeHandoff):
             if client is None or not client.is_running:
                 return {}
             check_enable()
-            if enabled and (self._failed or self._connected_context != context):
+            if active_request and (self._failed or self._connected_context != context):
                 raise NteCoreError('HUD 所属原生连接已改变，未派发旧启用请求。')
             capabilities = (client.hello_result or {}).get("capabilities", ())
             if "native_hud_v1" not in capabilities:
@@ -479,14 +475,23 @@ class NativeGameSession(NativeHandoff):
                     raise RuntimeError("当前组件不支持插件开关，请更新配套 Core 和 DLL 后重启游戏。")
                 return {}
             cached = self._hud_applied
-            if cached is not None and cached[0] is client and cached[1] == options:
-                result = cached[2]
-                # 共享 V6 的控制方可在原连接中变化，旧回执不能证明仍由 Calc 控制。
-                if "controller" not in result and all(hud_receipt_matches(options, result).values()) and (
-                        result["installed"] or result["rejected"] or not enabled):
+            # 只有插件服务主动同步可首次写入全关；普通收尾不能接管其他连接。
+            if not active_request and (cached is None or cached[0] is not client):
+                return {}
+            if cached and cached[0] is client and all(hud_receipt_matches(options, cached[2]).values()):
+                _, previous, result = cached
+                # 仅首次全关可复用同连接的 Calc 回执，显式切换仍核对当前控制方。
+                if sync_off and previous == options and result.get("controller") == "calc" and not result["rejected"]:
                     return result
+                if "controller" not in result:
+                    if not enabled and not (previous["cooldown"] or previous["enemy_bars"]):
+                        return result
+                    if previous == options and (result["installed"] or result["rejected"] or not enabled):
+                        return result
+            if enabled:
+                self._hud_applied = (client, dict(options), {})  # 超时仍可能已启用，保留收尾依据。
             result = client.call("native.hud.configure", options, timeout=2.0)
-            self._hud_applied = (client, dict(options), result)
+            self._hud_applied = (client, dict(options), result) if active_request else None
             return result
 
     def close(self) -> None:
@@ -497,6 +502,8 @@ class NativeGameSession(NativeHandoff):
                 self.configure_hud({key: False for key in ("cooldown", "enemy_bars", "ready_cue", "hp", "unbalance")}, connect=False)
             except NteCoreError:
                 pass  # Provider also disables HUD when this connection closes.
+            self._release_switches()
+            self._release_visibility()
             self._disable_snapshots()
             if self._lease is None:
                 self._finish_close()
@@ -511,9 +518,9 @@ class NativeGameSession(NativeHandoff):
         self._close_requested.set()
 
     def _detach_client(self):
-        self._hud_applied = None
-        self._quick_wheel_active = False
-        self._quick_wheel_client = None
+        self._visibility_request = self._hud_applied = self._plugins_paused = None
+        self._discovery_client = self._catalog_client = None
+        self._quick_wheel_active, self._quick_wheel_client = False, None
         self._performance_active = False
         self._performance_owner = None
         self._performance_trace_active = False

@@ -1,4 +1,5 @@
 # 以冻结装备身份驱动虚拟仓库卡片，勾选只表示采用本次建议。
+from src.ui.common.gear_text import gear_text
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import resolve_text_catalog
@@ -44,8 +45,9 @@ def recommendation_item_view(row, weights=None, *, text_catalog=None):
 class RecommendationCardModel(QAbstractListModel):
     checked_changed = Signal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, text_catalog=None):
         super().__init__(parent)
+        self.text_catalog = resolve_text_catalog(text_catalog)
         self.rows, self.views, self.bases, self.targets, self.checked, self.visible_uids = {}, {}, {}, {}, set(), []
 
     def set_visible(self, uids):
@@ -69,11 +71,15 @@ class RecommendationCardModel(QAbstractListModel):
             ratio = review_ratio(row)
             rate = '未评估' if ratio is None else f'{ratio:.1%}'
             view = self.views[uid]
-            return (localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.warehouse.display.recommendation_cards.data.f2fad306b', '{value} · {value_2}\n最佳适配：{value_3} · {value_4} · {rate}\n', value=f"{view['display_name']}", value_2=f"{DECISION_NAMES[row['decision']]}", value_3=f"{best_role(row) or ui_enum_text(getattr(self, 'text_catalog', None), '未确认')}", value_4=f"{row.get('best_current_grade') or ui_enum_text(getattr(self, 'text_catalog', None), '未评估')}", rate=f'{rate}')
+            table = "equipment_suit" if row.get("kind") == "tape" else "equipment_item"
+            title = gear_text(self.text_catalog, view["display_name"], table)
+            owner = gear_text(self.text_catalog, best_role(row), "character")
+            decision = ui_enum_text(self.text_catalog, DECISION_NAMES)[row["decision"]]
+            return (localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.warehouse.display.recommendation_cards.data.f2fad306b', '{value} · {value_2}\n最佳适配：{value_3} · {value_4} · {rate}\n', value=str(title), value_2=str(decision), value_3=f"{owner or ui_enum_text(getattr(self, 'text_catalog', None), '未确认')}", value_4=f"{row.get('best_current_grade') or ui_enum_text(getattr(self, 'text_catalog', None), '未评估')}", rate=f'{rate}')
                     + (localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.warehouse.display.recommendation_cards.data.f6c8e7ebc', '实际等级 {value}；主属性按满级展示\n', value=f"{view['level']}") if view.get('main_stats_at_max_level') else '')
-                    + '\n'.join(f"{s['label']} {s['value']}" + (localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.warehouse.display.recommendation_cards.data.f91818961', '（权重 {value}）', value=f"{s['weight']:g}") if 'weight' in s else '')
+                    + '\n'.join(f"{gear_text(self.text_catalog, s['label'])} {s['value']}" + (localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.warehouse.display.recommendation_cards.data.f91818961', '（权重 {value}）', value=f"{s['weight']:g}") if 'weight' in s else '')
                                 for s in [*view['main_stats'], *view['sub_stats']])
-                    + '\n' + self.bases[uid])
+                    + '\n' + ui_enum_text(self.text_catalog, self.bases[uid]))
         return None
 
     def flags(self, index):
@@ -105,6 +111,11 @@ class RecommendationCardDelegate(QStyledItemDelegate):
         return QRect(rect.left() + 12, rect.top() + 3, 90, 25)
 
     def sizeHint(self, option, index):
+        widget = getattr(option, "widget", None)
+        if isinstance(widget, QListView):
+            grid = widget.gridSize()
+            if grid.isValid() and grid.width() > 0:
+                return QSize(grid.width(), self.CARD_HEIGHT)
         return QSize(280, self.CARD_HEIGHT)
 
     def paint(self, painter, option, index):
@@ -114,7 +125,7 @@ class RecommendationCardDelegate(QStyledItemDelegate):
         paint_warehouse_result_card(painter, option.rect.adjusted(0, 26, 0, 0), model.views[uid],
             grade=row.get('best_current_grade') or '', ratio_only=True, score_ratio=review_ratio(row),
             selected=bool(option.state & QStyle.State_Selected),
-            footer_note=' · '.join(filter(None, [DECISION_NAMES[row['decision']], model.bases[uid]])),
+            footer_note=' · '.join(filter(None, [ui_enum_text(self.text_catalog, DECISION_NAMES)[row['decision']], ui_enum_text(self.text_catalog, model.bases[uid])])),
             device_pixel_ratio=option.widget.devicePixelRatioF() if option.widget else 1.0, text_catalog=getattr(self, 'text_catalog', None))
         check = QStyleOptionButton()
         check.rect = self.check_rect(option.rect)
@@ -158,11 +169,10 @@ class RecommendationGrid(WarehouseGridView):
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setAccessibleName(resolve_text_catalog(text_catalog).render('ui.inventory.init.self_2'))
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        width = max(1, self.viewport().width() - 16)
-        columns = max(1, width // 280)
-        self.setGridSize(QSize(width // columns, RecommendationCardDelegate.CARD_HEIGHT))
+    def _grid_cell_size(self, viewport_width: int) -> QSize:
+        usable = max(1, viewport_width - 2)
+        columns = max(1, usable // 280)
+        return QSize(max(1, usable // columns), RecommendationCardDelegate.CARD_HEIGHT)
 
     def keyPressEvent(self, event):
         index = self.currentIndex()

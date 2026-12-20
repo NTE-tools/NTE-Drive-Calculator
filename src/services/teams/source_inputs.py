@@ -45,7 +45,8 @@ def freeze_team_sources(dao, static_dao, teams, *, checkpoint=lambda: None, sour
                         for row in plan.get("assignments") or ()
                         if not is_virtual_equipment_assignment(normalized_equipment_assignment(row)))
     game_ids = {key for team in teams if configs[team.team_id].mode == SourceMode.GAME for key in team.character_ids}
-    game = (GameLoadoutProjectionService(dao, static_dao).project_current(character_ids=game_ids, checkpoint=checkpoint)
+    game = (GameLoadoutProjectionService(dao, static_dao).project_current(
+            character_ids=game_ids, checkpoint=checkpoint, text_catalog=text_catalog)
             if any(config.mode == SourceMode.GAME for config in configs.values()) else None)
     game_roles = {role.character_id: role for role in game.roles} if game else {}
     snapshots = {None: (None, [])}
@@ -57,13 +58,16 @@ def freeze_team_sources(dao, static_dao, teams, *, checkpoint=lambda: None, sour
         snapshots[source] = dao.inventory_snapshot_summary(source), inventory
     result = []
     custom = {row["character_id"]: row["name_zh"] for row in dao.list_custom_characters()}
+    characters = {}
     for team in teams:
         config = configs[team.team_id]
         members = []
         sources = {}
         for character_id in team.character_ids:
             checkpoint()
-            character = static_dao.get_character(character_id) or {}
+            if character_id not in characters:
+                characters[character_id] = static_dao.get_character(character_id) or {}
+            character = characters[character_id]
             name = character.get("name_zh") or custom.get(character_id) or localized_text(text_catalog, 'auto.services.teams.source_inputs.freeze_team_sources.f84645dad', '角色 {character_id}', character_id=f'{character_id}')
             issues, items, slot_id, plan_id, snapshot_id = [], (), None, None, None
             if config.mode == SourceMode.GAME:

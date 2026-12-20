@@ -1,6 +1,7 @@
 # 展示已物化的机制公式与效果详情，消费 Service 投影但不实现公式或查询数据库。
 from __future__ import annotations
 
+from src.features.static_catalog.display_text import catalog_caption
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from collections.abc import Callable
 
@@ -33,7 +34,7 @@ class MechanicsFormulaPanel(QWidget):
 
         root.addWidget(self._flow_card(detail, text_catalog=text_catalog))
         if detail.notice:
-            notice = plain_label(detail.notice, self)
+            notice = plain_label(catalog_caption(text_catalog, detail.notice, "mechanics"), self)
             notice.setObjectName("mechanicsFormulaNotice")
             notice.setWordWrap(True)
             notice.setStyleSheet(themed_style(
@@ -44,7 +45,7 @@ class MechanicsFormulaPanel(QWidget):
             root.addWidget(notice)
         for section in detail.sections:
             accent = "#d2a8ff" if section.title == "完整公式" else "#30363d"
-            root.addWidget(FieldCard(section.title, section.fields, accent=accent, parent=self))
+            root.addWidget(FieldCard(section.title, section.fields, text_catalog=text_catalog, accent=accent, parent=self))
         del open_link
         root.addStretch(1)
 
@@ -91,6 +92,7 @@ class MechanicsEffectPanel(QWidget):
         detail: MechanicsDetail,
         open_link: Callable[[CatalogLink], None],
         parent: QWidget | None = None,
+        *, text_catalog=None,
     ) -> None:
         super().__init__(parent)
         self.detail = detail
@@ -99,7 +101,7 @@ class MechanicsEffectPanel(QWidget):
         root.setSpacing(10)
 
         if detail.notice:
-            notice = plain_label(detail.notice, self)
+            notice = plain_label(catalog_caption(text_catalog, detail.notice, "mechanics"), self)
             notice.setObjectName("mechanicsPlayerNotice")
             notice.setWordWrap(True)
             notice.setStyleSheet(themed_style(
@@ -110,6 +112,6 @@ class MechanicsEffectPanel(QWidget):
             root.addWidget(notice)
 
         for section in detail.sections:
-            root.addWidget(FieldCard(section.title, section.fields, parent=self))
+            root.addWidget(FieldCard(section.title, section.fields, text_catalog=text_catalog, parent=self))
         del open_link
         root.addStretch(1)

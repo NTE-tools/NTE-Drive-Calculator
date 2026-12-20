@@ -24,7 +24,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.domain.localization.catalog import parameter_names  # noqa: E402
+from src.domain.localization.catalog import RETIRED_KEYS, parameter_names  # noqa: E402
 
 ZH = PROJECT_ROOT / "assets/locales/zh-CN.json"
 DEFAULT_OUTPUT = PROJECT_ROOT / "build/i18n/key_context.csv"
@@ -46,7 +46,7 @@ def _index_sources() -> dict[str, set[str]]:
 
 
 def export(output: Path) -> int:
-    messages = json.loads(ZH.read_text(encoding="utf-8"))["messages"]
+    messages = json.loads(ZH.read_text(encoding="utf-8"))["ui"]["messages"]
     literals = _index_sources()
     output.parent.mkdir(parents=True, exist_ok=True)
     rows = 0
@@ -54,6 +54,8 @@ def export(output: Path) -> int:
         writer = csv.writer(stream)
         writer.writerow(["key", "zh_CN", "parameters", "usage", "files"])
         for key, text in sorted(messages.items()):
+            if key in RETIRED_KEYS:
+                continue
             params = ",".join(sorted(parameter_names(text)))
             if key in literals:
                 usage, files = "key", literals[key]
@@ -71,7 +73,17 @@ def export(output: Path) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--candidates", type=Path, help="另存尚未登记的前端中文候选，不自动写回目录")
     args = parser.parse_args(argv)
+    if args.candidates:
+        from tools.quality.check_ui_text_coverage import scan_project
+
+        pending = {path: hits for path, hits in scan_project().items()
+                   if path.startswith(("src/ui/", "src/features/", "src/app/"))
+                   and "/identification/" not in path and "/ocr/" not in path}
+        args.candidates.parent.mkdir(parents=True, exist_ok=True)
+        args.candidates.write_text(json.dumps(pending, ensure_ascii=False, indent=2), encoding="utf8")
+        print("pending", sum(map(len, pending.values())))
     rows = export(args.output)
     sys.stdout.reconfigure(encoding="utf-8")
     print(f"rows={rows} output={args.output}")

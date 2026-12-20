@@ -25,7 +25,43 @@ def invalid_json(line, error, *, executable_sha256, exit_code, core_pid=None):
               executable_sha256=executable_sha256, exit_code=exit_code, core_pid=core_pid)
 
 
+_FLOW = (
+    "frames", "incoming", "sequenced", "supported", "bunch_packets", "streams", "observed",
+    "raw_start", "stream_start", "active_packets", "snapshots", "sent", "send_failed",
+    "catalog_size", "raw_names", "stream_names",
+)
+_PARSE = (
+    "catalog_hits", "base", "marker", "level", "owner", "flags", "main_count", "main_attr",
+    "main_value", "sub_count", "sub_attr", "sub_value", "trailer", "accepted",
+)
+
+
+def _inventory_diagnostic(line, executable_sha256, core_pid):
+    # 两组计数分别低于日志字段上限；不转发原始行、标识、装备名或未知字段。
+    if len(line) > 1536:
+        return
+    try:
+        data = json.loads(line.removeprefix("nte_inventory_v1 "))
+    except (ValueError, RecursionError):
+        return
+    if not isinstance(data, dict) or data.get("stage") not in (
+        "start", "progress", "stop", "queued", "queue_failed",
+    ):
+        return
+    counts = data.get("counts")
+    if not isinstance(counts, dict) or set(counts) != set(_FLOW + _PARSE):
+        return
+    if any(type(n) is not int or not 0 <= n < 2**64 for n in counts.values()):
+        return
+    log_event("INFO", "inventory_sync.packet_stages", "Packet inventory counters",
+              OperationContext.create("inventory_sync"), stage=data["stage"],
+              core_pid=core_pid, executable_sha256=executable_sha256,
+              flow={k: counts[k] for k in _FLOW}, parsing={k: counts[k] for k in _PARSE})
+
+
 def output_diagnostic(line, *, executable_sha256=None, core_pid=None):
+    if line.startswith("nte_inventory_v1 "):
+        return _inventory_diagnostic(line, executable_sha256, core_pid)
     prefix = "nte_core_output "
     if not line.startswith(prefix) or len(line) > 1024:
         return

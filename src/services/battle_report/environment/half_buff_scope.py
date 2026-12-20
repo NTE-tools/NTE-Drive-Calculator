@@ -11,7 +11,7 @@ from typing import Any
 from src.domain.battle_report.buffs.models import BattleInferredBuffInterval
 
 
-_KNOWN_HALVES = ("upper", "lower")
+_KNOWN_HALVES = ("upper", "middle", "lower")
 
 
 class BattleHalfBuffScopeService:

@@ -18,7 +18,7 @@ class PriorityRoleButton(QPushButton):
         body.setSpacing(5)
         avatar.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         body.addWidget(avatar)
-        name = QLabel(role, self)
+        name = QLabel(selector.role_caption(role), self)
         name.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         name.setStyleSheet("background:transparent;border:none;padding:0;font-weight:700;font-size:13px")
         body.addWidget(name, 1)

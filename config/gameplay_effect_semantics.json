@@ -560,6 +560,74 @@
       "owner_character_id": 1091,
       "damage_name_en": "恶灵左直拳！",
       "damage_name_ja": "恶灵左直拳！"
+    },
+    "GE_Player_Nitsa_Passive1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "妮夏·闪将前台追加伤害"
+    },
+    "GE_Player_Nitsa_Passive1_1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "妮夏·闪将追加伤害"
+    },
+    "GE_Player_Exe_CloneAtk_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "数字残像"
+    },
+    "GE_Player_Exe_UltraSkill1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "极轨终结：失配拓扑"
+    },
+    "GE_Player_Exe_UltraSkill2_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "极轨终结：失配拓扑"
+    },
+    "GE_Player_Nitsa_Skill1_1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "诱发恐惧"
+    },
+    "GE_Player_Nitsa_Skill1_2_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "诱发恐惧"
+    },
+    "GE_Player_Nitsa_Skill1_3_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "诱发恐惧"
+    },
+    "GE_Player_Nitsa_Skill1_4_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "诱发恐惧"
+    },
+    "GE_Player_Nitsa_SuperSkill_End_1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "将军"
+    },
+    "GE_Player_Nitsa_SuperSkill_End_2_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "将军"
+    },
+    "GE_Player_Nitsa_SuperSkill_End_3_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "将军"
+    },
+    "GE_Player_Nitsa_SuperSkill_End_4_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "将军"
+    },
+    "GE_Player_Nitsa_UltraSkill_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "极轨终结：心渊的囚兽"
+    },
+    "GE_Player_Nitsa_UltraSkill_Damage1": {
+      "show_parent_ability": false,
+      "damage_name_zh": "极轨终结：心渊的囚兽"
+    },
+    "GE_Player_Nitsa_PerfectEvadeAttack_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "极限反击：弃兵"
+    },
+    "GE_Player_Nitsa_Blur_1_Damage": {
+      "show_parent_ability": false,
+      "damage_name_zh": "心灵的破绽"
     }
   }
 }

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.features.static_catalog.display_text import catalog_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from pathlib import Path
@@ -172,18 +174,18 @@ class FeastEncounterView(QWidget):
             resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_stage.heading', period_label=f'{setup.period_label}', challenge_ordinal=f'{setup.challenge_ordinal}')
         )
         self.subtitle.setText(
-            f"{setup.title} · {setup.boss_name} · {setup.schedule_label}"
+            joined(" · ", (catalog_caption(self.text_catalog, setup.title), catalog_caption(self.text_catalog, setup.boss_name), setup.schedule_label))
         )
         self.target_combo.clear()
         if len(setup.targets) > 1:
             self.target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_stage.target_combo'), None)
         for ordinal, target in enumerate(setup.targets, 1):
-            self.target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_stage.target_combo_2', ordinal=f'{ordinal}', display_name=f'{target.display_name}'), target)
+            self.target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_stage.target_combo_2', ordinal=f'{ordinal}', display_name=catalog_caption(self.text_catalog, target.display_name)), target)
         self.target_combo.setVisible(len(setup.targets) > 1)
         self.difficulty_combo.clear()
         for difficulty in setup.difficulties:
             self.difficulty_combo.addItem(
-                difficulty.display_name + (f" · Lv.{difficulty.monster_level}" if difficulty.monster_level is not None else ""),
+                joined("", (catalog_caption(self.text_catalog, difficulty.display_name), f" · Lv.{difficulty.monster_level}" if difficulty.monster_level is not None else "")),
                 difficulty.difficulty_id,
             )
         default_index = self.difficulty_combo.findData(setup.default_difficulty_id)
@@ -197,12 +199,12 @@ class FeastEncounterView(QWidget):
             combo = NoWheelComboBox(self.options_host)
             combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_stage.combo'), "")
             for option in group.options:
-                combo.addItem(option.display_name, option.option_id)
-                combo.setItemData(combo.count() - 1, option.display_name, Qt.ItemDataRole.ToolTipRole)
+                combo.addItem(catalog_caption(self.text_catalog, option.display_name), option.option_id)
+                combo.setItemData(combo.count() - 1, catalog_caption(self.text_catalog, option.display_name), Qt.ItemDataRole.ToolTipRole)
             combo.currentIndexChanged.connect(self._refresh_detail)
             self._option_combos.append(combo)
             self._selector_widgets.append(
-                self._selector(group.display_name, combo)
+                self._selector(catalog_caption(self.text_catalog, group.display_name), combo)
             )
         self._layout_options(force=True)
         has_options = bool(setup.option_groups)
@@ -213,7 +215,7 @@ class FeastEncounterView(QWidget):
         self.blessing_combo.clear()
         self.blessing_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.feast_stage_changed.combo'), "")
         for blessing in blessings:
-            self.blessing_combo.addItem(blessing.title, blessing.key)
+            self.blessing_combo.addItem(catalog_caption(self.text_catalog, blessing.title), blessing.key)
         self.blessing_combo.setCurrentIndex(0)
         self.blessing_toggle.setChecked(False)
         self._toggle_blessing(False)
@@ -262,7 +264,9 @@ class FeastEncounterView(QWidget):
         effect = value.display_value or "效果说明暂未提供"
         description = detail.sections[0].note.strip()
         self.blessing_summary.setText(
-            " · ".join(part for part in (f"{label}：{effect}", description) if part)
+            joined(" · ", filter(None, (joined("：", (catalog_caption(self.text_catalog, label),
+                                                    catalog_caption(self.text_catalog, effect))),
+                                           catalog_caption(self.text_catalog, description))))
         )
 
     def _refresh_detail(self) -> None:
@@ -303,7 +307,7 @@ class FeastEncounterView(QWidget):
             context=MonsterContext(
                 play="争锋赏宴",
                 scene=(
-                    localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.feast_view.refresh_detail.fe1e25e4e', '{period_label} · 挑战 {challenge_ordinal} · {title}', period_label=f'{self._setup.period_label}', challenge_ordinal=f'{self._setup.challenge_ordinal}', title=f'{self._setup.title}')
+                    localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.feast_view.refresh_detail.fe1e25e4e', '{period_label} · 挑战 {challenge_ordinal} · {title}', period_label=f'{self._setup.period_label}', challenge_ordinal=f'{self._setup.challenge_ordinal}', title=catalog_caption(self.text_catalog, self._setup.title))
                 ),
                 level=self.difficulty_combo.currentText(),
             ),
@@ -319,7 +323,8 @@ class FeastEncounterView(QWidget):
         try:
             self.difficulty_combo.clear()
             for difficulty in choices:
-                label = difficulty.display_name + (f" · Lv.{difficulty.monster_level}" if difficulty.monster_level is not None else "")
+                label = joined("", (catalog_caption(self.text_catalog, difficulty.display_name),
+                                    f" · Lv.{difficulty.monster_level}" if difficulty.monster_level is not None else ""))
                 self.difficulty_combo.addItem(label, difficulty.difficulty_id)
             self.difficulty_combo.setCurrentIndex(max(0, self.difficulty_combo.findData(current)))
         finally:

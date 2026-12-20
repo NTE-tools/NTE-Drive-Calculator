@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import display_cell, field_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from dataclasses import dataclass
@@ -253,15 +254,14 @@ class BattleMarginalCharacterPanel(QFrame):
         self.table.setRowCount(2)
         self.table.setColumnCount(len(properties) + 1)
         self.table.setHorizontalHeaderLabels((resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.participant.self'), *tuple(
-            localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.marginal.character_panel.render.f8da6c8d4', '{label}（本系）', label=f'{row.label}')
-            if row.property_id == current_element_property else row.label
+            localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.marginal.character_panel.render.f8da6c8d4', '{label}（本系）', label=field_caption(self.text_catalog, row.label, 'equipment_attribute'))
+            if row.property_id == current_element_property else field_caption(self.text_catalog, row.label, 'equipment_attribute')
             for row in properties
         )))
         self.table.setColumnWidth(0, 100)
         for row_index, label in enumerate(("静态面板", "动态面板")):
-            item = QTableWidgetItem(label)
-            item.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(row_index, 0, item)
+            display_cell(self.table, row_index, 0, field_caption(self.text_catalog, label))
+            self.table.item(row_index, 0).setTextAlignment(Qt.AlignCenter)
         for column, row in enumerate(properties, start=1):
             static_value = static.get(row.property_id, 0.0)
             if row.property_id in _DERIVED_PROPERTIES and row.property_id not in static:

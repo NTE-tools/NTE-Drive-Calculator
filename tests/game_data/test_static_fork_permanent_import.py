@@ -366,6 +366,73 @@ class StaticForkPermanentImportTests(unittest.TestCase):
             "ambiguous", probe.fork_permanent_property_audit[0]["status"]
         )
 
+    def test_three_unconditional_nitsa_panel_properties_resolve_without_ambiguity(self) -> None:
+        connection = _connection()
+        self.addCleanup(connection.close)
+        _add_fork(
+            connection,
+            fork_id="fork_nitsa",
+            property_id="CritBase",
+            parameter_id="buff_Nitsa_CritBase",
+            values=(0.10, 0.125),
+            calculation_suffix="CritBase",
+        )
+        for refinement, value in enumerate((0.16, 0.20), start=1):
+            connection.execute(
+                "INSERT INTO fork_star_parameter VALUES (?, ?, 1, ?)",
+                ("star_fork_nitsa", refinement, "buff_Nitsa_Psychically"),
+            )
+            connection.execute(
+                "INSERT INTO fork_refinement_parameter_value VALUES (?, ?, ?, ?)",
+                ("buff_Nitsa_Psychically", refinement, value, 100 + refinement),
+            )
+            connection.execute(
+                "INSERT INTO fork_star_parameter VALUES (?, ?, 2, ?)",
+                ("star_fork_nitsa", refinement, "buff_Nitsa_Psyche"),
+            )
+            connection.execute(
+                "INSERT INTO fork_refinement_parameter_value VALUES (?, ?, ?, ?)",
+                ("buff_Nitsa_Psyche", refinement, value, 200 + refinement),
+            )
+            connection.execute(
+                "INSERT INTO fork_star_parameter VALUES (?, ?, 3, ?)",
+                ("star_fork_nitsa", refinement, "buff_Nitsa_StackCritDmg"),
+            )
+            connection.execute(
+                "INSERT INTO fork_refinement_parameter_value VALUES (?, ?, ?, ?)",
+                ("buff_Nitsa_StackCritDmg", refinement, value, 300 + refinement),
+            )
+        connection.execute(
+            """INSERT INTO buff_modifier(
+                   asset_path, ordinal, property_id, modifier_operation,
+                   calculation_asset_path
+               ) VALUES (
+                   'buff:fork_nitsa', 1, 'DamageUpPsychicallyBase',
+                   'EGameplayModOp::Additive', '/Game/Calculation/fork_nitsa/Psychically'
+               ), (
+                   'buff:fork_nitsa', 2, 'DamageUpPsycheBase',
+                   'EGameplayModOp::Additive', '/Game/Calculation/fork_nitsa/Psyche'
+               )"""
+        )
+
+        probe = _ForkPermanentImportProbe(connection)
+        probe._import_fork_permanent_properties()
+        self.assertEqual(
+            [
+                (1, "CritBase", 0.10),
+                (1, "DamageUpPsycheBase", 0.16),
+                (1, "DamageUpPsychicallyBase", 0.16),
+                (2, "CritBase", 0.125),
+                (2, "DamageUpPsycheBase", 0.20),
+                (2, "DamageUpPsychicallyBase", 0.20),
+            ],
+            connection.execute(
+                "SELECT refinement_level, property_id, property_value "
+                "FROM fork_permanent_property ORDER BY refinement_level, property_id"
+            ).fetchall(),
+        )
+        self.assertEqual("resolved_permanent", probe.fork_permanent_property_audit[0]["status"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -13,6 +13,7 @@ from src.optimizer.plan_diff import build_plan_diff
 from src.services.allocation.results.comparison_scoring import (
     freeze_comparison_scorers,
     persist_comparison_diff,
+    verify_result_batches,
 )
 from src.services.equipment.loadouts.saved_state_loadout_bridge import resolve_character_id_for_allocation_role
 from src.services.equipment.loadouts.weighted_loadout_comparison_service import (
@@ -60,6 +61,7 @@ def freeze_legacy_slot_comparisons(database_path, static_path, request, engine, 
 
 def refresh_legacy_slot_comparisons(comparisons, plans):
     result = {}
+    pending = []
     for name, rows in comparisons.items():
         updated = []
         for row in rows:
@@ -69,10 +71,13 @@ def refresh_legacy_slot_comparisons(comparisons, plans):
                                    {name: plans.get(name, {})})[name]
             old_by_uid = {item["uid"]: item for item in row.old_items}
             diff[DIFF_REMOVED] = [dict(old_by_uid[item["uid"]]) for item in diff[DIFF_REMOVED]]
-            if row.scorer is not None:
-                diff[DIFF_ADDED] = [row.scorer.verify_result_score(item) for item in diff[DIFF_ADDED]]
+            # 仍按 UID 重建变动。仅同一冻结槽位已核过且明细完全相同的换上件免复核；
+            # 缺分或口径冲突时旧明细已移除分数，不能用它替代当前求解结果。
+            if row.scorer is not None and diff[DIFF_ADDED] != row.diff.get(DIFF_ADDED):
+                pending.append((row.scorer, diff[DIFF_ADDED]))
             updated.append(replace(row, diff={**row.diff, **diff}))
         result[name] = tuple(updated)
+    verify_result_batches(pending)
     return result
 
 
@@ -81,6 +86,10 @@ def single_slot_comparison_diffs(comparisons):
 
 
 def selected_legacy_comparison_diffs(comparisons, plans, targets):
-    refreshed = refresh_legacy_slot_comparisons(comparisons, plans)
+    selected = {
+        name: tuple(row for row in comparisons.get(name, ()) if row.slot_id == slot_id)
+        for name, (_, slot_id) in targets.items() if slot_id is not None
+    }
+    refreshed = refresh_legacy_slot_comparisons(selected, plans)
     return {name: select_frozen_comparison(refreshed.get(name, ()), slot_id)
             for name, (_character_id, slot_id) in targets.items()}

@@ -15,7 +15,7 @@ from src.integrations.components.inspection import (
     _read_signed_target, matches_native_predecessor_projection, toolkit_directory_clear, toolkit_directory_issue,
 )
 from src.integrations.components.shared_catalog_discovery import (
-    SHARED_CATALOG_NAME, SharedProxyUpdate, prepare_shared_proxy_update,
+    SHARED_CATALOG_NAME, SharedProxyUpdate, UnverifiedSharedBuild, prepare_shared_proxy_update,
 )
 from src.integrations.components.native_files import (
     NativeComponentExistingSetUnverified, NativeComponentFilesDeployment, deploy_native_component_files,
@@ -41,11 +41,17 @@ class NativeLoaderWorkspaceInspection:
     workspace_path: Path
     managed_files: dict[str, str]
     issues: tuple[str, ...]
+    loader_missing: bool = False
+    shared_unverified: bool = False
+
+    @property
+    def readiness(self) -> bool | None:
+        return None if self.shared_unverified else self.files_compatible
 
     @property
     def files_compatible(self) -> bool:
         # 专用目录字节匹配不等于连接、能力或业务快照已就绪。
-        return not self.issues
+        return not self.issues and not self.loader_missing and not self.shared_unverified
 
 
 def _catalog_exists(path: Path) -> bool:
@@ -79,9 +85,15 @@ def inspect_native_loader_workspace(
     bundle_inspection: NativePluginBundleInspection | None = None,
 ) -> NativeLoaderWorkspaceInspection:
     root, directory = Path(application_root).resolve(), Path(workspace_path).resolve()
-    bundle = bundle_inspection or inspect_native_plugin_bundle(root)
+    bundle = (
+        bundle_inspection
+        if bundle_inspection is not None and getattr(bundle_inspection, "loader_checked", True)
+        else inspect_native_plugin_bundle(root, text_catalog=text_catalog, include_loader=True)
+    )
     if not bundle.ready:
         return NativeLoaderWorkspaceInspection(directory, {}, tuple(bundle.issues))
+    if not bundle.loader_ready:
+        return NativeLoaderWorkspaceInspection(directory, {}, tuple(bundle.loader_issues), loader_missing=True)
     if bundle.layout == SPLIT_PLUGIN_LAYOUT:
         try:
             if TOOLKIT_ROLE in bundle.roles or _catalog_exists(directory / SHARED_CATALOG_NAME):
@@ -92,6 +104,9 @@ def inspect_native_loader_workspace(
                 return NativeLoaderWorkspaceInspection(directory, _managed_shared_files(shared), issues)
             if _bundled_overlay_exists(root, bundle):
                 return NativeLoaderWorkspaceInspection(directory, {}, (_workspace_mismatch(text_catalog, "d3d12.dll / plugins" if TOOLKIT_ROLE in bundle.roles else SHARED_CATALOG_NAME),))
+        except UnverifiedSharedBuild:
+            issue = _workspace_mismatch(text_catalog, "d3d12.dll / plugins")
+            return NativeLoaderWorkspaceInspection(directory, {}, (issue,), shared_unverified=True)
         except (OSError, ValueError):
             if TOOLKIT_ROLE in bundle.roles and directory.is_dir() and not toolkit_directory_clear(directory):
                 return NativeLoaderWorkspaceInspection(directory, {}, (toolkit_directory_issue(text_catalog),))

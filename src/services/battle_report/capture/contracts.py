@@ -48,6 +48,7 @@ class BattleCoreClient(Protocol):
         *,
         battle_record_id: str | None = None,
         subtract_time_stop: bool = True,
+        live: bool = False,
     ) -> Mapping[str, Any] | None: ...
 
     def get_battle_axis(

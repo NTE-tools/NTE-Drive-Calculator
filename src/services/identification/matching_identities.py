@@ -5,7 +5,7 @@ from src.services.identification.matching_settings import normalize_matching_set
 from src.storage.sqlite.static_game_data_dao import StaticGameDataDao
 
 
-def project_matching_settings(roles_db, settings, static_database_path=None):
+def project_matching_settings(roles_db, settings, static_database_path=None, *, reuse_connection=None):
     settings = normalize_matching_settings(settings)
     known = {str(row["character_id"]) for row in roles_db.values()
              if type(row.get("character_id")) is int and row["character_id"] > 0}
@@ -13,7 +13,7 @@ def project_matching_settings(roles_db, settings, static_database_path=None):
     missing = set().union(*(set(settings[field]) for field in fields)) - known
     aliases = {}
     if missing and static_database_path is not None:
-        with StaticGameDataDao(static_database_path) as dao:
+        with StaticGameDataDao(static_database_path, reuse_connection=reuse_connection) as dao:
             candidates = {}
             for key in known:
                 logical = dao.get_logical_character_key(int(key))

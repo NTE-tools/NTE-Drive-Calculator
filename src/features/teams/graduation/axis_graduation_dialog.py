@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (
     QFormLayout, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from src.ui.common.game_display import joined
+from src.ui.common.live_language import remember
 from src.features.teams.compact_details import CompactReadOnlyText, CurrentContentTabs, InitialContentFit, reveal_expanded_details
 from src.domain.teams.report_matching import ReportRange
 from src.features.teams.graduation.axis_graduation_presentation import target_description
@@ -108,7 +110,9 @@ class TeamAxisGraduationDialog(ExplicitActionDialog):
         self.evaluation_budget.setAccessibleName(self.text('teams.graduation.budget_count_accessible'))
         self.millis_budget.setRange(1, 600000)
         self.millis_budget.setValue(15000)
-        self.millis_budget.setSuffix(self.text('teams.graduation.milliseconds'))
+        unit = self.text('teams.graduation.milliseconds')
+        self.millis_budget.setSuffix(unit)
+        remember(self.millis_budget, "setSuffix", (unit,))
         self.millis_budget.setAccessibleName(self.text('teams.graduation.budget_time_accessible'))
         budget.addRow(self.text('teams.graduation.budget_count'), self.evaluation_budget)
         budget.addRow(self.text('teams.graduation.budget_time'), self.millis_budget)
@@ -386,7 +390,7 @@ class TeamAxisGraduationDialog(ExplicitActionDialog):
         if self._draft_target is not None:
             payload = self._draft_target.to_payload()
             self.target.set_target(payload, target_description(payload, catalog=self.text_catalog))
-        self.scope.setText(self.text('teams.graduation.axis_prefix') + (self._axis.label if self._axis else self.text('teams.graduation.axis_empty')))
+        self.scope.setText(joined('', (self.text('teams.graduation.axis_prefix'), self._axis.label if self._axis else self.text('teams.graduation.axis_empty'))))
         if self._axis is not None and self._draft_target is not None:
             self.owner.set_selection(AxisGraduationSelection(self.team, self._axis, self._draft_target, self._draft_rules))
             self.headline.setText(self.text('teams.graduation.draft_ready'))

@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from copy import deepcopy
 
+from src.domain.official_role.likeability import likeability_unavailable
+
 
 def freeze_direct_projection_inputs(request, details, source_inventory, *, geometry_cells=None, checkpoint=None):
     """只按已冻结身份挑选原始行，不求值、不补写主词条或合并属性。"""
@@ -46,17 +48,23 @@ def freeze_direct_projection_inputs(request, details, source_inventory, *, geome
             )})
             forks[-1]["upgrade_levels"] = deepcopy([row for row in fork.get("upgrade_levels") or ()
                                                     if row.get("level") == profile.get("fork_level")])
+        likeability_bonus = detail.get("likeability_bonus") or {}
+        likeability_missing = likeability_unavailable(likeability_bonus)
+        projected_profile = {key: profile.get(key) for key in (
+            "character_level", "breakthrough_stage", "fork_id", "fork_level",
+            "fork_breakthrough_stage", "fork_refinement_level", "likeability_level_10_enabled",
+        )}
+        if likeability_missing:
+            # 十级好感属性资料缺失时不参与直伤投影，确保 Rust 与 Python 暴击口径一致。
+            projected_profile["likeability_level_10_enabled"] = False
         result[role] = deepcopy({
             "character": {key: character.get(key) for key in ("character_id", "element_type")},
-            "profile": {key: profile.get(key) for key in (
-                "character_level", "breakthrough_stage", "fork_id", "fork_level",
-                "fork_breakthrough_stage", "fork_refinement_level", "likeability_level_10_enabled",
-            )},
+            "profile": projected_profile,
             "growth_rows": growth, "forks": forks,
             "shape_bonus": detail.get("shape_bonus") or {},
             "attributes": {key: {"show_percent": value.get("show_percent")} for key, value in
                            (detail.get("attributes") or {}).items()},
-            "likeability_bonus": detail.get("likeability_bonus") or {},
+            "likeability_bonus": {} if likeability_missing else likeability_bonus,
             "world_bonus": detail.get("world_bonus") or {},
             "suit_definitions": detail.get("suit_definitions") or {},
             "suit_permanent_properties": detail.get("suit_permanent_properties") or {},

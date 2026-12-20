@@ -1,4 +1,5 @@
 # 阵容匹配列表保持正式校验与取消边界，紧凑筛选、空态和就近详情只拥有展示状态。
+from src.ui.common.game_display import field_caption, joined, role_title
 from src.ui.common.tooltip_policy import bind_elided_combo_tooltip
 from PySide6.QtCore import QSize, Qt, QTimer, Signal, QSignalBlocker
 from PySide6.QtWidgets import (
@@ -9,7 +10,7 @@ from PySide6.QtWidgets import (
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.features.teams.report_matching.manual_range_controls import ManualRangeControls
 from src.features.teams.dialog_support import ExplicitActionDialog, LocalizedDisclosure
-from src.domain.teams.report_matching import MatchStatus, ReportRange, TeamReportMatch
+from src.domain.teams.report_matching import MatchStatus, ReportRange, TeamReportMatch, member_difference, member_keys, member_names
 from src.features.teams.report_matching.report_match_controller import ReportMatchController
 from src.features.teams.report_matching.report_match_presentation import candidate_label, candidate_parts, next_step, status_label
 from src.ui.common.text_catalog import TextActionButton, plain_tooltip, resolve_text_catalog, set_button_text
@@ -23,7 +24,7 @@ class TeamReportMatchDialog(ExplicitActionDialog):
         self._catalog = resolve_text_catalog(catalog)
         self._text = text = self._catalog.render
         self.setWindowTitle(text('teams.report.title', team=team.name))
-        self.service, self.team, self.names = service, team, names or {}
+        self.service, self.team, self.names = service, team, member_names(names or {})
         self.selection = None
         self._initial_range = initial_range
         self._candidates, self._results = [], {}
@@ -202,7 +203,7 @@ class TeamReportMatchDialog(ExplicitActionDialog):
                     self.manual_report.addItem(candidate_label(candidate, catalog=self._catalog), entry.battle_record_id)
                 scene = entry.environment_name or ""
                 if self.scene_filter.findData(scene) < 0:
-                    self.scene_filter.addItem(scene or self._text("teams.report.scene.unknown"), scene)
+                    self.scene_filter.addItem(field_caption(self._catalog, scene, scope="scene") or self._text("teams.report.scene.unknown"), scene)
             if offset == 0 and self._initial_range is not None:
                 scope = self._initial_range
                 self.manual_report.setCurrentIndex(self.manual_report.findData(scope.record_id))
@@ -251,12 +252,14 @@ class TeamReportMatchDialog(ExplicitActionDialog):
         unknown = len(self._results) - confirmed
         self.counts_changed.emit((matched if confirmed else None, len(self._results)))
         amount = self._text('teams.report.count.matched', count=matched) if confirmed else self._text('teams.report.count.unknown')
-        self.status.setText(self._text('teams.report.count', total=len(self._results), matched=amount, unknown=unknown)
-                            + self._warning)
+        self.status.setText(joined("", (
+            self._text("teams.report.count", total=len(self._results), matched=amount, unknown=unknown),
+            self._warning,
+        )))
         restored = None
         for result in sorted(self._results.values(), key=lambda row: row.status != MatchStatus.MATCHED):
             mode, scene = self.status_filter.currentData(), self.scene_filter.currentData()
-            related = bool(set(result.candidate.entry.character_ids) & set(self.team.character_ids))
+            related = bool(member_keys(result.candidate.entry.character_ids) & member_keys(self.team.character_ids))
             visible = (mode == 'all' or mode == 'matched' and result.status == MatchStatus.MATCHED
                        or mode == 'related' and result.status != MatchStatus.MATCHED and related
                        or mode == 'unknown' and result.status in {MatchStatus.PENDING, MatchStatus.INSUFFICIENT}
@@ -264,14 +267,18 @@ class TeamReportMatchDialog(ExplicitActionDialog):
                        or mode == 'error' and result.status in {MatchStatus.ERROR, MatchStatus.UNAVAILABLE})
             if not visible or scene is not None and scene != (result.candidate.entry.environment_name or ''):
                 continue
-            scope, shown_scene, saved = candidate_parts(result.candidate, self._text)
+            scope, shown_scene, saved = candidate_parts(result.candidate, self._text, catalog=self._catalog)
             label = status_label(result.status, self._text)
             item = QTreeWidgetItem([scope, shown_scene, saved, label])
+            item.display_sources = (scope, shown_scene, saved, label)
             item.setData(0, Qt.UserRole, result.candidate.range)
+            item.tip_source = joined("\n", tuple(filter(None, (
+                candidate_label(result.candidate, catalog=self._catalog), label,
+                field_caption(self._catalog, result.reason) if result.reason else "",
+                self._text("teams.report.related_hint") if mode == "related" else "",
+            ))))
             for column in range(4):
-                item.setToolTip(column, plain_tooltip(candidate_label(result.candidate, catalog=self._catalog)
-                    + '\n' + label + ('\n' + result.reason if result.reason else '')
-                    + ('\n' + self._text('teams.report.related_hint') if mode == 'related' else '')))
+                item.setToolTip(column, plain_tooltip(item.tip_source))
             self.list.addTopLevelItem(item)
             if result.candidate.range == key:
                 restored = item
@@ -293,6 +300,22 @@ class TeamReportMatchDialog(ExplicitActionDialog):
         self.more_button.setEnabled(self._next_offset is not None and not self._controller.is_running())
         self._selection_changed()
 
+    def _refresh_display_language(self, catalog):
+        # 只更新现有树节点，不重新匹配、重建筛选或触发选中事件。
+        from src.ui.common.live_language import Rendered
+
+        def shown(v):
+            return v.translated(catalog) if isinstance(v, Rendered) else v
+
+        with QSignalBlocker(self.list):
+            self.list.setHeaderLabels([catalog.render("teams.report.column." + key)
+                                       for key in ("range", "scene", "time", "status")])
+            for i in range(self.list.topLevelItemCount()):
+                item = self.list.topLevelItem(i)
+                for column, source in enumerate(item.display_sources):
+                    item.setText(column, shown(source))
+                    item.setToolTip(column, plain_tooltip(shown(item.tip_source)))
+
     def _selection_changed(self):
         item = self.list.currentItem()
         result = self._results.get(item.data(0, Qt.UserRole)) if item else None
@@ -300,16 +323,19 @@ class TeamReportMatchDialog(ExplicitActionDialog):
         self.buttons.button(QDialogButtonBox.Ok).setEnabled(
             result is not None and result.status == MatchStatus.MATCHED and not choosing)
         if result:
-            missing = set(self.team.character_ids) - set(result.report_character_ids)
-            extra = set(result.report_character_ids) - set(self.team.character_ids)
-            names = lambda ids: '、'.join(self.names.get(key, self._text('teams.report.role', id=key))
-                                          for key in sorted(ids)) or self._text('teams.report.members.none')
+            missing, extra = member_difference(self.team.character_ids, result.report_character_ids)
+            def names(ids):
+                return joined("、", (role_title(self._catalog, self.names[key], key)
+                                    if key in self.names else self._text("teams.report.role", id=key)
+                                    for key in sorted(ids))) or self._text("teams.report.members.none")
+
+            label = status_label(result.status, self._text)
             lines = [candidate_label(result.candidate, catalog=self._catalog),
-                     status_label(result.status, self._text) + (' · ' + result.reason if result.reason else '')]
+                     joined(" · ", (label, field_caption(self._catalog, result.reason))) if result.reason else label]
             if missing or extra:
                 lines.append(self._text('teams.report.members', missing=names(missing), extra=names(extra)))
             lines.append(next_step(result.status, self._text))
-            self.details.setText('\n'.join(lines))
+            self.details.setText(joined('\n', lines))
         else:
             self.details.setText(self._text('teams.report.details_empty'))
 
@@ -330,8 +356,9 @@ class TeamReportMatchDialog(ExplicitActionDialog):
         entry = next((item.entry for item in self._candidates if item.entry.battle_record_id == record), None)
         self.manual_scope.clear()
         if entry:
-            for label, key, enabled in ((self._text("teams.report.scope.all"), "all", not entry.has_first_half and not entry.has_second_half),
+            for label, key, enabled in ((self._text("teams.report.scope.all"), "all", not entry.has_first_half and not entry.has_middle_half and not entry.has_second_half),
                                         (self._text("teams.report.scope.first"), "first", entry.has_first_half),
+                                        *(((self._text("teams.report.scope.middle"), "middle", True),) if entry.has_middle_half else ()),
                                         (self._text("teams.report.scope.second"), "second", entry.has_second_half),
                                         (self._text("teams.report.manual.title"), "range", True)):
                 if enabled:

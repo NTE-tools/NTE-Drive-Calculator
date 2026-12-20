@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from src.features.input_operation_entry import (
@@ -233,7 +234,7 @@ def _start_nte_core_equipment_apply(
         problems = []
         for key in ("preflight_errors", "identity_requests", "repair_errors"):
             for row in report.get(key) or ():
-                problems.append(text("assembly.status.problem", role=row.get("role_name") or text("selector.unknown_role"),
+                problems.append(text("assembly.status.problem", role=role_title(progress_dialog.text_catalog, row.get("role_name"), row.get("character_id")) or text("selector.unknown_role"),
                                      reason=str(row.get("error") or row.get("reason") or text("assembly.status.skipped"))))
         if report.get("failed_role"):
             problems.append(_equipment_failure_details(str(report.get("failure_kind") or "apply_error"), report.get("error")))
@@ -469,7 +470,7 @@ def _select_single_role_assembly_mode(
     # 确保两种装配方式的说明不会挤在窄弹窗里。
     dialog.setMinimumSize(720, 400)
     dialog.setStyleSheet("QLabel#qt_msgbox_label,QLabel#qt_msgbox_informativelabel{min-width:620px;}")
-    dialog.setText(text("assembly.method.summary", role=role_name))
+    dialog.setText(text("assembly.method.summary", role=role_title(getattr(self, "text_catalog", None), role_name)))
     dialog.setInformativeText(text("assembly.method.description"))
     fast_button = dialog.addButton(text("assembly.fast.title"), QMessageBox.ActionRole)
     automatic_button = dialog.addButton(text("assembly.auto.title"), QMessageBox.ActionRole)

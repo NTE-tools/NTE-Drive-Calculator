@@ -5,7 +5,8 @@ from __future__ import annotations
 from html import escape
 
 from src.ui.common.enum_text import ui_enum_text
-from src.ui.common.text_catalog import rich_label, plain_label, plain_tooltip, resolve_text_catalog
+from src.ui.common.live_language import Rendered
+from src.ui.common.text_catalog import add_plain_form_row, rich_label, plain_label, plain_tooltip, resolve_text_catalog
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,10 +27,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.features.settings.work_mode_card import build_work_mode_card
-from src.features.settings.language.widget import LanguageSettingsWidget
-from src.services.preferences.language_settings_service import LanguageSettingsService
 from src.features.settings.performance.card import PerformanceCard
-from src.app.constants import NETDISK_DOWNLOAD_LINKS
+from src.app.constants import MIRROR_PROJECT_URL, NETDISK_DOWNLOAD_LINKS, WUDUDEV_SPONSOR_URL
 from src.app.context import AppContext
 from src.app.theme import THEME_LABELS, themed_style
 from src.ui.common.widgets import NoWheelComboBox
@@ -185,6 +184,18 @@ def _build_capture_diagnostics_card(window):
     return card
 
 
+class _RiskNotice(Rendered):
+    # 每次切换都转义补丁内容，仅保留本地固定的强调标记。
+    def __new__(cls, catalog):
+        return super().__new__(cls, cls.translated(resolve_text_catalog(catalog)))
+
+    @staticmethod
+    def translated(catalog):
+        prefix = escape(catalog.render("ui.settings.component_risk_prefix"))
+        body = escape(catalog.render("ui.settings.component_risk_body"))
+        return f"<span style='color:#d29922'><b>{prefix}</b>{body}</span>"
+
+
 def _build_environment_card(window):
     _ui_text = resolve_text_catalog(getattr(window, 'text_catalog', None)).render
     card = window._card(_ui_text('settings.page.build_environment_card.card'))
@@ -209,10 +220,7 @@ def _build_environment_card(window):
     equipment_title = plain_label(_ui_text('settings.page.build_environment_card.equipment_title'))
     equipment_title.setStyleSheet(themed_style("font-weight:700;font-size:14px"))
     card.layout().addWidget(equipment_title)
-    equipment_description = rich_label(
-        f"<span style='color:#d29922'><b>{escape(_ui_text('ui.settings.component_risk_prefix'))}</b>"
-        f"{escape(_ui_text('ui.settings.component_risk_body'))}</span>"
-    )
+    equipment_description = rich_label(_RiskNotice(getattr(window, 'text_catalog', None)))
     equipment_description.setTextFormat(Qt.RichText)
     equipment_description.setWordWrap(True)
     equipment_description.setStyleSheet(
@@ -247,7 +255,7 @@ def _build_environment_card(window):
     loading_hint.setWordWrap(True)
     loading_hint.setStyleSheet(themed_style("color:#8b949e;font-size:12px"))
     loading_row.addWidget(loading_hint, 1)
-    form.addRow(_ui_text('settings.page.build_environment_card.form'), loading_row)
+    add_plain_form_row(form, _ui_text('settings.page.build_environment_card.form'), loading_row)
     window._equipment_plugin_game_executable_edit = QLineEdit()
     window._equipment_plugin_game_executable_edit.setPlaceholderText(
         _ui_text('settings.page.build_environment_card.equipment_plugin_game_executable_edit.placeholder')
@@ -272,7 +280,7 @@ def _build_environment_card(window):
         window._detect_equipment_plugin_game_executable
     )
     game_row.addWidget(window._equipment_plugin_detect_button)
-    form.addRow(_ui_text('settings.page.build_environment_card.form_2'), game_row)
+    add_plain_form_row(form, _ui_text('settings.page.build_environment_card.form_2'), game_row)
     card.layout().addLayout(form)
 
     window._equipment_plugin_status_label = plain_label()
@@ -298,6 +306,16 @@ def _build_environment_card(window):
         window._deactivate_equipment_plugin_loading_method
     )
     actions.addWidget(window._equipment_plugin_stop_button)
+    from src.ui.controllers.native_plugin_deployment_ui import open_mod_loader_recovery_guide
+    window._equipment_plugin_recovery_button = QPushButton(
+        _ui_text('settings.page.build_environment_card.loader_recovery_button')
+    )
+    window._equipment_plugin_recovery_button.setObjectName("btnAction")
+    window._equipment_plugin_recovery_button.setVisible(False)
+    window._equipment_plugin_recovery_button.clicked.connect(
+        lambda: open_mod_loader_recovery_guide(window)
+    )
+    actions.addWidget(window._equipment_plugin_recovery_button)
     actions.addStretch()
     card.layout().addLayout(actions)
     refresher = getattr(window, "_refresh_equipment_plugin_status", None)
@@ -306,7 +324,7 @@ def _build_environment_card(window):
     return card
 
 
-def build_tool_settings_card(window, language_settings: LanguageSettingsService | None = None):
+def build_tool_settings_card(window):
     """共用工具选项容器，语言控件与日志、主题处于同一设置卡片。"""
     _ui_text = resolve_text_catalog(getattr(window, 'text_catalog', None)).render
     log_card = window._card(_ui_text('settings.page.build_tool_settings_card.log_card'))
@@ -381,8 +399,6 @@ def build_tool_settings_card(window, language_settings: LanguageSettingsService 
     theme_row.addWidget(light_radio)
     theme_row.addStretch()
     log_card.layout().addLayout(theme_row)
-    if language_settings is not None:
-        log_card.layout().addWidget(LanguageSettingsWidget(language_settings, log_card))
     return log_card
 
 
@@ -390,10 +406,8 @@ def build_settings_page(
     window,
     app_version,
     app_context: AppContext,
-    iter_image_files,
+    screenshot_usage_provider,
     netdisk_links=None,
-    *,
-    language_settings: LanguageSettingsService | None = None,
 ):
     _ui_text = resolve_text_catalog(getattr(window, 'text_catalog', None)).render
     page = QWidget()
@@ -414,10 +428,7 @@ def build_settings_page(
     layout.setSpacing(16)
 
     mode_card = build_work_mode_card(window)
-    layout.addWidget(mode_card)
-
-    layout.addWidget(build_tool_settings_card(window, language_settings))
-
+    tool_card = build_tool_settings_card(window)
     sync_card = _build_capture_diagnostics_card(window)
     plugin_card = _build_environment_card(window)
     hotkey_card = window._card(_ui_text('settings.page.build_settings_page.hotkey_card'))
@@ -487,7 +498,6 @@ def build_settings_page(
         editor.keySequenceChanged.connect(save_hotkeys_when_complete)
 
     hotkey_card.layout().addLayout(form)
-    layout.addWidget(hotkey_card)
 
     update_card = window._card(_ui_text('settings.page.build_settings_page.update_card'))
     window._update_status = plain_label(_ui_text('settings.page.build_settings_page.update_status.state', app_version=f'{app_version}'))
@@ -498,9 +508,6 @@ def build_settings_page(
     window._check_update_btn = QPushButton(_ui_text('settings.page.build_settings_page.check_update_btn'))
     window._check_update_btn.setObjectName("btnPrimary")
     window._check_update_btn.clicked.connect(lambda: window.calc_update_controller.check(manual=True))
-    window._mirror_download_btn = QPushButton(_ui_text('settings.page.build_settings_page.mirror_download_btn'))
-    window._mirror_download_btn.setObjectName("btnPrimary")
-    window._mirror_download_btn.clicked.connect(window.calc_update_controller.start_download)
     home_btn = QPushButton(_ui_text('settings.page.build_settings_page.home_btn'))
     home_btn.clicked.connect(window._open_update_homepage)
     netdisk_btn = QPushButton(_ui_text('settings.page.build_settings_page.netdisk_btn'))
@@ -512,28 +519,62 @@ def build_settings_page(
     )
     window.calc_update_controller.configure_distribution_links(homepage_button=home_btn, netdisk_button=netdisk_btn)
     update_row.addWidget(window._check_update_btn)
-    update_row.addWidget(window._mirror_download_btn)
     update_row.addWidget(netdisk_btn)
     update_row.addWidget(home_btn)
     update_row.addStretch()
     update_card.layout().addLayout(update_row)
+
+    sponsor_row = QHBoxLayout()
+    sponsor_row.setSpacing(10)
+    sponsor_key_label = plain_label(_ui_text('settings.page.build_settings_page.sponsor_update_label'))
+    sponsor_key_label.setMinimumWidth(124)
+    window._sponsor_key_edit = QLineEdit()
+    window._sponsor_key_edit.setPlaceholderText(_ui_text('settings.page.build_settings_page.sponsor_key_edit.placeholder'))
+    window._sponsor_key_edit.setEchoMode(QLineEdit.Password)
+    window._sponsor_key_edit.setFixedWidth(360)
+    window._sponsor_key_edit.editingFinished.connect(window.calc_update_controller.save_sponsor_key)
+    window._sponsor_download_btn = QPushButton(_ui_text('settings.page.build_settings_page.start_download_btn'))
+    window._sponsor_download_btn.setObjectName("btnPrimary")
+    window._sponsor_download_btn.clicked.connect(window.calc_update_controller.start_sponsor_download)
+    window._sponsor_guide_btn = QPushButton(_ui_text('settings.page.build_settings_page.how_to_get_btn'))
+    window._sponsor_guide_btn.clicked.connect(lambda: window._open_url(WUDUDEV_SPONSOR_URL))
+    sponsor_row.addWidget(sponsor_key_label)
+    sponsor_row.addWidget(window._sponsor_key_edit)
+    sponsor_row.addWidget(window._sponsor_download_btn)
+    sponsor_row.addWidget(window._sponsor_guide_btn)
+    sponsor_row.addStretch()
+    update_card.layout().addLayout(sponsor_row)
+
     mirror_cdk_row = QHBoxLayout()
     mirror_cdk_row.setSpacing(10)
-    mirror_cdk_label = plain_label("Mirror CDK")
+    mirror_cdk_label = plain_label(_ui_text('settings.page.build_settings_page.mirror_update_label'))
+    mirror_cdk_label.setMinimumWidth(124)
     window._mirror_cdk_edit = QLineEdit()
     window._mirror_cdk_edit.setPlaceholderText(_ui_text('settings.page.build_settings_page.mirror_cdk_edit.placeholder'))
     window._mirror_cdk_edit.setEchoMode(QLineEdit.Password)
     window._mirror_cdk_edit.setFixedWidth(360)
     window._mirror_cdk_edit.editingFinished.connect(window.calc_update_controller.save_cdk)
+    window._mirror_download_btn = QPushButton(_ui_text('settings.page.build_settings_page.start_download_btn'))
+    window._mirror_download_btn.setObjectName("btnPrimary")
+    window._mirror_download_btn.clicked.connect(window.calc_update_controller.start_download)
+    window._mirror_guide_btn = QPushButton(_ui_text('settings.page.build_settings_page.how_to_get_btn'))
+    window._mirror_guide_btn.clicked.connect(lambda: window._open_url(MIRROR_PROJECT_URL))
     window.calc_update_controller.bind_view(
-        status=window._update_status, check_button=window._check_update_btn,
-        download_button=window._mirror_download_btn, cdk_editor=window._mirror_cdk_edit,
+        status=window._update_status,
+        check_button=window._check_update_btn,
+        download_button=window._mirror_download_btn,
+        cdk_editor=window._mirror_cdk_edit,
+        sponsor_download_button=window._sponsor_download_btn,
+        sponsor_key_editor=window._sponsor_key_edit,
+        mirror_guide_button=window._mirror_guide_btn,
+        sponsor_guide_button=window._sponsor_guide_btn,
     )
     mirror_cdk_row.addWidget(mirror_cdk_label)
     mirror_cdk_row.addWidget(window._mirror_cdk_edit)
+    mirror_cdk_row.addWidget(window._mirror_download_btn)
+    mirror_cdk_row.addWidget(window._mirror_guide_btn)
     mirror_cdk_row.addStretch()
     update_card.layout().addLayout(mirror_cdk_row)
-    layout.addWidget(update_card)
 
     about_card = window._card(_ui_text('settings.page.build_settings_page.about_card'))
     about_row = QHBoxLayout()
@@ -552,19 +593,27 @@ def build_settings_page(
     about_row.addWidget(group_chat_btn)
     about_row.addStretch()
     about_card.layout().addLayout(about_row)
-    layout.addWidget(about_card)
 
-    layout.addWidget(plugin_card)
     performance_card = window._card(_ui_text('settings.page.build_settings_page.performance_card'))
     performance_card.layout().addWidget(PerformanceCard(window.performance_controller, text_catalog=getattr(window, 'text_catalog', None)))
-    layout.addWidget(performance_card)
-    layout.addWidget(sync_card)
+
+    # 卡片顺序：工作模式 → 环境配置 → 软件更新 → 关于我们 → 工具设置 → 快捷键绑定 → 性能监控 → 采集排错 → 截图/快捷/致谢。
+    for card in (
+        mode_card,
+        plugin_card,
+        update_card,
+        about_card,
+        tool_card,
+        hotkey_card,
+        performance_card,
+        sync_card,
+    ):
+        layout.addWidget(card)
 
     paths = _settings_paths(app_context)
-    screenshot_dir = paths.screenshot_dir
-    screenshot_files = iter_image_files(screenshot_dir)
-    count = len(screenshot_files)
-    size_mb = sum(f.stat().st_size for f in screenshot_files) / (1024 * 1024) if screenshot_files else 0
+    usage = screenshot_usage_provider(paths.screenshot_dir, app_context.account.account_data_root)
+    count = usage.count
+    size_mb = usage.size_mb
 
     screenshot_card = window._card(_ui_text('settings.page.build_settings_page.screenshot_card'))
     window._ss_info = plain_label(_ui_text('settings.page.build_settings_page.ss_info.state', count=f'{count}', size_mb=f'{size_mb:.1f}'))

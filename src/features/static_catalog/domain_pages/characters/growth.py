@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -302,7 +304,7 @@ class CharacterGrowthView(QWidget):
                                  items=self._format_requirements(projection.additional_costs)))
         if projection.gaps:
             lines.append(self._t("static_catalog.growth.materials.gaps", "部分正式数量尚未提供，以上仅为已知汇总。"))
-        self.progression_result.setText("\n".join(lines))
+        self.progression_result.setText(joined("\n", lines))
         available = projection.status == MaterialSummaryStatus.COMPLETE
         self.progression_result.setStyleSheet(themed_style(
             "color:#3fb950;background:#0d1117;border:1px solid #3fb950;"
@@ -331,10 +333,11 @@ class CharacterGrowthView(QWidget):
             )
             for index, item in enumerate(requirements, start=1)
         )
-        return "、".join(
-            f"{term.display_name} × {item.required_quantity:,}"
+        return joined("、", (
+            joined(" × ", (game_text(self.text_catalog, "progression_item", item.item_id, term.display_name),
+                           f"{item.required_quantity:,}"))
             for item, term in zip(requirements, projections)
-        )
+        ))
 
     @staticmethod
     def _set_metric(card: QFrame, value: str) -> None:

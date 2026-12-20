@@ -40,7 +40,7 @@ class AssemblySurface(QDialog):
             self._status_page = QWidget(self)
             layout = QVBoxLayout(self._status_page)
             layout.setContentsMargins(20, 18, 20, 16)
-            self.status_view = AssemblyStatusView(self._status_page, self.text)
+            self.status_view = AssemblyStatusView(self._status_page, self.text, catalog=self.text_catalog)
             self.status_view.details_expanded.connect(self._fit_result_details)
             layout.addWidget(self.status_view, 1)
             self.status_label = self.status_view.summary

@@ -14,7 +14,8 @@ _PROPERTY_SUFFIX_ALIASES: dict[str, frozenset[str]] = {
     "chargegetefficiencybase": frozenset(("chargegetefficiency",)),
     "critbase": frozenset(("crit", "critup")),
     "critdamagebase": frozenset(("critdamage",)),
-    "damageuppsychebase": frozenset(("psycheup",)),
+    "damageuppsychebase": frozenset(("psyche", "psycheup")),
+    "damageuppsychicallybase": frozenset(("psychically",)),
     "hpmaxup": frozenset(("hpmax", "hp")),
     "magbase": frozenset(("magup",)),
     "unbalintensitybase": frozenset(("unbalintensity", "unbal")),
@@ -110,6 +111,32 @@ def _candidate(row: Mapping[str, Any]) -> ForkPermanentProperty:
     )
 
 
+# 虚线彼方的攻击曲线沿用召唤增伤旧名，必须同时核对实际修改属性、计算类和参数。
+_EXE_BINDINGS = {
+    "CritDamageBase": ("CritDamage", 0, "buff_Exe_CritDamageUp"),
+    "AtkUp": ("SummonDmgUp", 1, "buff_Exe_SummonDmgUp"),
+}
+
+
+def _matches_exe_binding(row: Mapping[str, Any]) -> bool:
+    binding = _EXE_BINDINGS.get(str(row["property_id"]))
+    if binding is None:
+        return False
+    calculation, ordinal, name = binding
+    level = row["star_level"]
+    root = "/Game/Blueprints/Abilities"
+    buff = f"{root}/Buff/Fork/Fork_Exe/Buff_Fork_Exe_Lv{level}"
+    return (
+        row.get("modifier_operation") == "EGameplayModOp::Additive"
+        and row.get("linked_asset_path") == row.get("modifier_asset_path") == buff
+        and row.get("effect_definition_id") == f"fork_star:upgradestar_pack_fork_exe:{level}"
+        and row.get("calculation_asset_path")
+        == f"{root}/Calculation/Fork/Fork_Exe/Cau_Fork_Exe_{calculation}"
+        and row.get("parameter_ordinal") == ordinal
+        and row["name_id"] == name
+    )
+
+
 def resolve_fork_permanent_properties(
     rows: Iterable[Mapping[str, Any]],
     expected_levels: Mapping[str, Iterable[int]],
@@ -130,7 +157,9 @@ def resolve_fork_permanent_properties(
         properties = sorted({str(row["property_id"]) for row in direct_rows})
         selected: list[ForkPermanentProperty] = []
         methods: set[str] = set()
-        ambiguous = False
+        ambiguous = fork_id == "fork_exe" and bool(direct_rows) and (
+            expected != (1, 2, 3, 4, 5) or set(properties) != _EXE_BINDINGS.keys()
+        )
         incomplete = False
         candidate_count = 0
         for property_id in properties:
@@ -141,7 +170,13 @@ def resolve_fork_permanent_properties(
                 row for row in property_rows
                 if is_fork_permanent_property_parameter(property_id, row["name_id"])
             ]
-            if named:
+            if fork_id == "fork_exe":
+                methods.add("exe_modifier_calculation_parameter")
+                property_rows = [row for row in property_rows if _matches_exe_binding(row)]
+                # 有修改项却没有任何匹配的计算类，不能当作单纯缺少某档精炼。
+                if not property_rows:
+                    ambiguous = True
+            elif named:
                 methods.add("property_parameter_identity")
                 property_rows = named
             elif len(properties) == 1:

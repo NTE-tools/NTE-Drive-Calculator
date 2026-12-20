@@ -161,6 +161,8 @@ class _FixtureBuilder(ProgressionImportMixin):
             "lottery_nanali", "lottery_xun", "lottery_anhunqu", "lottery_kaesi",
             "lottery_zhenhong", "lottery_yiluoyi", "lottery_canhong", "lottery_lingke",
         )
+        # 该历史样本仅含八期限定池；完整来源另由候选库测试覆盖。
+        self.limited_lottery_sources = limited_sources
         self.rows["lottery_permanent"] = {
             "Properties": {"CharacterIDs": ["1003"]}
         }
@@ -350,6 +352,25 @@ class StaticGameProgressionCatalogTest(unittest.TestCase):
                 "INSERT INTO clone_activity_difficulty VALUES (?,?,?,?,?,?,?,?)",
                 (clone_id, 0, ordinal + 1, 10, 20, drop_id, None, None),
             )
+
+    def test_equipment_drop_uses_formal_name_without_replacing_item_catalog(self):
+        self.builder.rows["equipment"] = {
+            "CoreA": self.builder._item("核心甲", "core_a"),
+            "MatA": self.builder._item("错误来源", "shadow"),
+        }
+        source = self._source("equipment", "CoreA")
+        self.builder.rows["drop_sequences"]["droplist_MatA_0"]["ItemID"] = "CoreA"
+        self.builder._import_progression_catalog()
+        self.assertEqual(("核心甲", source), self.connection.execute(
+            "SELECT name_zh,source_row_id FROM progression_item WHERE item_id='CoreA'"
+        ).fetchone())
+        self.assertEqual(("complete", 6), self.connection.execute(
+            "SELECT status,quantity FROM clone_drop_projection JOIN clone_drop_projection_item "
+            "USING(drop_id) WHERE drop_id='drop_exact' AND item_id='CoreA'"
+        ).fetchone())
+        self.assertNotIn(("错误来源",), self.connection.execute(
+            "SELECT name_zh FROM progression_item WHERE item_id='MatA'"
+        ).fetchall())
 
     def test_release_annotation_preserves_provenance_and_official_date_priority(self) -> None:
         self.builder._import_progression_catalog()

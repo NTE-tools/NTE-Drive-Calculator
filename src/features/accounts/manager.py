@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.app.context import AccountContext
+from src.features.accounts.transfer_progress import AccountTransferProgress
 from src.integrations.accounts.index_file import (
     locked_account_index, read_account_index_bytes, write_account_index_bytes,
 )
@@ -440,7 +441,12 @@ def show_account_manager_dialog(parent, style_sheet: str, manager: AccountManage
         if not path:
             return
         try:
-            export_account_data(manager, account_id, Path(path))
+            catalog = resolve_text_catalog(text_catalog)
+            progress = AccountTransferProgress(
+                dialog, catalog.render("ui.accounts.export_account.path"),
+                catalog.render("ui.accounts.transfer.exporting"),
+            )
+            progress.run(lambda _: export_account_data(manager, account_id, Path(path)))
         except Exception as exc:
             QMessageBox.critical(dialog, resolve_text_catalog(text_catalog).render('ui.accounts.export_account.path'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.accounts.export_account.qmessagebox_2', exc=f'{exc}')))
             return
@@ -467,9 +473,12 @@ def show_account_manager_dialog(parent, style_sheet: str, manager: AccountManage
             runtime["active_id"] = temporary_account_id
 
         try:
-            imported_id = import_account_data(
-                manager, Path(path), before_replace=release_replaced_account,
+            catalog = resolve_text_catalog(text_catalog)
+            progress = AccountTransferProgress(
+                dialog, catalog.render("ui.accounts.import_account.path"),
+                catalog.render("ui.accounts.transfer.importing"), release=release_replaced_account,
             )
+            imported_id = progress.run(lambda release: import_account_data(manager, Path(path), before_replace=release))
         except Exception as exc:
             switch_pending = False
             if temporary_account_id is not None and isinstance(exc, AccountImportRecoveryError):

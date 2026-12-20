@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
+from src.ui.common.game_text import game_text
+from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog, set_button_text
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
@@ -40,15 +41,17 @@ class CultivationImageSelector(QDialog):
         selected_id: str | None,
         selected_ids: tuple[str, ...] = (),
         multi_select: bool = False,
+        table: str = "character",
         text_catalog=None,
     ) -> None:
         super().__init__(parent)
         self.text_catalog = resolve_text_catalog(text_catalog)
         self.setWindowTitle(title)
         self.setObjectName("cultivationImageSelector")
+        self._table = table
         self._options = (
             tuple(sorted(options, key=lambda item: (role_name_sort_key(item[1]), item[0])))
-            if multi_select or title == "选择角色" else options
+            if table == "character" else options
         )
         self._multi_select = multi_select
         self._cards: list[tuple[QToolButton, str, str]] = []
@@ -97,8 +100,9 @@ class CultivationImageSelector(QDialog):
             card = QToolButton(self._grid_widget)
             card.setCheckable(True)
             card.setChecked(option_id in selected_ids)
-            card.setText(name)
-            card.setToolTip(name)
+            caption = game_text(self.text_catalog, self._table, option_id, name)
+            card.setText(caption)
+            card.setToolTip(caption)
             card.setFixedSize(116, 132)
             card.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             card.setIconSize(QSize(76, 76))
@@ -124,6 +128,8 @@ class CultivationImageSelector(QDialog):
         self._scroll.setWidget(self._grid_widget)
         root.addWidget(self._scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
+        set_button_text(buttons.button(QDialogButtonBox.Ok), self.text_catalog.render("common.confirm"))
+        set_button_text(buttons.button(QDialogButtonBox.Cancel), self.text_catalog.render("common.cancel"))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         root.addWidget(buttons)
@@ -136,7 +142,7 @@ class CultivationImageSelector(QDialog):
             self._grid.takeAt(0)
         visible = [
             item for item in self._cards
-            if not keyword or match_pinyin(item[2], keyword)
+            if not keyword or match_pinyin(item[2], keyword) or match_pinyin(item[0].text(), keyword)
         ]
         for card, _option_id, _name in self._cards:
             card.setVisible(False)
@@ -168,12 +174,14 @@ def select_cultivation_item(
     options: tuple[tuple[str, str, str | None], ...],
     selected_id: str | None,
     text_catalog=None,
+    table="character",
 ) -> str | None:
     """Run a selector and return the newly confirmed identity, if any."""
 
     dialog = CultivationImageSelector(
         parent,
         title=title,
+        table=table,
         description=description,
         options=options,
         selected_id=selected_id,

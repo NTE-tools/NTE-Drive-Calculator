@@ -231,7 +231,7 @@ class UserDataDaoCore:
                 if migration_path is None or not migration_path.is_file():
                     raise UserDataError(f"缺少用户数据库迁移脚本：v{target_version}")  # ui-text: internal
                 migration_sql = migration_path.read_text(encoding="utf-8")
-                if backup_existing and target_version in {45, 47, 48, 49, 50, 51, 52, 53}:
+                if backup_existing and target_version in {45, 47, 48, 49, 50, 51, 52, 53, 54}:
                     # 独立入口只备份一次；更早的旧值修复仍允许先于完整性检查执行。
                     backup_before_user_migration(self.database_path, target_version - 1)
                     backup_existing = False

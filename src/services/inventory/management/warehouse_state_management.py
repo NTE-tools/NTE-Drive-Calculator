@@ -473,6 +473,19 @@ class WarehouseStateManagementService:
                  "current_state": _current_state(current_rows[key]), "target_state": _current_state(row)}
                 for key, row in projected.items()]
 
+    @staticmethod
+    def _confirmation_rows(user_dao, snapshot_id):
+        # 通知只推进等待游标。确认依据必须是同一读事务中的当前完整原生快照。
+        with user_dao.read_consistent_state():
+            if user_dao.current_inventory_snapshot_id() != snapshot_id:
+                return None
+            summary = user_dao.inventory_snapshot_summary(snapshot_id)
+            if (not summary or summary["source"] != "nte_core" or not summary["complete"]
+                    or summary["declared_item_count"] != summary["stored_item_count"]):
+                return None
+            rows = user_dao.list_inventory_items(snapshot_id)
+            return rows if len(rows) == summary["stored_item_count"] else None
+
     def _wait_for_confirmation(
         self,
         before_snapshot_id: int,
@@ -515,14 +528,18 @@ class WarehouseStateManagementService:
                     False,
                     "同步服务未返回递增的新背包快照编号",
                 )
-            latest_snapshot_id = snapshot_id
             cursor = snapshot_id
             self._report_progress(
                 progress_callback,
                 localized_text(None, 'auto.services.inventory.management.warehouse_state_management.wait_for_confirmation.fb05a6586', '已收到新快照 #{snapshot_id}，正在核对修改结果…', snapshot_id=f'{snapshot_id}'),
             )
             with self.dao_factory(self.database_path) as user_dao:
-                rows = user_dao.list_inventory_items(snapshot_id)
+                rows = self._confirmation_rows(user_dao, snapshot_id)
+            if self.check_current is not None:
+                self.check_current()
+            if rows is None:
+                continue
+            latest_snapshot_id = snapshot_id
             remaining_mismatches = self._count_state_mismatches(
                 rows,
                 changes,
@@ -544,12 +561,10 @@ class WarehouseStateManagementService:
         with self.dao_factory(self.database_path) as user_dao:
             saved_id = user_dao.current_inventory_snapshot_id()
             if saved_id is not None and saved_id > cursor:
-                with user_dao.read_consistent_state():
-                    summary = user_dao.inventory_snapshot_summary(saved_id)
-                    if summary and summary["source"] == "nte_core" and summary["complete"]:
-                        rows = user_dao.list_inventory_items(saved_id)
-                        remaining_mismatches = self._count_state_mismatches(rows, changes)
-                        latest_snapshot_id = saved_id
+                rows = self._confirmation_rows(user_dao, saved_id)
+                if rows is not None:
+                    remaining_mismatches = self._count_state_mismatches(rows, changes)
+                    latest_snapshot_id = saved_id
         if self.check_current is not None:
             self.check_current()
         if latest_snapshot_id is not None and remaining_mismatches == 0:

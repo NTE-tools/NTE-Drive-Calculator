@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 
+from src.ui.common.game_display import display_cell
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -17,7 +19,6 @@ from PySide6.QtWidgets import (
 from PySide6.QtWidgets import QHeaderView
 
 from src.domain.official_role.advancement import select_character_growth, select_fork_breakthrough
-from src.domain.official_role.likeability import likeability_input_issue
 from src.services.official_role.equipment.graduation import graduation_rate, graduation_tooltip as _graduation_tooltip
 from src.services.official_role.equipment.marginal_scoring import calculate_official_role_final_weights, calculate_official_role_margins
 from src.services.official_role.panel.panel_explanation import calculate_official_role_damage_breakdown
@@ -203,6 +204,9 @@ def _update_table_rows(table, rows):
         table.setRowCount(len(rows))
         for row_index, row in enumerate(rows):
             for column, text in enumerate(row):
+                if column == 0:
+                    display_cell(table, row_index, column, text)
+                    continue
                 item = table.item(row_index, column)
                 if item is None:
                     table.setItem(row_index, column, QTableWidgetItem(text))
@@ -304,7 +308,7 @@ def _build_margin_group(
                 state["note"] = plain_label("")
                 state["note"].setWordWrap(True)
                 table_layout.addWidget(state["note"])
-            state["note"].setText(likeability_input_issue(calculation_detail) or resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh.note'))
+            state["note"].setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh.note'))
             state["note"].show()
             state["initialized"] = True
             return
@@ -331,7 +335,7 @@ def _build_margin_group(
             unit_value = float(row.get("unit") or 0.0)
             current_text = f"{current_value * 100:.2f}%" if is_percent else f"{current_value:.2f}"
             unit_text = f"{unit_value * 100:g}%" if is_percent else f"{unit_value:g}"
-            rows.append((row["label"], current_text, unit_text, f"{row['gain_percent']:.4f}%"))
+            rows.append((gear_text(getattr(window, "text_catalog", None), row["label"]), current_text, unit_text, f"{row['gain_percent']:.4f}%"))
         _update_table_rows(table, rows)
         table.show()
         state["initialized"] = True
@@ -347,7 +351,7 @@ def _populate_damage_formula_layout(layout, detail: dict, *, text_catalog=None) 
     context_title = detail["equipment_contexts"][context_key]["title"]
     breakdown = calculate_official_role_damage_breakdown(detail, context_key)
     if not breakdown:
-        note = plain_label(likeability_input_issue(detail) or resolve_text_catalog(text_catalog).render('ui.official_role.populate_damage_formula_layout.note', context_title=f'{context_title}'))
+        note = plain_label(resolve_text_catalog(text_catalog).render('ui.official_role.populate_damage_formula_layout.note', context_title=f'{context_title}'))
         note.setWordWrap(True)
         layout.addWidget(note)
         return
@@ -373,7 +377,7 @@ def _populate_damage_formula_layout(layout, detail: dict, *, text_catalog=None) 
         value = float(bonus["value"])
         shown = f"{value * 100:.2f}%" if bonus.get("percent") else f"{value:.2f}"
         bonus_table.setItem(row_index, 0, QTableWidgetItem(str(bonus["source"])))
-        bonus_table.setItem(row_index, 1, QTableWidgetItem(str(bonus["label"])))
+        display_cell(bonus_table, row_index, 1, gear_text(text_catalog, bonus["label"]))
         bonus_table.setItem(row_index, 2, QTableWidgetItem(shown))
     for column in range(3):
         bonus_table.horizontalHeader().setSectionResizeMode(column, QHeaderView.Stretch)
@@ -399,7 +403,7 @@ def _populate_damage_formula_layout(layout, detail: dict, *, text_catalog=None) 
     for row_index, factor in enumerate(factors):
         value = float(factor["value"])
         shown = "100%" if row_index == 0 else (f"{value:.2f}" if row_index == 1 else f"× {value:.6f}")
-        factor_table.setItem(row_index, 0, QTableWidgetItem(str(factor["name"])))
+        display_cell(factor_table, row_index, 0, gear_text(text_catalog, factor["name"]))
         factor_table.setItem(row_index, 1, QTableWidgetItem(shown))
         factor_table.setItem(row_index, 2, QTableWidgetItem(str(factor["detail"])))
     factor_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
@@ -524,7 +528,7 @@ def _build_weight_group(
             base_weight = float(base_weights.get(property_id, 0.0))
             final_weight = float(final_weights.get(property_id, base_weight))
             direct_weight = final_weight if property_id in formula_ids else 0.0
-            rows.append((_WEIGHT_LABEL_BY_PROPERTY.get(property_id, _attribute_name(detail, property_id)),
+            rows.append((gear_text(getattr(window, "text_catalog", None), _WEIGHT_LABEL_BY_PROPERTY.get(property_id, _attribute_name(detail, property_id))),
                 _format_weight(base_weight), _format_weight(direct_weight), _format_weight(final_weight)))
         _update_table_rows(table, rows)
     editor["refresh_weights"] = rebuild

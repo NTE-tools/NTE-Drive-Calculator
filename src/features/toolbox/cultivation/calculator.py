@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
@@ -289,7 +291,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
     def _install_selected_seed(self, seed: CultivationSeed) -> None:
         self._seed = seed
         self._editor.set_role(
-            seed.character_name, self._asset_catalog.character_icon(seed.character_id),
+            game_text(self.text_catalog, "character", seed.character_id, seed.character_name), self._asset_catalog.character_icon(seed.character_id),
         )
         self._current_level.setValue(seed.current_level)
         self._set_stages(self._current_stage, seed.current_level, seed.current_breakthrough_stage)
@@ -318,6 +320,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
             return
         selected = select_cultivation_item(
             self,
+            table="fork_item",
             title=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build_hero.name'),
             description=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.select_fork.selected'),
             options=tuple(
@@ -352,7 +355,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
             self._draft_edited()
             return
         self._editor.set_fork(
-            seed.fork_name, self._asset_catalog.fork_icon(seed.fork_id),
+            game_text(self.text_catalog, "fork_item", seed.fork_id, seed.fork_name), self._asset_catalog.fork_icon(seed.fork_id),
         )
         self._fork_current_level.setValue(seed.current_level)
         self._set_stages(
@@ -599,7 +602,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
         self._restoring = True
         try:
             self._seed = prepared.seeds[0]
-            self._editor.set_role(self._seed.character_name, self._asset_catalog.character_icon(self._seed.character_id))
+            self._editor.set_role(game_text(self.text_catalog, "character", self._seed.character_id, self._seed.character_name), self._asset_catalog.character_icon(self._seed.character_id))
             self._rebuild_skills(self._seed)
             self._apply_fork_seed(self._seed.fork)
             apply_target_values(self._editor, configuration["targets"][0], self._skill_inputs, self._set_stages)
@@ -659,7 +662,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
             getattr(self, 'text_catalog', None),
             "cultivation.calculator.copy.title",
             "{name} · 养成材料",
-            name=self._last_plan.character_name,
+            name=gear_text(self.text_catalog, self._last_plan.character_name, "character"),
         )]
         if self._last_plan.fork_required_experience:
             lines.append(localized_text(
@@ -672,7 +675,7 @@ class CultivationCalculatorContent(CultivationSingleResultMixin, QWidget):
             self._visible(self._last_plan.totals),
             self._owned_materials.quantities(),
         ):
-            lines.append(f"{material.name} × {material.quantity:,}")
+            lines.append(f"{game_text(self.text_catalog, 'progression_item', material.item_id, material.name)} × {material.quantity:,}")
         QApplication.clipboard().setText("\n".join(lines))
 
     def reset_draft(self) -> None:

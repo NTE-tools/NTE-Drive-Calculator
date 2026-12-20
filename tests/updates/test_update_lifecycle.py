@@ -296,3 +296,137 @@ def test_actual_mainwindow_close_waits_for_owned_update_thread(owner, monkeypatc
         wait_until(lambda: not owner.control.is_running())
         owner.control.setParent(owner.window)
         dispose(host)
+
+
+def test_ignored_beta_cannot_mask_mirror(owner, monkeypatch):
+    control = owner.control
+    beta = dict(has_release=True, newer=True, is_test=True, latest="99.0.0.20261221T", version_id="beta")
+    monkeypatch.setattr(control, "_load", lambda: {"ignored_version": beta["latest"]})
+    monkeypatch.setattr(control, "_read_credential", lambda _: "fixture")
+    monkeypatch.setattr(ui, "fetch_update_info", lambda *a, **k: dict(has_release=True, newer=True, latest="98.0.0"))
+    monkeypatch.setattr(ui, "fetch_wududev_versions", lambda *a, **k: beta)
+    monkeypatch.setattr(ui, "lookup_wududev_key", lambda *a, **k: dict(status="valid", is_lifetime=True))
+    seen = []
+    monkeypatch.setattr(ui.dialogs, "show_update_dialog", lambda *a, **k: seen.append(a[2]["latest"]) or {})
+    control.check(manual=False)
+    wait_until(lambda: not control.is_running())
+    assert seen == ["98.0.0"]
+
+
+def test_banner_runs_when_reminders_off_without_mirror(owner, monkeypatch):
+    control = owner.control
+    flags = []
+    control.bind_sponsor_banner(flags.append)
+    monkeypatch.setattr(control, "_load", lambda: {"never_remind": True})
+    calls = []
+    monkeypatch.setattr(ui, "fetch_update_info", lambda *a, **k: calls.append("mirror"))
+    monkeypatch.setattr(ui, "fetch_wududev_versions", lambda *a, **k: dict(
+        has_release=True, newer=True, is_test=True, latest="99.1.0.20261221T", version_id="beta"))
+    monkeypatch.setattr(ui.dialogs, "show_sponsor_beta_dialog", lambda *a, **k: calls.append("dialog") or {})
+    control.startup()
+    assert control._startup_timer.isActive()
+    control._startup_timer.stop()
+    control._startup_ready()
+    wait_until(lambda: not control.is_running())
+    assert flags == [True] and calls == []
+
+
+@pytest.mark.parametrize("broken,expected", [("", "beta"), ("sponsor", "stable"), ("mirror", "beta")])
+def test_parallel_updates_pick_one_prompt_and_isolate_failures(owner, monkeypatch, broken, expected):
+    control = owner.control
+    seen, flags = [], []
+    control.bind_sponsor_banner(flags.append)
+    monkeypatch.setattr(control, "_read_credential", lambda _: "fixture")
+    monkeypatch.setattr(ui, "lookup_wududev_key", lambda *a, **k: dict(status="valid", is_lifetime=True))
+    entered, release = Event(), Event()
+
+    def slow(*a, **k):
+        entered.set()
+        if not release.wait(3) or broken == "mirror":
+            raise TimeoutError()
+        return dict(has_release=True, newer=True, latest="98.0.0")
+
+    def sponsor(*a, **k):
+        if broken == "sponsor":
+            raise TimeoutError()
+        return dict(has_release=True, newer=True, is_test=True, latest="99.1.0.20261221T", version_id="beta")
+
+    monkeypatch.setattr(ui, "fetch_update_info", slow)
+    monkeypatch.setattr(ui, "fetch_wududev_versions", sponsor)
+    monkeypatch.setattr(ui.dialogs, "show_update_dialog", lambda *a, **k: seen.append("stable") or {})
+    monkeypatch.setattr(ui.dialogs, "show_sponsor_beta_dialog", lambda *a, **k: seen.append("beta") or {})
+    control.check(manual=False)
+    try:
+        assert entered.wait(1)
+        if broken != "sponsor":
+            wait_until(lambda: bool(flags), timeout=1)
+            assert not seen
+    finally:
+        release.set()
+    wait_until(lambda: not control.is_running())
+    assert seen == [expected]
+
+
+@pytest.mark.parametrize("change", ["other-channel", "replaced", "match"])
+def test_sponsor_target_frozen_before_redeem(owner, monkeypatch, change):
+    control = owner.control
+    target = dict(latest="99.0.0", version_id="stable-id", is_test=False, has_release=True)
+    live = dict(latest="100.0.0.20261220T", is_test=True, version_id="test-id", has_release=True)
+    if change != "other-channel":
+        live["stable"] = dict(target, version_id="changed" if change == "replaced" else "stable-id")
+    redeemed = []
+    monkeypatch.setattr(control, "_read_credential", lambda _: "fixture")
+    monkeypatch.setattr(ui, "fetch_wududev_versions", lambda *a, **k: live)
+    monkeypatch.setattr(ui, "redeem_wududev_download", lambda *a, **k: redeemed.append(a[2]) or {"ok": False})
+    monkeypatch.setattr(ui.dialogs, "_show_sponsor_download_error_dialog", lambda *a: None)
+    control.start_sponsor_download(target=target)
+    wait_until(lambda: not control.is_running())
+    assert redeemed == (["stable-id"] if change == "match" else [])
+
+
+def test_notice_defers_prompt_until_dismissed(owner, monkeypatch):
+    shade = QLabel(owner.window)
+    shade.setObjectName("urgentShade")
+    prompts = []
+    monkeypatch.setattr(ui, "fetch_update_info", lambda *a, **k: dict(has_release=True, newer=True, latest="98.0.0"))
+    monkeypatch.setattr(ui.dialogs, "show_update_dialog", lambda *a, **k: prompts.append(True) or {})
+    owner.control.check(manual=False)
+    wait_until(lambda: not owner.control.is_running())
+    assert not prompts
+    shade.setParent(None)
+    shade.deleteLater()
+    wait_until(lambda: bool(prompts))
+    assert prompts == [True]
+
+
+def test_sponsor_plan_anchor_opens_settings_and_focuses_editor(owner, monkeypatch):
+    from PySide6.QtWidgets import QDialog
+    from unittest.mock import Mock
+
+    window = owner.window
+    window._go = Mock()
+    window._nav_key_for_index = lambda _: "settings"
+    window.stack = Mock()
+    window._settings_scroll = Mock()
+    window._sponsor_key_edit = Mock()
+
+    def click(dialog):
+        hint = next(w for w in dialog.findChildren(QLabel) if 'href="sponsor-update"' in w.text())
+        assert "赞助更新</a>" in hint.text()
+        hint.linkActivated.emit("sponsor-update")
+
+    monkeypatch.setattr(QDialog, "exec", click)
+    owner.control.open_sponsor_plan_dialog()
+    wait_until(lambda: window._sponsor_key_edit.setFocus.called)
+    window._go.assert_called_once_with("settings")
+    assert window._settings_scroll.ensureWidgetVisible.call_args.args[0] is window._sponsor_key_edit
+
+
+def test_mirror_never_downloads_another_version_than_prompt(owner, monkeypatch):
+    starts = []
+    monkeypatch.setattr(ui, "fetch_update_info", lambda *a, **k: dict(
+        latest="99.2.0", url="https://synthetic.invalid/installer"))
+    monkeypatch.setattr(owner.control, "_begin_installer_download", lambda *a, **k: starts.append(a))
+    owner.control.start_download(target={"latest": "99.1.0"})
+    wait_until(lambda: not owner.control.is_running())
+    assert not starts and owner.control._download is None

@@ -1,6 +1,7 @@
 # 保存采集与双路对照的本次状态，不建立永久战报配对。
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 from src.domain.battle_report.capture.summary import BattleSummary
@@ -18,6 +19,7 @@ class BattleCaptureState:
     battle_record_id: int | None = None
     retention_kind: Literal["auto", "manual"] | None = None
     end_reason: str | None = None
+    capacity: Mapping[str, int | bool | None] | None = None
 
 
 EMPTY_BATTLE_CAPTURE_STATE = BattleCaptureState(

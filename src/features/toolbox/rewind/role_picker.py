@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QDialog, QFrame, QGridLayout, QHBoxLayout, QLineEdit,
     QScrollArea, QToolButton, QVBoxLayout, QWidget,
 )
+from src.ui.common.game_text import game_text
 from src.app.theme import current_style_sheet, themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.domain.rewind.rewind_loadout import default_slot
@@ -16,7 +17,7 @@ from src.services.rewind.recommendation import RewindTargetRole
 from src.ui.roles.role_portrait import custom_role_portrait, temporary_role_portrait
 from src.ui.roles.role_selection_sort import RoleSelectionSort
 from src.features.toolbox.rewind.role_card import RewindRoleCard
-from src.features.toolbox.rewind.role_selection import rewind_role_sort_key
+from src.features.toolbox.rewind.role_selection import rewind_role_sort_key, role_has_loadout_record
 from src.features.toolbox.rewind.slot_picker import RewindSlotPicker
 from src.ui.common.widgets import match_pinyin
 from src.ui.common.text_catalog import ElidedTextLabel, TextActionButton, plain_label, resolve_text_catalog
@@ -184,7 +185,8 @@ class _RoleSelectionDialog(QDialog):
             self._grid.takeAt(0)
         visible = [
             row for row in self._cards
-            if not keyword or match_pinyin(row[2], keyword)
+            if not keyword or match_pinyin(row[2], keyword) or match_pinyin(
+                row[2] if self._roles[row[1]].is_custom else game_text(self.text_catalog, "character", row[1], row[2]), keyword)
         ]
         visible.sort(key=lambda row: self.sort_selector.sort_key(
             row[0].property("roleScore"), row[2], row[1]))
@@ -201,12 +203,16 @@ class _RoleSelectionDialog(QDialog):
             wrapper.setVisible(True)
 
     def _set_visible_checked(self, checked: bool) -> None:
-        for card, _character_id, _name in self._cards:
-            if not self._wrappers[_character_id].isHidden():
-                card.blockSignals(True)
-                card.setChecked(checked)
-                card.blockSignals(False)
-                self._wrappers[_character_id].sync_checked()
+        for card, character_id, _name in self._cards:
+            if not (card.isEnabled() and not self._wrappers[character_id].isHidden()):
+                continue
+            # 全选仅选中已有配装记录的角色；清空仍作用于全部可见已选角色。
+            if checked and not role_has_loadout_record(self._roles[character_id]):
+                continue
+            card.blockSignals(True)
+            card.setChecked(checked)
+            card.blockSignals(False)
+            self._wrappers[character_id].sync_checked()
         self._update_count()
 
     def _update_count(self, _checked: bool | None = None) -> None:

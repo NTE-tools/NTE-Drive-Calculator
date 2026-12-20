@@ -11,7 +11,7 @@ from src.domain.localization.catalog import localized_text
 from src.services.battle_report.environment.outer_realm_period import BattleOuterRealmPeriod
 
 
-_HALVES = ("upper", "lower")
+_HALVES = ("upper", "middle", "lower")
 
 
 def infer_mixed_outer_realm(
@@ -43,12 +43,14 @@ def infer_mixed_outer_realm(
         )
         for half in _HALVES
     }
-    if any(not grouped[half] for half in _HALVES):
+    if sum(bool(group) for group in grouped.values()) < 2:
         return None
 
     resolved = []
     unresolved = []
     for half in _HALVES:
+        if not grouped[half]:
+            continue
         half_evidence = dict(evidence or {})
         half_evidence["hits"] = grouped[half]
         inferred = infer_half(
@@ -84,7 +86,7 @@ def infer_mixed_outer_realm(
     marker = localized_text(None, 'auto.services.battle_report.environment.mixed_outer_realm.infer_mixed_outer_realm.fa47afccd', '第{value}层', value=f'{int(floor)}')
     prefix = resolved[0].environment_name.partition(marker)[0]
     partial = bool(unresolved)
-    unresolved_text = "、".join("上半" if half == "upper" else "下半" for half in unresolved)
+    unresolved_text = "、".join({"upper": "上半", "middle": "中场", "lower": "下半"}[half] for half in unresolved)
     return replace(
         resolved[0],
         environment_ref=f"{config_id}|{int(floor)}|mixed",

@@ -83,10 +83,11 @@ def _profile_inputs(dao, static, character_id):
         skills = {row["skill_id"] for row in static.list_character_skills(character_id)}
         if set(known.get("skill_levels") or {}) - skills:
             gaps.append("skill_identity_unknown")
-        if known.get("likeability_level_10_enabled") is True and likeability_unavailable(
+        if effective is not None and likeability_unavailable(
             static.get_character_likeability_bonus(character_id)
         ):
-            gaps.append("likeability_model_missing")
+            # 账号/原生观测保留原值；计算投影跳过缺失的十级好感属性，不阻断轴伤毕业。
+            effective["likeability_level_10_enabled"] = False
     return {"account": account, "native": native, "effective": effective}, tuple(missing), gaps
 
 

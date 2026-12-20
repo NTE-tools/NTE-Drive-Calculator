@@ -71,6 +71,39 @@ class GameUiAssetTests(unittest.TestCase):
             for item_id in material_ids
         ))
 
+    def test_material_reuses_only_matching_equipment_identity_and_source(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("A", "B"):
+                Image.new("RGBA", (160, 160), "red").save(root / f"{name}.png")
+            request = {
+                "manifest_version": 1,
+                "source_data_table": "/Game/Test",
+                "equipment_items": [
+                    {"item_id": key, "source_asset_path": "/Game/A.A",
+                     "output": f"equipment/core/{key}.png"}
+                    for key in ("shared", "different")
+                ],
+                "database_groups": ["progression_items"],
+            }
+            recipe = root / "recipe.json"
+            recipe.write_text(json.dumps(request), encoding="utf-8")
+            materials = [
+                {"item_id": key, "source_asset_path": source, "output": f"materials/{key}.png"}
+                for key, source in (("shared", "/Game/A.A"), ("different", "/Game/B.B"),
+                                    ("other", "/Game/A.A"))
+            ]
+            output = root / "output"
+            with patch.object(ui_assets, "_database_asset_entries", return_value=materials):
+                result = build_assets(root, recipe, output)
+            catalog = GameUiAssetCatalog(output)
+            self.assertEqual(catalog.progression_item_icon("shared"), catalog.equipment_icon("shared"))
+            self.assertFalse((output / "materials/shared.png").exists())
+            for key in ("different", "other"):
+                self.assertEqual(catalog.progression_item_icon(key), output / f"materials/{key}.png")
+            self.assertEqual(result["total_files"], 4)
+            self.assertEqual(result["total_bytes"], sum(p.stat().st_size for p in output.rglob("*.png")))
+
     def test_builder_resizes_and_deduplicates_shared_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

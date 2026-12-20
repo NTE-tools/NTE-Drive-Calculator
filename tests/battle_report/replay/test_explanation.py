@@ -194,7 +194,7 @@ class BattleHitReplayExplanationServiceTests(unittest.TestCase):
         factor = BattleHitReplayFactor(
             "resistance",
             "抗性区",
-            1.036363636,
+            27 / 26,
             "用户确认的目标属性包",
             "抗性分段函数(目标抗性 - 属性穿透)",
             (
@@ -214,8 +214,8 @@ class BattleHitReplayExplanationServiceTests(unittest.TestCase):
         self.assertIn("属性穿透合计 = 24%", text)
         self.assertIn("有效抗性 = 目标抗性 - 属性穿透", text)
         self.assertIn("= 20% - 24% = -4%", text)
-        self.assertIn("采用：1 - 有效抗性 / 1.10", text)
-        self.assertIn("抗性区 = 1 - (-4% / 1.10) = 1.036364", text)
+        self.assertIn("采用：1 - 有效抗性 / (1 - 有效抗性)", text)
+        self.assertIn("抗性区 = 1 - (-4%) / (1 - (-4%)) = 1.038462", text)
         self.assertNotIn("20% + 24%", text)
 
     def test_dot_formula_displays_dot_only_final_multiplier(self) -> None:

@@ -352,7 +352,9 @@ def _materialize_game_equipment_display_states(
 
     with UserDataDao(database_path) as user_dao:
         static_dao = read_unit.dao
-        projection = GameLoadoutProjectionService(user_dao, static_dao).project_current()
+        projection = GameLoadoutProjectionService(user_dao, static_dao).project_current(
+            text_catalog=text_catalog,
+        )
         if not projection.supported:
             return {
                 "projection": projection,

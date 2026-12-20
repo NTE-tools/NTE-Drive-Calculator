@@ -9,7 +9,7 @@ from time import monotonic, sleep
 from typing import Any
 
 from src.domain.localization.catalog import localized_text
-from src.integrations.native_core.nte_core_protocol import NteCoreRpcError, is_mods_plugin_busy_error
+from src.integrations.native_core.nte_core_protocol import is_equipment_not_dispatched, is_equipment_pre_dispatch_rejection
 from src.integrations.runtime.operation_guard import require_operation
 from src.observability.context import OperationContext
 from src.observability.operation import log_event
@@ -20,15 +20,6 @@ ROLE_RECOVERY_SECONDS = 15.0
 TASK_RECOVERY_SECONDS = 30.0
 SNAPSHOT_RECOVERY_SECONDS = 5.0
 MAX_SYNC_RECOVERIES = 2
-
-
-def is_pre_dispatch_rejection(error: BaseException) -> bool:
-    return is_mods_plugin_busy_error(error) or (
-        isinstance(error, NteCoreRpcError)
-        and error.code == -32001
-        and error.message == "source_changed"
-        and error.domain_code is None
-    )
 
 
 class RecoveryStopped(RuntimeError):
@@ -108,7 +99,22 @@ class EquipmentApplyRecovery:
 
     def _identity(self, *, timeout: float = 2.0):
         reader = getattr(self.sync, "equipment_identity", None)
-        return reader(timeout=timeout) if callable(reader) else None
+        if not callable(reader):
+            return None
+        # 原生同步只核对本地租约和连接；其他适配器复核未派发时也不能重放已受理的写入。
+        deadline = self.clock() + timeout
+        delays = iter(SHORT_DELAYS)
+        while True:
+            try:
+                return reader(timeout=timeout)
+            except Exception as error:
+                delay = next(delays, None)
+                if not is_equipment_not_dispatched(error) or delay is None or self.clock() + delay >= deadline:
+                    raise
+                self._wait(delay, charge=False)
+                timeout = deadline - self.clock()
+                if timeout <= 0:
+                    raise
 
     def _check_identity(self, *, timeout: float | None = None, charge: bool = True):
         self.check()
@@ -306,7 +312,7 @@ class EquipmentApplyRecovery:
                         self.last_dispatch_observation_cursor = cursor_reader()
                     result = command()
                 except Exception as error:
-                    if not is_pre_dispatch_rejection(error):
+                    if not is_equipment_pre_dispatch_rejection(error):
                         self._event(
                             "command_failed",
                             step=step,
@@ -352,7 +358,7 @@ def retry_command(command, *, check, step: str, settle_seconds: float = 0.0, sle
         try:
             result = command()
         except Exception as error:
-            if not is_pre_dispatch_rejection(error) or attempt == len(SHORT_DELAYS):
+            if not is_equipment_pre_dispatch_rejection(error) or attempt == len(SHORT_DELAYS):
                 raise
             sleeper(SHORT_DELAYS[attempt])
             continue

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from pathlib import Path
 from typing import Callable
@@ -24,7 +25,9 @@ from PySide6.QtWidgets import (
 
 from src.integrations.runtime.bundled_resources import bundled_config_dir
 
-from src.ui.common.widgets import SearchableComboBox, match_pinyin
+from src.ui.common.widgets import match_pinyin
+from .gear_choices import GearChoiceCombo, choice_value
+from src.ui.common.game_display import add_choices, joined
 from src.app.theme import current_theme_name, themed_style
 from src.domain.equipment.scoring.crit_threshold import persistable_stat_priority_config
 from src.features.allocation.selection.priority_groups import normalize_priority_links
@@ -248,7 +251,8 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
         return min(columns, 4) if self.width() <= 1320 else columns
 
     def _card_columns(self) -> int:
-        return self._columns_for_width(112, 6)
+        # 头像、间距和边框约占 56，热切换时不重建卡片也要留足姓名宽度。
+        return self._columns_for_width(132, 6)
 
     def _reflow_for_width(self) -> None:
         self._reflow_pending = False
@@ -305,11 +309,16 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
                 col = 0
                 row += 1
 
+    def role_caption(self, name):
+        if (self.all_roles.get(name) or {}).get("is_custom"):
+            return name
+        return gear_text(self.text_catalog, name, "character")
+
     def _available_role_names(self, filter_text=""):
         query = str(filter_text or "").strip()
         names = [name for name in self.all_roles if name not in self.selected]
         if query:
-            names = [name for name in names if match_pinyin(name, query)]
+            names = [name for name in names if match_pinyin(name, query) or match_pinyin(self.role_caption(name), query)]
         return sorted(names, key=role_name_sort_key)
 
     def _priority_role_frame_width(self, name):
@@ -364,7 +373,7 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
             item = QFrame()
             item.setFixedSize(self._priority_role_frame_width(name), 48)
             item.setCursor(Qt.PointingHandCursor)
-            item.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.render_priority_row.item', name=f'{name}')))
+            item.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.render_priority_row.item', name=self.role_caption(name))))
             item.setStyleSheet(
                 themed_style(
                     "QFrame{background:#161b22;border:1px solid #30363d;border-radius:7px}"
@@ -377,7 +386,7 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
 
             name_btn = PriorityRoleButton(self, name, index, avatar=self._role_avatar(name, 36))
             name_btn.setObjectName("priorityRoleName")
-            name_btn.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.render_priority_row.name_btn', name=f'{name}')))
+            name_btn.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.render_priority_row.name_btn', name=self.role_caption(name))))
             name_btn.setFixedSize(self._priority_role_name_width() + 41, 36)
             name_btn.setStyleSheet(
                 themed_style(
@@ -428,7 +437,7 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
 
         layout.addWidget(self._role_avatar(name, 36))
 
-        name_label = plain_label(name)
+        name_label = plain_label(self.role_caption(name))
         name_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         name_label.setStyleSheet(
             themed_style(
@@ -653,12 +662,11 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
         else:
             QMessageBox.information(self, title, text)
 
-    def _fill_search_combo(self, combo: SearchableComboBox, values: list[str], current: str | None = None):
-        for value in values:
-            combo.addItem(value, value)
+    def _fill_search_combo(self, combo: GearChoiceCombo, values: list[str], current: str | None = None, *, table="equipment_attribute"):
+        add_choices(combo, self.text_catalog, values, table)
         combo.refresh_search_items()
         if current and current in values:
-            combo.setCurrentText(current)
+            combo.setCurrentIndex(combo.findData(current))
         else:
             combo.setCurrentIndex(-1)
             combo.setEditText("")
@@ -689,7 +697,7 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
         separator: str,
         empty_text: str = "Default",
     ):
-        text = empty_text if not selected else separator.join(selected)
+        text = empty_text if not selected else joined(separator, (gear_text(self.text_catalog, s) for s in selected))
         label.setText(text)
         label.setToolTip(text)
 
@@ -711,7 +719,7 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
         title_label = plain_label(title)
         title_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         row.addWidget(title_label)
-        combo = SearchableComboBox()
+        combo = GearChoiceCombo()
         self._fill_search_combo(combo, choices)
         row.addWidget(combo, 1)
 
@@ -737,8 +745,8 @@ class RoleSelector(RoleSelectorPreferencesMixin, QWidget):
             )
 
         def add_choice():
-            value = combo.currentText().strip()
-            resolved = resolve_priority_choice(choices, value, combo.currentData())
+            value = choice_value(combo)
+            resolved = resolve_priority_choice(choices, value) if value else ""
             if resolved in choices and resolved not in selected:
                 selected.append(resolved)
                 refresh_summary()

@@ -412,3 +412,7 @@ Core 会在分配时间线前检查响应预算，最多输出 10,000 个桶和�
 ```
 
 只需要业务 DTO、对隐私敏感的集成应显式发送 `"raw_capture":"disabled"`。这会关闭 PCAP 文件创建，但不会改变战斗或背包解析。
+
+## native.user.visibility (native_user_visibility_v1)
+
+限原生会话。空对象查询；设置须同时传入布尔 anti_fade 和 hide_uid。结合返回开关、applied、tracked、fade_state 和 uid_state 判断实际效果，不能只看受理回执。DPS 接管时不写入。

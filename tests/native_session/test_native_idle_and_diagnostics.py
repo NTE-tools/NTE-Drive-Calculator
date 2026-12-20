@@ -269,3 +269,64 @@ def test_hud_wait_during_dps_battle_is_not_a_plugin_failure(tmp_path, monkeypatc
     service.observe(SimpleNamespace(game_running=True))
     assert core.is_running and service.status_for("cooldown") == "运行中"
     session.close()
+
+
+def test_first_off_syncs_once_per_live_client_and_after_dps(tmp_path):
+    from types import SimpleNamespace
+    from tests.plugins.test_plugins import make_service
+    from src.domain.preferences.plugin_settings import PluginSettings
+
+    dps = [False]
+    service, session, core, _ = make_service(tmp_path, lambda: dps[0])
+    core.hello_result["capabilities"].append("native_plugins_pause_v1")
+    original = core.call
+
+    def reply(method, params=None, **kw):
+        result = original(method, params, **kw)
+        if method == "native.plugins.pause":
+            return dict(params)
+        return dict(result, controller="calc") if method == "native.hud.configure" else result
+
+    core.call = reply
+    probe = SimpleNamespace(game_running=True)
+    service.observe(probe)
+    assert not core.is_running
+    session.inspect()
+    assert not any(name == "native.hud.configure" for name, _ in core.calls)
+    lease = session.battle_client()
+    before = len(core.calls)
+    off = ("native.hud.configure", PluginSettings().payload())
+    service.observe(probe)
+    service.observe(probe)
+    assert core.calls[before:] == [off]
+    assert not off[1]["cooldown"] and not off[1]["enemy_bars"]
+    dps[0] = True
+    service.observe(probe)
+    service.observe(probe)
+    dps[0] = False
+    service.observe(probe)
+    service.observe(probe)
+    assert core.calls[before:] == [off, ("native.plugins.pause", {"paused": True}),
+                                   ("native.plugins.pause", {"paused": False}), off]
+    assert session.battle_active and not core.closed
+    lease.close()
+    session.close()
+    session.inspect()
+    before = len(core.calls)
+    service.observe(probe)
+    assert core.calls[before:] == [off]
+    session.close()
+
+
+@pytest.mark.parametrize("blocked", ["dps", "unknown", "paused", "denied", "no_game"])
+def test_first_off_never_claims_inactive_session(tmp_path, blocked):
+    from types import SimpleNamespace
+    from tests.plugins.test_plugins import make_service
+
+    service, session, core, policy = make_service(tmp_path, lambda: {"dps": True, "unknown": None}.get(blocked, False))
+    session.inspect()
+    policy.settings.paused = blocked == "paused"
+    policy.enabled = blocked != "denied"
+    service.observe(SimpleNamespace(game_running=blocked != "no_game"))
+    assert not any(name == "native.hud.configure" for name, _ in core.calls)
+    session.close()

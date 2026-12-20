@@ -16,32 +16,12 @@ from tools.game_data.build_static_database import build_database
 from tools.game_data.static_database_build_support import (
     TABLE_PATHS, asset_path, bool_int, text_parts,
 )
-from tools.game_data.static_database_progression_imports import ProgressionImportMixin
 from tools.game_data.reference_progression_currency import validate_reference_progression_currency
 
 
 class ReferenceCatalogBuilder(RoleCatalogBuilder):
-    source_tables = {**TABLE_PATHS,
-        "lottery_heiyu": "DataAssets/Lottery/DA_LotteryModuleHeiYu.json",
-        "lottery_mingyin": "DataAssets/Lottery/DA_LotteryModuleMingYin.json",
-    }
-    limited_lottery_sources = (*ProgressionImportMixin.limited_lottery_sources, "lottery_heiyu", "lottery_mingyin")
+    source_tables = TABLE_PATHS
     catalog_scope = "reference"
-
-    def _import_character_release_annotations(self):
-        super()._import_character_release_annotations()
-        for identity, row in self.rows["character"].items():
-            if self.connection.execute("SELECT 1 FROM character_release_annotation WHERE character_id=?", (identity,)).fetchone():
-                continue
-            quality = {"EItemQuality::ITEM_QUALITY_ORANGE": "S", "EItemQuality::ITEM_QUALITY_PURPLE": "A"}.get(row.get("ItemQuality"))
-            memberships = self.connection.execute(
-                "SELECT DISTINCT acquisition_type FROM character_acquisition_membership WHERE character_id=?",
-                (identity,),
-            ).fetchall()
-            acquisition = memberships[0][0] if len(memberships) == 1 else None
-            self.connection.execute("INSERT INTO character_release_annotation VALUES (?,?,?,?,?,?,?,?)",
-                (identity, quality, "official" if quality else None, acquisition,
-                 "official" if acquisition else None, None, None, self.source_row_id("character", identity)))
 
     def _import_reference_details(self):
         for operation in (

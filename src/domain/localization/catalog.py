@@ -63,12 +63,30 @@ def parameter_names(text: str) -> frozenset[str]:
     return frozenset(names)
 
 
+# 保留历史键以兼容旧补丁，但不导出、不参与原文投影。
+RETIRED_KEYS = frozenset({
+    "auto.features.allocation.selection.role_selector_preferences.manage_role_preferences.t68b4e07c",
+    "auto.features.inventory.equipment.assembly.automatic_assembly_dialog.confirm_automatic_execution.e0d763a9",
+    "auto.features.static_catalog.domain_pages.monsters.detail_view.matching_profile_index.b9bd7489",
+    "auto.services.battle_report.characters.awakening.module.tee2d3bcf",
+    "auto.services.battle_report.characters.passives.module.ta210e8a4",
+})
+
+
+@dataclass(frozen=True, eq=False)
+class GameSource:
+    locale: str
+    messages: Mapping[str, tuple[str, str]]
+
+
 @dataclass(frozen=True)
 class TextCatalog:
     locale: str
     display_name: str
     messages: Mapping[str, str]
     parameters: Mapping[str, frozenset[str]]
+
+    game_source: GameSource | None = None
 
     def render(self, key: str, **values: str | int | float | bool) -> str:
         if key not in self.messages:

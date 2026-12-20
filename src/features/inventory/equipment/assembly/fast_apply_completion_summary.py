@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from src.ui.common.game_display import joined, role_title
 from src.ui.common.text_catalog import resolve_text_catalog
 
 
@@ -39,7 +40,7 @@ def build_fast_apply_completion_summary(
         summary = text("assembly.fast.no_equipment")
     lines = []
     for row in applied:
-        role_name = str(row.get("role_name") or text("selector.unknown_role"))
+        role_name = role_title(catalog, row.get("role_name"), row.get("character_id")) or text("selector.unknown_role")
         module_count = row.get("module_count")
         if module_count is None:
             detail = text("assembly.fast.dispatched")
@@ -51,9 +52,9 @@ def build_fast_apply_completion_summary(
             detail = text("assembly.fast.partial_detail", detail=detail, skipped=_skip_details(row, text))
         lines.append(text("assembly.fast.role_detail", role=role_name, detail=detail))
     for row in skipped_roles:
-        lines.append(text("assembly.fast.skipped_role", role=row.get("role_name") or text("selector.unknown_role"),
+        lines.append(text("assembly.fast.skipped_role", role=role_title(catalog, row.get("role_name"), row.get("character_id")) or text("selector.unknown_role"),
                           detail=_skip_details(row, text)))
-    return summary, "\n".join(lines)
+    return summary, joined("\n", lines)
 
 
 def _skip_details(row: Mapping[str, Any], text) -> str:

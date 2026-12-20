@@ -25,7 +25,7 @@ from src.storage.sqlite.user_data_support import (
 )
 
 
-_DETAIL_SCOPES = frozenset({"current", "first", "second"})
+_DETAIL_SCOPES = frozenset({"current", "first", "middle", "second"})
 _HISTORY_SELECT = """
     SELECT
         record.battle_record_id,
@@ -40,6 +40,7 @@ _HISTORY_SELECT = """
         record.combat_context_kind,
         record.abyss_floor,
         record.has_first_half,
+        COALESCE(json_type(record.raw_summary_json, '$.abyss.middle_half') = 'object', 0) AS has_middle_half,
         record.has_second_half,
         record.captured_at_utc,
         record.finalized_at_utc,
@@ -375,6 +376,24 @@ class BattleReportDaoMixin(UserDataDaoMixinHost):
         )
         return [self._normalized_history_row(row) for row in rows]
 
+    def has_battle_record(self, battle_record_id: int) -> bool:
+        normalized_id = _integer(
+            battle_record_id,
+            "battle_record_id",
+            minimum=1,
+        )
+        return (
+            self._one(
+                """
+                SELECT 1
+                FROM battle_record
+                WHERE battle_record_id = ?
+                """,
+                (normalized_id,),
+            )
+            is not None
+        )
+
     def load_battle_record(self, battle_record_id: int) -> dict[str, Any] | None:
         normalized_id = _integer(
             battle_record_id,
@@ -546,7 +565,7 @@ class BattleReportDaoMixin(UserDataDaoMixinHost):
         normalized_scope = _required_text(detail_scope, "detail_scope")
         if normalized_scope not in _DETAIL_SCOPES:
             raise UserDataValidationError(
-                "detail_scope 必须是 current、first 或 second"  # ui-text: internal
+                "detail_scope 必须是 current、first、middle 或 second"  # ui-text: internal
             )
         if normalized_id is not None and self._one(
             "SELECT battle_record_id FROM battle_record WHERE battle_record_id = ?",

@@ -8,13 +8,21 @@ import os
 import re
 import stat
 
-from src.integrations.components._toolkit_pe import _read_resource
+from src.integrations.components._shared_approval_binding import _bounded_digest, _plain
 from src.integrations.components.inspection import toolkit_directory_clear
-from src.integrations.components.native_plugin_bundle import TOOLKIT_MINIMUMS, TOOLKIT_PATHS
+from src.integrations.components.native_plugin_bundle import TOOLKIT_PATHS, TOOLKIT_ROLE
 from src.integrations.components.native_update_intent import has_pending_native_update
 
 
-def _component_paths(pid: int, game: Path) -> set[Path]:
+def _same_game_image(path: Path, game: Path) -> bool:
+    # 设置保存的是解析后的路径，系统快照可能保留启动器使用的目录别名。
+    if path == game:
+        return True
+    return (path.is_absolute() and path.name.casefold() == game.name.casefold()
+            and path.resolve(strict=True) == game.resolve(strict=True) and path.samefile(game))
+
+
+def _component_paths(pid: int, game: Path) -> set[Path] | None:
     """只取系统模块清单中的文件路径。无法确认唯一游戏映像时不推测安装位置。"""
     class Entry(ct.Structure):
         _fields_ = [
@@ -34,11 +42,13 @@ def _component_paths(pid: int, game: Path) -> set[Path]:
     close.argtypes, close.restype = [w.HANDLE], w.BOOL
     handle = snapshot(8, pid)  # TH32CS_SNAPMODULE
     if handle == ct.c_void_p(-1).value:
-        return set()
+        return None
     paths = set()
     try:
         entry = Entry(size=ct.sizeof(Entry))
-        if not first(handle, ct.byref(entry)) or entry.pid != pid or Path(entry.path) != game:
+        if not first(handle, ct.byref(entry)):
+            return None
+        if entry.pid != pid or not _same_game_image(Path(entry.path), game):
             return set()
         while following(handle, ct.byref(entry)):
             name = entry.name.casefold()
@@ -47,12 +57,14 @@ def _component_paths(pid: int, game: Path) -> set[Path]:
                 if entry.pid != pid or not path.is_absolute() or path.name.casefold() != name:
                     return set()
                 paths.add(path)
-        return paths if ct.get_last_error() == 18 else set()
+        return paths if ct.get_last_error() == 18 else None
     finally:
         close(handle)
 
 
-def _compatible(paths: set[Path], pid: int) -> bool:
+def _compatible(paths: set[Path], pid: int, bundle) -> bool:
+    if not bundle.ready or TOOLKIT_ROLE not in bundle.roles:
+        return False
     # 只接受同一宿主的实际载入副本。市场缓存更新后，原始 DLL 可能已经不是本场版本。
     members = {}
     for role, relative in TOOLKIT_PATHS.items():
@@ -78,18 +90,32 @@ def _compatible(paths: set[Path], pid: int) -> bool:
     for path in (root, plugins, cache, *members.values()):
         if path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             return False
-    for name, image in members.items():
-        minimum = tuple(map(int, TOOLKIT_MINIMUMS[name].split(".")))
-        if _read_resource(image, Path(name).name) < minimum:
+    for role, name in TOOLKIT_PATHS.items():
+        source = bundle.roles[role]
+        size, digest = bundle.file_sizes[source], bundle.files[source]
+        image = members[name]
+        before = _plain(image)
+        if before.st_size != size:
+            return False
+        with image.open("rb") as stream:
+            if not os.path.samestat(before, os.fstat(stream.fileno())) or _bounded_digest(stream, size) != digest:
+                return False
+        if not os.path.samestat(before, _plain(image)):
             return False
     return not has_pending_native_update(root)
 
 
-def live_loader_files(game_path: str, pid: int) -> bool:
+def live_loader_files(game_path: str, pid: int, bundle) -> bool | None:
+    """仅 True 为本轮复用凭据；快照变动或读取中断留待下一轮，绝不沿用上次结论。"""
     if os.name != "nt" or pid <= 0:
         return False
     try:
         paths = _component_paths(pid, Path(game_path))
-        return _compatible(paths, pid) and paths == _component_paths(pid, Path(game_path))
-    except (OSError, ValueError):
+        if paths is None:
+            return None
+        compatible = _compatible(paths, pid, bundle)
+        return compatible if paths == _component_paths(pid, Path(game_path)) else None
+    except OSError:
+        return None
+    except (ValueError, RuntimeError):
         return False

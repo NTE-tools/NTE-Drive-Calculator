@@ -78,6 +78,10 @@ def execute_damage_job(client, request, scorer, frozen, blueprints, unit, *, axi
         raise NativeAnalysisError("分析组件缺少完整 Rust 伤害分配能力，请更新配套组件")
     with measure(timings, "allocation.damage.model_inputs"):
         if axis:
+            # 仅轴战报请求使用冻结实例 ID，基础配装仍按模板身份。
+            actual = {cid: raw for item in (frozen, *frozen.additional_axes)
+                      for cid, raw in item.selection.report_id_pairs}
+            post["role_character_ids"] = {role: actual.get(cid, cid) for role, cid in frozen.role_character_ids}
             ready = ready and frozen.source is not None
             post.update(battle_request=json.loads(frozen.source.selector_json) if ready else {},
                         anchor_mode=frozen.selection.anchor_mode, equipment_value_mode="actual_level",
@@ -85,7 +89,7 @@ def execute_damage_job(client, request, scorer, frozen, blueprints, unit, *, axi
                         inventory_equipment_by_uid=json.loads(frozen.inventory_json), baseline_equipment_by_character=[])
             if frozen.additional_axes and ready:
                 post["version"] = 3
-                post["team_axes"] = [dict(character_ids=list(item.selection.selected_team_character_ids),
+                post["team_axes"] = [dict(character_ids=[actual.get(cid, cid) for cid in item.selection.selected_team_character_ids],
                     battle_request=json.loads(item.source.selector_json) if item.source else {},
                     anchor_mode=item.selection.anchor_mode, team_preflight=json.loads(item.selection.fixed_team_proof_json))
                     for item in (frozen, *frozen.additional_axes)]

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.features.battle_report.display_text import actor
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import resolve_text_catalog
 from collections.abc import Sequence
@@ -37,7 +38,7 @@ class BattleHitBuffDialog(HitInspectionDialog):
         replay: BattleHitReplayResult | None = None,
         projection=None, participant_names=None, target_resolutions=(),
     ) -> None:
-        self.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.show_for_hit.self', sequence=f'{hit.sequence}', character_name=f'{hit.character_name}'))
+        self.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.show_for_hit.self', sequence=f'{hit.sequence}', character_name=actor(self.text_catalog, hit)))
         self.inspection.set_hit(hit, replay, projection, participant_names=participant_names, target_resolutions=target_resolutions)
         hp_before = "—" if hit.target_hp_before is None else f"{hit.target_hp_before:,.0f}"
         hp_after = "—" if hit.target_hp_after is None else f"{hit.target_hp_after:,.0f}"

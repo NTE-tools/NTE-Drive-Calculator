@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined, role_title
+from src.ui.common.gear_text import gear_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
@@ -432,7 +434,7 @@ def _optimize_saved_equipment(
                 item.get("main_value"),
             )
         )
-        title = localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.equipment.optimization.plan_optimizer.optimize_saved_equipment.fa47b4e7b', '替换{core_term} - {value}', core_term=f'{core_term}', value=f'{current.get(EQUIP_SET_NAME) or core_term}')
+        title = localized_text(getattr(self, 'text_catalog', None), 'auto.features.inventory.equipment.optimization.plan_optimizer.optimize_saved_equipment.fa47b4e7b', '替换{core_term} - {value}', core_term=ui_enum_text(getattr(self, 'text_catalog', None), core_term), value=gear_text(getattr(self, "text_catalog", None), current.get(EQUIP_SET_NAME), "equipment_suit") or str(ui_enum_text(getattr(self, 'text_catalog', None), core_term)))
     current_score = score(current)
     current_margin = None
     ranked = sorted(
@@ -449,10 +451,11 @@ def _optimize_saved_equipment(
     item_label = current.get(EQUIP_SHAPE_ID) if item_kind == "drive" else current.get(EQUIP_SET_NAME)
     asset_catalog = GameUiAssetCatalog(asset_root)
     dialog = QDialog(self)
-    dialog.setWindowTitle(f"{role_name} · {title}")
+    caption = role_title(getattr(self, "text_catalog", None), role_name, custom=role_cfg.get("is_custom", False))
+    dialog.setWindowTitle(joined(" · ", (caption, title)))
     dialog.resize(850, 650)
     layout = QVBoxLayout(dialog)
-    role_header = plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.role_header', role_name=f'{role_name}'))
+    role_header = plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.role_header', role_name=caption))
     role_header.setStyleSheet(
         themed_style(
             "font-size:15px;font-weight:800;color:#4dd0e1;"
@@ -471,12 +474,12 @@ def _optimize_saved_equipment(
         )
     )
     summary = plain_label(
-        resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.summary', summary_text=ui_enum_text(getattr(self, 'text_catalog', None), f'{summary_text}'), value=f"{('形状' if item_kind == 'drive' else '套装')}")
+        resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.summary', summary_text=ui_enum_text(getattr(self, 'text_catalog', None), f'{summary_text}'), value=ui_enum_text(getattr(self, 'text_catalog', None), '形状' if item_kind == 'drive' else '套装'))
     )
     summary.setWordWrap(True)
     summary.setStyleSheet(themed_style("color:#8b949e"))
     layout.addWidget(summary)
-    current_group = QGroupBox(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.current_group') if item_kind == "drive" else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.current_group_2', core_term=f'{core_term}'))
+    current_group = QGroupBox(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.current_group') if item_kind == "drive" else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.current_group_2', core_term=ui_enum_text(getattr(self, 'text_catalog', None), core_term)))
     current_layout = QVBoxLayout(current_group)
     current_layout.addWidget(
         presentation.equipment_card(
@@ -642,7 +645,7 @@ def _optimize_saved_equipment(
             candidate_layout.addWidget(user_label)
         content_layout.insertWidget(_index, candidate_card)
     loader = ReplacementCandidateLoader(dialog, candidates_layout, ranked, append_candidate,
-        is_current=current_context, text_catalog=getattr(self, "text_catalog", None), title=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.loader', value=f"{('驱动' if item_kind == 'drive' else core_term)}"))
+        is_current=current_context, text_catalog=getattr(self, "text_catalog", None), title=resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.optimize_saved_equipment.loader', value=ui_enum_text(getattr(self, 'text_catalog', None), '驱动' if item_kind == 'drive' else core_term)))
     content_layout.addStretch()
     scroll.setWidget(content)
     candidates_layout.addWidget(scroll)

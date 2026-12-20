@@ -17,6 +17,8 @@ def test_catalog_example_rendering_parameters_limits_and_legacy_fallback():
     example_path = root / 'docs/examples/locales/qps-ploc.json'
     payload = json.loads(example_path.read_text(encoding='utf8'))
     sample = make_catalog(payload, base=base)
+    assert payload["messages"] == {key: f"［{text} · extended］" for key, text in base.messages.items()}
+    assert not any(key.startswith("catalog.formula.integer_query.") for key in base.messages)
     # 示例和旧用户补丁都允许缺项；make_catalog 校验显式参数，其余继承发行中文。
     old = make_catalog(dict(format_version=1, catalog_id='nte-ui', locale='en-US',
                             display_name='Old', messages={}), base=base)

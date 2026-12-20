@@ -1,6 +1,7 @@
 # 编辑官方角色成长与好感草稿，并投影基础属性及突破选择。
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
@@ -82,7 +83,7 @@ def _build_base_group(window, character_id: int, detail: dict, editor: dict) -> 
             avatar.setPixmap(pixmap)
             left_layout.addWidget(avatar, alignment=Qt.AlignHCenter)
     # 中文名只作展示；脏草稿始终以传入的正式 character_id 标记。
-    role_name = plain_label(str(character.get("name_zh") or character_id))
+    role_name = plain_label(game_text(getattr(window, "text_catalog", None), "character", character_id, str(character.get("name_zh") or character_id)))
     role_name.setAlignment(Qt.AlignHCenter)
     role_name.setStyleSheet("font-weight:bold;color:#58a6ff;")
     left_layout.addWidget(role_name)
@@ -134,13 +135,18 @@ def _build_base_group(window, character_id: int, detail: dict, editor: dict) -> 
         for row in likeability_bonus.get("properties") or ()
         if str(row.get("property_id") or "")
     }
-    likeability_parts = [
-        f"{_attribute_name(detail, property_id)} {_display_property_value(detail, property_id, value)}"
-        for property_id, value in likeability_properties.items()
+    from src.ui.common.game_display import joined
+    from src.ui.common.gear_text import gear_text
+
+    catalog = resolve_text_catalog(getattr(window, "text_catalog", None))
+    parts = [
+        gear_text(catalog, _attribute_name(detail, key), suffix=" " + _display_property_value(detail, key, value))
+        for key, value in likeability_properties.items()
     ]
-    likeability = QCheckBox(
-        resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_base_group.likeability_6') + (f"（{'、'.join(likeability_parts)}）" if likeability_parts else "")
-    )
+    caption = catalog.render("ui.official_role.build_base_group.likeability_6")
+    if parts:
+        caption = joined("", (caption, " (", joined(", ", parts), ")"))
+    likeability = QCheckBox(caption)
     likeability.setChecked(
         bool(profile.get("likeability_level_10_enabled"))
         and (bool(likeability_properties) or likeability_unknown)
@@ -219,13 +225,7 @@ def _build_base_group(window, character_id: int, detail: dict, editor: dict) -> 
 
     def update_stats() -> None:
         # 本区是成长/家具/好感的基础展示，不冒充含弧盘和觉醒的完整有效面板。
-        unknown = likeability_unknown and likeability.isChecked()
-        for spin in stat_values.values():
-            spin.setSpecialValueText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.battle_report.build.current_scope_label') if unknown else "")
-            if unknown:
-                spin.setValue(spin.minimum())
-        if unknown:
-            return
+        # 十级好感资料缺失时暂不参与计算，面板仍按其余已证实输入正常展示。
         growth = _selected_growth(editor)
         selected = next(
             (

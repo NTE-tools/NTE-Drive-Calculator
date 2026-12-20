@@ -35,7 +35,7 @@ def load_editor_facts(client, dependencies, context_is_current, battle_record_id
     for row in value['character_analysis_scopes']:
         if (not isinstance(row, dict) or set(row) != {'character_id', 'scope'}
                 or type(row['character_id']) is not int or row['character_id'] in scopes
-                or row['scope'] not in (None, 'first', 'second')):
+                or row['scope'] not in (None, 'first', 'middle', 'second')):
             raise NativeAnalysisError('分析核心角色半场归属无效')
         scopes[row['character_id']] = row['scope']
     return facts, scopes

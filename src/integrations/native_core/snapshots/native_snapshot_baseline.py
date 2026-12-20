@@ -35,6 +35,11 @@ class NativeSnapshotBaseline:
         entry = self._entries.get(domain)
         return deepcopy(entry["snapshot"]) if entry is not None else None
 
+    def discard(self, domain):
+        """本次投影被拒绝时，旧基线不能因同一修订重新变干净而复活。"""
+        self._entries.pop(domain, None)
+        self._sizes.pop(domain, None)
+
     def put(self, domain, snapshot, projection=None):
         if not snapshot.get("revision") or snapshot.get("dirty") is not False:
             return

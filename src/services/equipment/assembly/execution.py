@@ -291,11 +291,12 @@ def execute_fast_plan(
         )
 
     # 恢复owner持有外层批次并能释放；独立装配才自行打开批次。
-    scope = (
-        (nullcontext() if runtime.batch_active else runtime.batch())
-        if runtime is not None
-        else service.sync_service.equipment_batch()
-    )
+    if runtime is not None:
+        scope = nullcontext() if runtime.batch_active else runtime.batch()
+    else:
+        opener = getattr(service.sync_service, "equipment_recovery_batch", None)
+        scope = (opener(check_cancelled=service.execution_check, timeout=timeout)
+                 if callable(opener) else service.sync_service.equipment_batch())
     reset_rows = None
     with scope:
         if reset_before_apply:

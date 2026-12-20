@@ -9,7 +9,7 @@ from src.app.window_geometry import fit_dialog_to_available_screen
 from src.domain.names.name_search import match_pinyin
 from src.domain.names.role_name_order import role_name_sort_key
 from src.domain.teams.models import TeamDraft, TeamRole
-from src.features.teams.cards import MemberSlots, role_button, set_role
+from src.features.teams.cards import member_title, MemberSlots, role_button, set_role
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog, set_button_text
 
 
@@ -118,12 +118,12 @@ class TeamEditor(QDialog):
             button.blockSignals(True)
             button.setChecked(selected)
             button.setEnabled(selected or size < 4)
-            button.setAccessibleName(self.text("teams.editor.role_selected" if selected else "teams.editor.role_unselected", role=self._roles[character_id].name))
+            button.setAccessibleName(self.text("teams.editor.role_selected" if selected else "teams.editor.role_unselected", role=member_title(self.text_catalog, self._roles[character_id])))
             button.blockSignals(False)
         for index, button in enumerate(self.member_buttons):
             role = self._roles[self._selected[index]] if index < size else None
             set_role(button, role)
-            button.setAccessibleName(self.text("teams.editor.remove_member", index=index + 1, role=role.name) if role else self.text("teams.editor.empty_member", index=index + 1))
+            button.setAccessibleName(self.text("teams.editor.remove_member", index=index + 1, role=member_title(self.text_catalog, role)) if role else self.text("teams.editor.empty_member", index=index + 1))
         self._update_save()
 
     def _reflow(self, *_):
@@ -133,7 +133,7 @@ class TeamEditor(QDialog):
             self.grid.takeAt(0)
         visible = 0
         for character_id, button in self.role_buttons.items():
-            matches = not keyword or match_pinyin(self._roles[character_id].name, keyword)
+            matches = not keyword or match_pinyin(self._roles[character_id].name, keyword) or match_pinyin(button.text(), keyword)
             button.setVisible(matches)
             if matches:
                 self.grid.addWidget(button, visible // columns, visible % columns)

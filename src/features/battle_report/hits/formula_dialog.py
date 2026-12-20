@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.features.battle_report.display_text import actor
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import resolve_text_catalog
 from collections.abc import Sequence
@@ -41,7 +42,7 @@ class BattleHitFormulaDialog(HitInspectionDialog):
         related_analysis: BattleAnalysisSnapshot | None = None,
         projection=None, related_hit_details=None, participant_names=None, target_resolutions=(),
     ) -> None:
-        self.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.self', sequence=f'{hit.sequence}', character_name=f'{hit.character_name}'))
+        self.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.set_hit.self', sequence=f'{hit.sequence}', character_name=actor(self.text_catalog, hit)))
         self.inspection.set_hit(hit, replay, projection, participant_names=participant_names, target_resolutions=target_resolutions)
         sections = [BattleHitReplayExplanationService.build(
             hit,
@@ -51,6 +52,8 @@ class BattleHitFormulaDialog(HitInspectionDialog):
             projection=projection, allow_projection_fallback=False,
             text_catalog=getattr(self, 'text_catalog', None),
         )]
+        if counterfactual is None and getattr(replay, "conditional_damage", None) is not None:
+            sections.append(localized_text(self.text_catalog, "battle.conditional.damage", "条件复算 {damage}", damage=f"{replay.conditional_damage:,.0f}") + "\n" + replay.conditional_basis)
         related_hits = {
             row.event_id: row for row in (() if related_analysis is None else related_analysis.hits)
         }

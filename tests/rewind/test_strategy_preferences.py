@@ -3,6 +3,7 @@ from copy import deepcopy
 from contextlib import closing
 import json
 import sqlite3
+from unittest.mock import patch
 
 import pytest
 
@@ -19,11 +20,12 @@ def service(path):
 
 
 def legacy_account(path, legacy=None, dual=None):
-    with UserDataDao(path, account_id='synthetic'):
-        pass
-    with sqlite3.connect(path) as db:
-        db.execute('DELETE FROM schema_migration WHERE version=53')
-        db.execute("DELETE FROM application_setting_copy WHERE setting_key LIKE 'rewind_strategy_%'")
+    # 直接构造真实的 v52 库，不能只删 v53 记录而保留后续迁移。
+    with patch("src.storage.sqlite.user_data_base.SCHEMA_VERSION", 52):
+        with UserDataDao(path, account_id='synthetic'):
+            pass
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("SELECT MAX(version) FROM schema_migration").fetchone()[0] == 52
         for key, value in [('rewind_recommendation', legacy or {}), ('rewind_dual_target', dual or {})]:
             db.execute('INSERT INTO application_setting_copy VALUES (?,?,?)', (key, json.dumps(value), 'fixture'))
 

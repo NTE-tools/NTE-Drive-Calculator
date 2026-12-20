@@ -63,6 +63,10 @@ class ComparisonCapture(QObject):
         return self._state
 
     @property
+    def capacity(self) -> dict | None:
+        return getattr(self._services["native"], "capacity", None)
+
+    @property
     def comparison(self) -> BattleCaptureComparisonState:
         return BattleCaptureComparisonState(
             native=self._states['native'], packet=self._states['packet'],
@@ -212,6 +216,7 @@ class ComparisonCapture(QObject):
                 message=message, error='；'.join(errors) or None,
                 error_code='CaptureComparisonError' if errors else None,
                 persistence_status='discarded_restart' if discarded else primary.persistence_status,
+                capacity=native.capacity,
                 end_reason='scene_transition' if self._scene_transition and not errors else primary.end_reason,
             )
         else:
@@ -220,7 +225,8 @@ class ComparisonCapture(QObject):
             message = {'starting': '正在启动 DLL 与抓包两路采集……',
                        'running': '双路采集中：DLL 与抓包分别保存，主视图优先显示 DLL。',
                        'stopping': '正在收尾两路采集，各路战报独立保存……'}[phase]
-            self._state = BattleCaptureState(phase=phase, message=message, running=True, summary=summary)
+            self._state = BattleCaptureState(phase=phase, message=message, running=True, summary=summary,
+                                             capacity=native.capacity)
         self.comparison_changed.emit(self.comparison)
         for handler in tuple(self._handlers):
             try:

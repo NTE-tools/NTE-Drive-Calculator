@@ -20,7 +20,7 @@ from src.services.battle_report.replay.special_numeric import (
 )
 
 _LOCALE_PREFIX = "battle_report.topple."
-_HALF_LABELS = {"upper": "上半场", "lower": "下半场"}
+_HALF_LABELS = {"upper": "上半场", "middle": "中场", "lower": "下半场"}
 
 
 def _text(text_catalog, key: str, fallback: str, **values: object) -> str:

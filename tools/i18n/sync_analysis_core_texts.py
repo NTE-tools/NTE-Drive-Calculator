@@ -128,15 +128,16 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     source = args.source / "src" if (args.source / "src").is_dir() else args.source
     zh = json.loads(ZH.read_text(encoding="utf-8"))
-    entries = plan(collect(source), zh["messages"])
+    entries = plan(collect(source), zh["ui"]["messages"])
     print(f"missing={len(entries)} templates={sum(k.startswith('analysis_core.template') for k in entries)}")
     if args.check:
         return 1 if entries else 0
     qps = json.loads(QPS.read_text(encoding="utf-8"))
     for key, text in entries.items():
-        zh["messages"][key] = text
+        zh["ui"]["messages"][key] = text
         qps["messages"][key] = f"［{text} · extended］"
-    _write(ZH, zh)
+    from tools.i18n.language_pack import serialize
+    ZH.write_bytes(serialize(zh))
     _write(QPS, qps)
     return 0
 

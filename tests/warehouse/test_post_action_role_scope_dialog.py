@@ -73,6 +73,74 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
         self.addCleanup(close_owner)
         return dialog
 
+    def assert_range_rendered(self, label, expected):
+        # 读取 QLabel 自己排版后的文本，而不是对源码字符串自行剥离标签。
+        from PySide6.QtGui import QTextDocument
+
+        label.ensurePolished()
+        flags = label.textInteractionFlags()
+        label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        label.setSelection(0, len(expected))
+        try:
+            self.assertEqual(label.selectedText(), expected)
+            self.assertEqual(label.textFormat(), Qt.RichText)
+            doc = QTextDocument()
+            doc.setHtml(label.text())
+            self.assertEqual(doc.toPlainText(), expected)
+            # 不固定主题色，只检查未生效类别带独立前景样式。
+            if "0/0" in expected:
+                self.assertNotEqual(doc.find("0/0").charFormat().foreground().style(), Qt.NoBrush)
+        finally:
+            label.setSelection(0, 0)
+            label.setTextInteractionFlags(flags)
+
+    def test_type_range_patch_text_is_literal_in_both_states(self):
+        from dataclasses import replace
+        from src.ui.common.text_catalog import resolve_text_catalog
+        from src.ui.equipment_management.scope_dialogs import type_range_label, type_range_summary
+
+        base = resolve_text_catalog(None)
+        catalog = replace(base, locale="en-US", messages={
+            **base.messages,
+            "warehouse.management.rules.type_drive": "D & <b>A</b>",
+            "warehouse.management.rules.type_tape": "C <i>B</i>",
+        })
+        label = type_range_label()
+        self.addCleanup(label.deleteLater)
+        for scope, expected in (("drive", "D & <b>A</b> 12/12, C <i>B</i> 0/0"),
+                                ("tape", "D & <b>A</b> 0/0, C <i>B</i> 3/5")):
+            label.setText(type_range_summary(scope, 12, 12, 3, 5, text_catalog=catalog))
+            self.assert_range_rendered(label, expected)
+
+    def test_range_summary_refreshes_on_live_language_change(self):
+        import json
+        from src.domain.localization.catalog import make_catalog
+        from src.integrations.preferences.locale_files import LocaleFiles
+        from src.ui.common.display_projection import set_display_catalog
+        from src.ui.common.live_language import LiveCatalog, refresh_language
+        from src.ui.equipment_management.scope_dialogs import type_range_label, type_range_summary
+
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            files = LocaleFiles(root / "assets/locales", Path(directory))
+            base = files.base
+            label = type_range_label()
+            self.addCleanup(label.deleteLater)
+            self.addCleanup(set_display_catalog, None)
+            label.text_catalog = LiveCatalog(base)
+            label._language_excluded = frozenset()
+            label._nav_buttons = {}
+            set_display_catalog(base)
+            label.setText(type_range_summary("drive", 12, 12, 3, 5, text_catalog=label.text_catalog))
+            pseudo = make_catalog(json.loads((root / "docs/examples/locales/qps-ploc.json").read_bytes()), base=base)
+            for catalog in (files.load("en-US"), files.load("ko-KR"), files.load("zh-Hant"), pseudo, base):
+                with self.subTest(locale=catalog.locale):
+                    refresh_language(label, catalog)
+                    drive = catalog.render("warehouse.management.rules.type_drive")
+                    tape = catalog.render("warehouse.management.rules.type_tape")
+                    separator = ", " if catalog.locale in ("en-US", "ko-KR") else "，"
+                    self.assert_range_rendered(label, f"{drive} 12/12{separator}{tape} 0/0")
+
     def test_effective_type_counts_change_without_losing_inactive_choices_in_both_entries(self):
         from src.ui.equipment_management.scope_dialogs import TypeRangeDialog
 
@@ -85,13 +153,15 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
                         widgets["type_scope"].setCurrentIndex(widgets["type_scope"].findData(scope))
                         self.assertIn(f"{inactive} 0/0", widgets["type_range_summary"].text())
                         self.assertNotIn("不生效", widgets["type_range_summary"].text())
-                        self.assertIn("color:", widgets["type_range_summary"].text())
+                        expected = "驱动 2/2，卡带 0/0" if scope == "drive" else "驱动 0/0，卡带 2/2"
+                        self.assert_range_rendered(widgets["type_range_summary"], expected)
                         picker = TypeRangeDialog(manager, manager._shape_options, manager._set_options,
                                                  ["H_3"], ["套装甲"], type_scope=scope)
                         self.addCleanup(picker.close)
                         picker.shape_buttons[1][0].click()
                         picker.set_checks[1][0].click()
                         self.assertEqual((["H_3", "V_3"], ["套装甲", "套装乙"]), picker.selected_values())
+                        self.assert_range_rendered(picker.range_summary, expected)
                         # 未生效类别也能编辑记忆值；单点与全选必须使用相同选择口径。
                         controls = [button for button, *_ in picker.shape_buttons + picker.set_checks]
                         self.assertTrue(all(button.isEnabled() for button in controls))
@@ -104,14 +174,14 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
                         self.assertEqual((["H_3", "V_3"], ["套装甲", "套装乙"]), picker.selected_values())
                         self.assertIn(f"{inactive} 0/0", widgets["type_range_summary"].text())
                     widgets["type_scope"].setCurrentIndex(widgets["type_scope"].findData("all"))
-                    self.assertIn("驱动 2/2", widgets["type_range_summary"].text())
+                    self.assert_range_rendered(widgets["type_range_summary"], "驱动 2/2，卡带 2/2")
                     self.assertIn("卡带 2/2", widgets["type_range_summary"].text())
 
     def test_manager_type_summary_keeps_numbers_on_one_line_beside_picker_in_three_themes(self):
         theme_before = current_theme_name()
         self.addCleanup(lambda: apply_app_theme(self.app, theme_before))
         with tempfile.TemporaryDirectory() as directory:
-            for theme in ("black",):
+            for theme in ("dark", "black", "light"):
                 with self.subTest(theme=theme):
                     apply_app_theme(self.app, theme)
                     manager = self.make_manager(directory, default_post_action_config())
@@ -119,7 +189,11 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
                     manager.show()
                     self.app.processEvents()
                     for module in ("discard", "lock"):
-                        summary = manager._widgets[module]["type_range_summary"]
+                        widgets = manager._widgets[module]
+                        widgets["type_scope"].setCurrentIndex(widgets["type_scope"].findData("drive"))
+                        self.app.processEvents()
+                        summary = widgets["type_range_summary"]
+                        self.assert_range_rendered(summary, "驱动 2/2，卡带 0/0")
                         self.assertFalse(summary.wordWrap())
                         self.assertGreaterEqual(summary.width(), summary.minimumSizeHint().width())
                         self.assertTrue(summary.visibleRegion().contains(summary.contentsRect()))
@@ -426,6 +500,7 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
                         return QDialog.Accepted
                 with patch("src.ui.equipment_management.rule_editor.TypeRangeDialog", AcceptWithoutDrives):
                     editor._open_range_dialog()
+            self.assert_range_rendered(editor.range_summary, "驱动 0/0，卡带 3/3")
             summary = editor.range_summary.text()
             with patch.object(QMessageBox, "warning", side_effect=AssertionError("规则保存校验失败")):
                 editor._save_rule()
@@ -448,7 +523,7 @@ class PostActionRoleScopeDialogTests(unittest.TestCase):
                                           shapes, sets, Path("config"))
         self.addCleanup(drive_editor.deleteLater)
         # 二格驱动同样默认纳入范围。
-        self.assertIn("驱动 4/4", drive_editor.range_summary.text())
+        self.assert_range_rendered(drive_editor.range_summary, "驱动 4/4，卡带 0/0")
 
     def test_drive_editor_normal_and_constrained_windows_have_one_scroll_and_reachable_stats(self):
         original_theme = current_theme_name()

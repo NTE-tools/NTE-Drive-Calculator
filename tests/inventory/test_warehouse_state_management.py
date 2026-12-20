@@ -6,11 +6,19 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 
+class _CompleteSnapshot:
+    read_consistent_state = staticmethod(nullcontext)
+
+    def inventory_snapshot_summary(self, snapshot_id):
+        count = len(self.list_inventory_items(snapshot_id))
+        return {"source": "nte_core", "complete": True, "declared_item_count": count, "stored_item_count": count}
+
+
 class WarehouseStateManagementTests(unittest.TestCase):
     def test_reviewed_preview_target_reaches_uid_plan_writer_and_confirmed_snapshot(self):
         from src.services.inventory.management.warehouse_state_management import WarehouseStateManagementService
 
-        class Dao:
+        class Dao(_CompleteSnapshot):
             snapshot_id = 7
 
             def __enter__(self):
@@ -132,7 +140,7 @@ class WarehouseStateManagementTests(unittest.TestCase):
             {"uid_slot": 2, "uid_serial": 20, "locked": False, "discarded": False},
         ]
 
-        class Dao:
+        class Dao(_CompleteSnapshot):
             snapshot_id = 7
 
             def __enter__(self):
@@ -629,6 +637,58 @@ def test_saved_snapshot_does_not_confirm_mismatches_or_visual_data(tmp_path):
     latest, verified, detail = service._wait_for_confirmation(saved, changes, timeout=0, progress_callback=None)
     assert latest is None and not verified
     assert "未在限定时间" in detail and "nte-core" not in detail
+
+
+def test_notified_snapshot_must_still_be_current_and_complete():
+    from src.services.inventory.management.warehouse_state_management import WarehouseStateManagementService
+
+    changes = ({"equipment": {"slot": 1, "serial": 11}, "target_state": "discarded"},)
+    for current, source, complete, count in (
+        (3, "nte_core", True, 1), (2, "visual", True, 1),
+        (2, "nte_core", False, 1), (2, "nte_core", True, 2),
+    ):
+        dao = SimpleNamespace(
+            current_inventory_snapshot_id=lambda: current,
+            read_consistent_state=nullcontext,
+            inventory_snapshot_summary=lambda _: {
+                "source": source, "complete": complete, "declared_item_count": count,
+                "stored_item_count": count,
+            },
+            list_inventory_items=lambda n: [{"uid_slot": 1, "uid_serial": 11, "discarded": n == 2}],
+        )
+
+        def wait_for_snapshot(*, after_snapshot_id, timeout):
+            if after_snapshot_id == 1:
+                return SimpleNamespace(last_snapshot_id=2)
+            raise TimeoutError
+
+        service = WarehouseStateManagementService(
+            "fixture", SimpleNamespace(wait_for_snapshot=wait_for_snapshot), dao_factory=lambda _: nullcontext(dao),
+        )
+        latest, verified, _ = service._wait_for_confirmation(1, changes, timeout=1, progress_callback=None)
+        assert not verified and latest != 2
+
+
+def test_late_confirmation_rejects_incomplete_or_superseded_snapshots():
+    from src.services.inventory.management.warehouse_state_management import WarehouseStateManagementService
+
+    changes = ({"equipment": {"slot": 1, "serial": 11}, "target_state": "discarded"},)
+    for complete, declared, stored, current in (
+        (False, 1, 1, 2), (True, 2, 1, 2), (True, 2, 2, 2), (True, 1, 1, 3),
+    ):
+        reads = iter((2, current))
+        dao = SimpleNamespace(
+            current_inventory_snapshot_id=lambda: next(reads),
+            read_consistent_state=nullcontext,
+            inventory_snapshot_summary=lambda _: {
+                "source": "nte_core", "complete": complete, "declared_item_count": declared,
+                "stored_item_count": stored,
+            },
+            list_inventory_items=lambda _: [{"uid_slot": 1, "uid_serial": 11, "discarded": True}],
+        )
+        service = WarehouseStateManagementService("fixture", SimpleNamespace(), dao_factory=lambda _: nullcontext(dao))
+        latest, verified, _ = service._wait_for_confirmation(1, changes, timeout=0, progress_callback=None)
+        assert latest is None and not verified
 
 
 if __name__ == "__main__":

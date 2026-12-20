@@ -5,6 +5,7 @@ from __future__ import annotations
 from html import escape
 
 
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog, rich_label
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPixmap
@@ -215,6 +216,7 @@ def _equip_card(
     item_icon_path=None,
     replacement_text=None,
     main_value=None,
+    drive_pixmap=_representative_drive_pixmap,
 ):
     # 手动替换是已有位置的变动；NEW 与 CHANGE 互斥，不把替换当新增。
     is_new = bool(is_new) and not bool(is_changed)
@@ -243,7 +245,7 @@ def _equip_card(
                 Qt.SmoothTransformation,
             )
             if item_icon_path
-            else _representative_drive_pixmap(
+            else drive_pixmap(
                 self.app_context.paths.game_ui_asset_root,
                 shape_id,
                 quality or "Gold",
@@ -270,7 +272,17 @@ def _equip_card(
     label_color = theme_color("#4dd0e1")
     label_bg = theme_rgba("#4dd0e1", 0.10)
     label_border = label_color
-    name_lbl = rich_label(f"<b>{escape(label)}</b>")
+    from src.ui.common.game_text import GameText
+    catalog = getattr(self, "text_catalog", None)
+    if not isinstance(label, GameText) and not shape_id:
+        label = gear_text(catalog, label, "equipment_suit")
+    if isinstance(label, GameText):
+        name_lbl = plain_label(label)
+        font = name_lbl.font()
+        font.setBold(True)
+        name_lbl.setFont(font)
+    else:
+        name_lbl = rich_label(f"<b>{escape(label)}</b>")
     # Both result and saved-plan cards use a modestly larger, consistent
     # header line.  The stat line stays at 12px, so the hierarchy is clear
     # without making the card disproportionately tall.
@@ -318,7 +330,7 @@ def _equip_card(
         main_text = str(main_stat)
         if main_value is not None:
             main_text = f"{main_text} {_format_equipment_stat_display(main_value)}{'%' if '%' in main_text else ''}"
-        ms_block = plain_label(main_text)
+        ms_block = plain_label(gear_text(catalog, main_stat, suffix=main_text[len(str(main_stat)):]))
         ms_block.setStyleSheet(
             f"border:1px solid {main_border};background:{main_background};"
             f"border-radius:6px;padding:{'5px 12px' if is_feature_card else '4px 12px'};font-size:{header_font_size or 13}px;color:{mc};font-weight:700"
@@ -377,7 +389,7 @@ def _equip_card(
             sw = self._stat_w(sn, weights)
             color = self._stat_c(sw)
             stat_border, stat_background = _stat_chip_surface(color)
-            block = rich_label(f"{escape(sn)} <b>{escape(_format_equipment_stat_display(sv))}</b>")
+            block = plain_label(gear_text(catalog, sn, suffix=f" {_format_equipment_stat_display(sv)}"))
             block.setAlignment(Qt.AlignCenter)
             block.setStyleSheet(
                 f"border:1px solid {stat_border};background:{stat_background};border-radius:6px;padding:5px 12px;font-size:{'13px' if is_feature_card else '12px'};color:{color};font-weight:600"
@@ -449,6 +461,7 @@ class EquipmentPresentation(EquipmentLoadoutComparisonPresentationMixin):
     def __init__(self, *, app_context, dialog_parent) -> None:
         self.app_context = app_context
         self.dialog_parent = dialog_parent
+        self.text_catalog = getattr(dialog_parent, "text_catalog", None)
         self.result_card = None
         self.result_content_layout = None
         self.role_selector = None

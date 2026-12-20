@@ -47,7 +47,10 @@ def assess_quality(inputs, static_database, config_dir, matching, cancel_check, 
         default = orchestrator.roles_db[role]['default_set']
         default_id = str(orchestrator.sets_db[default]['suit_id'])
         set_matching_suits(matching,1036,default_id,(*effective_matching_suits(matching,1036,default_id),'Suit6'))
-    context = timed_call(timings, "quality.matching", build_equipment_match_context,orchestrator, matching, cancel_check=cancel_check)
+    context = timed_call(
+        timings, "quality.matching", build_equipment_match_context, orchestrator, matching,
+        cancel_check=cancel_check, reuse_connection=False,
+    )
     if context.errors or context.missing_character_ids:
         raise ValueError('角色评分资料不完整，请补齐资料后重新生成驱动保留线。')
     scorer = ScoringEngine(config_dir, static_database_path=static_database,
@@ -107,7 +110,7 @@ def generate_first_rules(*, database, static_database, config_dir, config, match
     identity, version = recommendation_account_identity(database), file_identity(files)
     check_context()
     with warehouse_staging(config_dir, staging).freeze(
-        static_database, files[2], cancel_check=cancel_check, phase="first_grade",
+        static_database, files[2], cancel_check=cancel_check, phase="first_grade", check_context=check_context,
     ) as workspace:
         frozen = freeze_warehouse_calculation_inputs(database, workspace.static,
             workspace.config, cancel_check=cancel_check)

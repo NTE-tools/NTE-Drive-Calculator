@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 
+from src.ui.common.game_display import field_caption, joined
+from src.ui.common.gear_text import gear_text
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -292,8 +294,15 @@ def _display_bonus_stat_label(stat, *, text_catalog=None):
     """Compact attribute-damage labels without changing their calculation keys."""
     label = str(stat or "")
     if "属性" in label and "伤害" in label:
-        return localized_text(text_catalog, 'auto.features.allocation.results.results_bonus_view.display_bonus_stat_label.f86a97d66', '{value}属性伤害', value=f"{label.split(ui_enum_text(text_catalog, '属性'), 1)[0]}")
-    return label
+        key = "auto.features.allocation.results.results_bonus_view.display_bonus_stat_label.f86a97d66"
+        prefix = label.split("属性", 1)[0]
+        # 先用已登记的原文模板匹配整条属性简称，不能拿译文切分原始属性名。
+        compact = localized_text(None, key, "{value}属性伤害", value=prefix)
+        translated = ui_enum_text(text_catalog, compact)
+        if translated != compact or hasattr(translated, "translated"):
+            return translated
+        return localized_text(text_catalog, key, "{value}属性伤害", value=prefix)
+    return gear_text(text_catalog, label)
 
 
 def _role_stat_priority_stats(self, role_name):
@@ -638,7 +647,7 @@ def _show_bonus_comparison_dialog(
 ):
     priority_stats = list(priority_stats if priority_stats is not None else self._role_stat_priority_stats(role_name))
     dlg = QDialog(getattr(self, "dialog_parent", None))
-    dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.show_bonus_comparison_dialog.dlg', role_name=f'{role_name}', value=f'{self._bonus_summary_mode_label(mode)}'))
+    dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.show_bonus_comparison_dialog.dlg', role_name=gear_text(getattr(self, "text_catalog", None), role_name, "character"), value=f'{self._bonus_summary_mode_label(mode)}'))
     dlg.setMinimumSize(680, 360)
     dlg.setStyleSheet(current_style_sheet())
     layout = QVBoxLayout(dlg)
@@ -665,7 +674,9 @@ def _show_bonus_comparison_dialog(
 
 def _show_bonus_summary_dialog(self, role_name, rows, mode="equipment"):
     dlg = QDialog(getattr(self, "dialog_parent", None))
-    dlg.setWindowTitle(f"{role_name} {self._bonus_summary_mode_label(mode)}")
+    caption = gear_text(getattr(self, "text_catalog", None), role_name, "character")
+    dlg.setWindowTitle(joined(" ", (caption, field_caption(getattr(self, "text_catalog", None),
+                                                            self._bonus_summary_mode_label(mode)))))
     dlg.setMinimumSize(360, 420)
     dlg.setStyleSheet(current_style_sheet())
     layout = QVBoxLayout(dlg)

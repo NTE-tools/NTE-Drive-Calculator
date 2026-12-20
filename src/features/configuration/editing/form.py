@@ -3,16 +3,21 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined, role_title
+from src.ui.common.gear_text import gear_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from copy import deepcopy
 from typing import TYPE_CHECKING
 from time import perf_counter
 
+from src.app.window_geometry import fit_dialog_to_available_screen
+from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QInputDialog,
+    QComboBox,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -202,7 +207,7 @@ def _add_extra_shape_buff_row(
     property_combo.setMaxVisibleItems(6)
     property_combo.addItem(resolve_text_catalog(text_catalog).render('ui.configuration.add_extra_shape_buff_row.property_combo'), "")
     for label, property_id in getattr(page, "_config_shape_bonus_choices", ()):
-        property_combo.addItem(str(label), str(property_id))
+        property_combo.addItem(gear_text(text_catalog, label), str(property_id))
     selected_index = property_combo.findData(str(selected_property))
     property_combo.setCurrentIndex(selected_index if selected_index >= 0 else 0)
     ownership = "点击“保存”后写入当前账号的自建角色数据。"
@@ -255,9 +260,9 @@ def _add_role_weight_group(page, data, role_name, role_data, form_layout, rebuil
         weight_row = QHBoxLayout()
         weight_row.setSpacing(6)
         weight_row.addWidget(plain_label(
-            getattr(page, "_config_weight_property_labels", {}).get(
+            gear_text(text_catalog, getattr(page, "_config_weight_property_labels", {}).get(
                 weight_key, weight_key
-            )
+            ))
         ))
         spin = NoWheelDoubleSpinBox()
         spin.setObjectName(f"weight-{field_name}-{weight_key}")
@@ -290,7 +295,7 @@ def _add_custom_target_suit_row(page, role_name, role_data, form_layout, *, text
     combo.setMaxVisibleItems(8)
     combo.addItem(resolve_text_catalog(text_catalog).render('ui.configuration.add_custom_target_suit_row.combo'), "")
     for label, suit_id in getattr(page, "_config_suit_choices", ()):
-        combo.addItem(str(label), str(suit_id))
+        combo.addItem(gear_text(text_catalog, label, "equipment_suit"), str(suit_id))
     target_suit_id = str(role_data.get("target_suit_id") or "")
     index = combo.findData(target_suit_id)
     combo.setCurrentIndex(index if index >= 0 else 0)
@@ -381,11 +386,15 @@ def official_shape_display_rows(window, role_data: dict) -> tuple[tuple[str, QLa
     rows = []
     for property_id, raw_value in (role_data.get("extra_shape_buffs") or {}).items():
         label = str(property_labels.get(property_id) or property_id)
-        rows.append(f"{label}：{float(raw_value):g}")
-    bonus = plain_label("、".join(rows) if rows else resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.configuration.official_shape_display_rows.bonus'))
+        rows.append(gear_text(getattr(window, "text_catalog", None), label, suffix=f"：{float(raw_value):g}"))
+    bonus = plain_label(joined("、", rows) if rows else resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.configuration.official_shape_display_rows.bonus'))
     bonus.setToolTip(plain_tooltip(ui_enum_text(getattr(window, 'text_catalog', None), tooltip)))
     return (("额外形状标签", shape_label), ("额外形状加成", bonus))
 
+
+
+def _display_role(catalog, data):
+    return role_title(catalog, data["name_zh"], data.get("character_id"), custom=data.get("is_custom", False))
 
 
 def _populate_config_role_tab(page, data, role_name, tab_scroll, rebuild_all_tabs, *, text_catalog=None):
@@ -400,9 +409,10 @@ def _populate_config_role_tab(page, data, role_name, tab_scroll, rebuild_all_tab
     form_layout.setSpacing(12)
     form_layout.setContentsMargins(12, 12, 12, 12)
 
-    source_text = resolve_text_catalog(text_catalog).render('frontend.configuration.editing.form.populate_config_role_tab.text', value=f"{role_data['name_zh']}")
+    source_text = resolve_text_catalog(text_catalog).render('frontend.configuration.editing.form.populate_config_role_tab.text', value=_display_role(text_catalog, role_data))
     if not role_data.get("is_custom"):
-        source_text += "\n额外形状：发行静态资源库 · 只读"
+        source_text = joined("", (source_text, resolve_text_catalog(text_catalog).render(
+            "auto.features.configuration.editing.form.populate_config_role_tab.t375e2173")))
     source = plain_label(source_text)
     source.setStyleSheet(themed_style("color:#8b949e;font-size:12px"))
     form_layout.addWidget(source)
@@ -446,7 +456,7 @@ def render_roles_form(page, data, active_role=None, *, text_catalog=None):
             if tab:
                 tab_indices[tab.property("role_key")] = index
         for role_name, index in tab_indices.items():
-            visible = match_pinyin(data[role_name]["name_zh"], keyword) if keyword else True
+            visible = not keyword or match_pinyin(data[role_name]["name_zh"], keyword) or match_pinyin(roles_tabs.tabText(index), keyword)
             roles_tabs.setTabVisible(index, visible)
 
     def load_current_tab():
@@ -474,7 +484,7 @@ def render_roles_form(page, data, active_role=None, *, text_catalog=None):
             tab_scroll.setWidgetResizable(True)
             tab_scroll.setProperty("role_key", role_name)
             tab_scroll.setProperty("loaded", False)
-            index = roles_tabs.addTab(tab_scroll, data[role_name]["name_zh"])
+            index = roles_tabs.addTab(tab_scroll, _display_role(text_catalog, data[role_name]))
             tab_indices[role_name] = index
 
         role_search = getattr(page, "config_role_search", None)
@@ -505,16 +515,30 @@ def add_weight(page, rn, data, cb, weight_field="weights", *, text_catalog=None)
     if not available:
         QMessageBox.information(page, resolve_text_catalog(text_catalog).render('ui.configuration.add_weight.qmessagebox'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.configuration.add_weight.qmessagebox_2')))
         return
-    label, accepted = QInputDialog.getItem(
-        page, resolve_text_catalog(text_catalog).render('ui.configuration.add_weight.label_accepted'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.configuration.add_weight.label_accepted_2')), [row[0] for row in available], 0, False,
-    )
-    if accepted:
-        property_id = dict(available).get(str(label))
-        if property_id:
-            data[rn].setdefault(weight_field, {})[property_id] = 0.5
-            page._config_dirty_character_ids.add(int(data[rn]["character_id"]))
-            _stage_weight_draft(page, data)
-            cb()
+    catalog = resolve_text_catalog(text_catalog)
+    dialog = QInputDialog(page)
+    try:
+        dialog.setWindowTitle(catalog.render("ui.configuration.add_weight.label_accepted"))
+        dialog.setLabelText(catalog.render("ui.configuration.add_weight.label_accepted_2"))
+        # 选项即使译名相同也不反查文字；按正式属性 ID 保存。
+        dialog.setComboBoxItems([str(gear_text(catalog, name)) for name, _ in available])
+        dialog.setComboBoxEditable(False)
+        choices_box = dialog.findChild(QComboBox)
+        if choices_box is None:
+            return
+        for index, (_, identity) in enumerate(available):
+            choices_box.setItemData(index, identity)
+        fit_dialog_to_available_screen(dialog, QSize(360, 150))
+        if not dialog.exec():
+            return
+        property_id = choices_box.currentData()
+    finally:
+        dialog.deleteLater()
+    if property_id:
+        data[rn].setdefault(weight_field, {})[property_id] = 0.5
+        page._config_dirty_character_ids.add(int(data[rn]["character_id"]))
+        _stage_weight_draft(page, data)
+        cb()
 
 
 def _mark_shape_bonus_dirty(page, role_data):

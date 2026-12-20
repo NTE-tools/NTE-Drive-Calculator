@@ -272,13 +272,39 @@ def _registry_game_roots() -> list[Path]:
     return registry_roots
 
 
+def is_hd_game_directory(path: Path) -> bool:
+    folder = STANDARD_GAME_EXECUTABLE_RELATIVE_PATH.parts[0]
+    return path.name.casefold() == "hd" and path.parent.name.casefold() == folder.casefold()
+
+
+def moved_hd_game_executable(previous: Path, configured: str) -> Path | None:
+    """只读核对同一标准安装的 hd 迁移，不搜索其他游戏目录。"""
+    if not previous.is_absolute() or not previous.match(str(STANDARD_GAME_EXECUTABLE_RELATIVE_PATH)):
+        return None
+    install = previous.parents[len(GAME_EXECUTABLE_WITHIN_INSTALL_PATH.parts) - 1]
+    candidate = install / "hd" / GAME_EXECUTABLE_WITHIN_INSTALL_PATH
+    selected = configured.strip().strip('"')
+    if selected and Path(selected).expanduser() not in (previous, candidate):
+        return None
+    try:
+        previous.lstat()
+    except FileNotFoundError:
+        if candidate.is_file() and candidate.resolve() == candidate:
+            return candidate
+    return None
+
+
 def _candidate_game_executables(root: Path) -> tuple[Path, ...]:
     if root.name.casefold() == GAME_EXECUTABLE_NAME.casefold():
         return (root,)
-    candidates = [root / STANDARD_GAME_EXECUTABLE_RELATIVE_PATH]
-    if root.name.casefold() == "neverness to everness":
-        candidates.insert(0, root / GAME_EXECUTABLE_WITHIN_INSTALL_PATH)
-    return tuple(candidates)
+    if is_hd_game_directory(root):
+        return (root / GAME_EXECUTABLE_WITHIN_INSTALL_PATH,)
+    folder = STANDARD_GAME_EXECUTABLE_RELATIVE_PATH.parts[0]
+    install = root if root.name.casefold() == folder.casefold() else root / folder
+    return (
+        install / "hd" / GAME_EXECUTABLE_WITHIN_INSTALL_PATH,
+        install / GAME_EXECUTABLE_WITHIN_INSTALL_PATH,
+    )
 
 
 def _default_game_search_roots() -> list[Path]:

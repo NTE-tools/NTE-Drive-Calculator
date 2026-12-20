@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from pathlib import Path
 
@@ -59,7 +60,7 @@ class CultivationSingleEditor(QWidget):
         self.role_button.setObjectName("cultivationCalculatorRoleSelector")
         role_header.addWidget(self.role_button)
         role_header.addWidget(plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.section.label'), role))
-        self.character_toggle = participation_toggle(role, "角色养成")
+        self.character_toggle = participation_toggle(role, "角色养成", text_catalog=self.text_catalog)
         role_header.addWidget(self.character_toggle)
         role_body.addLayout(role_header)
         self.current_level, self.current_stage = self._level_fields(role, text_catalog=getattr(self, 'text_catalog', None))
@@ -74,7 +75,7 @@ class CultivationSingleEditor(QWidget):
         skill_header = QHBoxLayout()
         skill_header.addStretch(1)
         skill_header.addWidget(plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.section.label'), skills))
-        self.skills_toggle = participation_toggle(skills, "技能目标")
+        self.skills_toggle = participation_toggle(skills, "技能目标", text_catalog=self.text_catalog)
         skill_header.addWidget(self.skills_toggle)
         skills_body.addLayout(skill_header)
         self.skills_grid = QGridLayout()
@@ -100,7 +101,7 @@ class CultivationSingleEditor(QWidget):
         self.fork_button.setObjectName("cultivationCalculatorForkSelector")
         identity_row.addWidget(self.fork_button)
         identity_row.addWidget(plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.section.label'), identity))
-        self.fork_toggle = participation_toggle(fork, "弧盘养成")
+        self.fork_toggle = participation_toggle(fork, "弧盘养成", text_catalog=self.text_catalog)
         identity_row.addWidget(self.fork_toggle)
         fork_body.addWidget(identity)
         self.fork_current_level, self.fork_current_stage = self._level_fields(fork, text_catalog=getattr(self, 'text_catalog', None))
@@ -230,8 +231,8 @@ class CultivationSingleEditor(QWidget):
             badge = plain_label(skill.category, card)
             style_skill_badge(badge)
             line.addWidget(badge)
-            name = plain_label(skill.name, card)
-            name.setToolTip(skill.name)
+            name = plain_label(game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name), card)
+            name.setToolTip(game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name))
             name.setMinimumWidth(0)
             name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             line.addWidget(name, 1)

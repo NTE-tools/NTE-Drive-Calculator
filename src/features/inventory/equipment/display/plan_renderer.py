@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import loadout_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from collections.abc import Callable, Mapping
@@ -344,7 +345,7 @@ def _render_equip_role(self, role_name, rd, *, target_layout=None):
     role_hdr = QHBoxLayout(role_header)
     role_hdr.setContentsMargins(0, 0, 0, 0)
     role_hdr.setSpacing(8)
-    rnl = plain_label(display_role_name)
+    rnl = plain_label(loadout_caption(getattr(self, "text_catalog", None), rd, display_role_name))
     rnl.setAlignment(Qt.AlignmentFlag.AlignCenter)
     rnl.setFixedHeight(header_height)
     rnl.setStyleSheet(

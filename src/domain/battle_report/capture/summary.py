@@ -48,6 +48,7 @@ class BattleAbyssSummary:
     success: bool = False
     first_half: BattleAbyssHalfSummary | None = None
     second_half: BattleAbyssHalfSummary | None = None
+    middle_half: BattleAbyssHalfSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,9 @@ class BattleQualitySummary:
     unmapped_skill_rows: int = 0
     unmapped_skill_hits: int = 0
     unmapped_gameplay_effect_count: int = 0
+    # 旧版摘要仅有笔数。没有方向金额时不可从角色合计倒推未知伤害。
+    outgoing_damage: float | None = None
+    unknown_direction_damage: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +92,8 @@ def active_abyss_half(summary: BattleSummary) -> BattleAbyssHalfSummary | None:
     active = (summary.abyss.active_half or "").lower()
     if "ascending" in active or "first" in active or "上" in active:
         return summary.abyss.first_half
+    if "middle" in active or "中" in active:
+        return summary.abyss.middle_half
     if "descending" in active or "second" in active or "下" in active:
         return summary.abyss.second_half
     return None

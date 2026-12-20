@@ -17,6 +17,7 @@ from src.features.drive_assembly.input_backends import (
     f12_stop_checker,
 )
 from src.features.drive_assembly.page_navigation_mapping import map_rewind_controls
+from src.features.drive_assembly.rewind.guard import inspect_frame
 from src.features.drive_assembly.rewind.shape_detection import detect_rewind_shape_positions
 from src.integrations.vision.window_capture import WindowRect, capture_foreground_window
 from src.domain.equipment.geometry.shapes import OFFICIAL_SHAPE_LABELS
@@ -27,6 +28,7 @@ REWIND_DRAWS_PER_TEN = 10
 REWIND_COST_PER_TEN = REWIND_COST_PER_DRAW * REWIND_DRAWS_PER_TEN
 REWIND_SETUP_CLICK_PAUSE_SECONDS = 1.0
 REWIND_RESULT_DISMISS_PAUSE_SECONDS = 1.0
+REWIND_ANIMATION_MARGIN_SECONDS = 0.3
 REWIND_NEXT_DRAW_PAUSE_SECONDS = 0.5
 REWIND_SLOT_CLICK_PAUSE_SECONDS = 0.2
 QUALITY_TO_DIFFICULTY = {
@@ -92,7 +94,7 @@ def execute_rewind_request(
     stop_checker = should_stop or f12_stop_checker()
     if stop_checker():
         raise RuntimeError("倒带执行已停止")
-    _image, rect = capture()
+    initial_image, rect = capture()
     relative = map_rewind_controls(screen_size=(rect.width, rect.height))
     controls = _absolute_controls(relative, rect)
     selected_qualities = tuple(
@@ -104,6 +106,8 @@ def execute_rewind_request(
 
     try:
         with use_ocr_session(should_stop=stop_checker, engine=ocr_engine) as ocr:
+            inspect_frame(initial_image, rect, ocr)
+            del initial_image
             primary_error: BaseException | None = None
             # 自建者独占收尾；借入对象（包括假值对象）仍归调用方 owner。
             action_backend = PyAutoGuiMouseBackend() if backend is None else backend
@@ -167,7 +171,7 @@ def execute_rewind_request(
                         configured = True
                     for _ in range(ten_count):
                         _click(action_backend, controls["rewind_ten"], stop_checker)
-                        _dismiss_rewind_result(action_backend, stop_checker)
+                        _dismiss_rewind_result(action_backend, stop_checker, capture, selected_rect, ocr)
                         executed += 1
                 # 最后一次暂停/零余额识别也可能失焦或取消，不交付迟到成功。
                 if stop_checker():
@@ -224,13 +228,37 @@ def close_rewind_input_backend(
 
 def _dismiss_rewind_result(
     backend: MouseBackend,
-    should_stop: Callable[[], bool] | None,
+    should_stop: Callable[[], bool],
+    capture: Callable[[], tuple[Any, WindowRect]],
+    expected_rect: WindowRect,
+    ocr: OcrTaskSession,
 ) -> None:
-    backend.pause(REWIND_RESULT_DISMISS_PAUSE_SECONDS)
+    def on_main_page() -> bool:
+        if should_stop():
+            raise RuntimeError("倒带执行已停止")
+        image, rect = capture()
+        if rect != expected_rect:
+            raise RuntimeError("倒带画面无法核对，已停止操作。")
+        return inspect_frame(image, rect, ocr)
+
+    # 只在原动画等待上增加余量。仍在主页可能是点击未生效，不能退出或重复消费。
+    backend.pause(REWIND_RESULT_DISMISS_PAUSE_SECONDS + REWIND_ANIMATION_MARGIN_SECONDS)
+    if on_main_page():
+        raise RuntimeError("无法确认本次倒带结果，已停止操作。")
     _press_key(backend, "esc", should_stop)
     backend.pause(REWIND_RESULT_DISMISS_PAUSE_SECONDS)
+    # 首次 Esc 只退出第一层；弹窗会中止，若已意外回到主页则避免再退出。
+    if on_main_page():
+        raise RuntimeError("无法确认本次倒带结果，已停止操作。")
     _press_key(backend, "esc", should_stop)
     backend.pause(REWIND_NEXT_DRAW_PAUSE_SECONDS)
+    if on_main_page():
+        return
+    # 慢帧只复核，不发送第三次 Esc。
+    backend.pause(REWIND_NEXT_DRAW_PAUSE_SECONDS)
+    if not on_main_page():
+        raise RuntimeError("未检测到倒带主页面，已停止操作。")
+
 
 def _configure_drive_customization(
     backend: MouseBackend,

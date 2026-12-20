@@ -6,7 +6,7 @@
 - 只做整句精确匹配（多行文本逐行匹配），不做子串替换；未登记原文、游戏正式名称与诊断原文原样显示；
 - 带参数的已登记模板（如“必需 {shape} 驱动不足”）按整行匹配：模板字面部分须含至少两个汉字，
   变量取出后先各自按整句规则投影，再套用当前目录的同 key 译文；多个模板同时命中时取字面最长者；
-- 发行中文目录下为空操作，不改变任何显示；运行中冻结的目录由组合根启动时设置一次。
+- 发行中文目录下为空操作，不改变任何显示；切换目录后按原始绑定重新投影。
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QWidget,
 )
 
+from src.ui.common.live_language import Rendered, remember
 from src.domain.localization.catalog import BASE_LOCALE, CatalogError, TextCatalog
 from src.integrations.preferences.locale_files import bundled_text_catalog, literal_keys
 
@@ -62,11 +63,12 @@ def _compile_templates(excluded: frozenset[str]) -> list[tuple[str, re.Pattern[s
 
 
 def set_display_catalog(catalog: TextCatalog | None, *, excluded: frozenset[str] = frozenset()) -> None:
-    """组合根在目录冻结后调用；中文目录或空值关闭投影。
+    """启动及用户切换成功时调用；中文目录或空值关闭投影。
 
     excluded 为正式游戏名称：即使与某条界面原文同字也不投影，保持游戏数据原样。
     """
     global _active, _keys, _templates
+    _install_once()
     _project_cached.cache_clear()
     if catalog is None or catalog.locale == BASE_LOCALE:
         _active, _keys, _templates = None, {}, []
@@ -74,12 +76,11 @@ def set_display_catalog(catalog: TextCatalog | None, *, excluded: frozenset[str]
     _keys = {text: key for text, key in literal_keys().items() if text.strip() not in excluded}
     _templates = _compile_templates(excluded)
     _active = catalog
-    _install_once()
 
 
 def project(value):
     """整句精确匹配已登记原文，其次按带参数模板整行匹配；多行文本逐行处理，未登记的行保持原样。"""
-    if _active is None or not isinstance(value, str) or not value:
+    if _active is None or not isinstance(value, str) or not value or isinstance(value, Rendered):
         return value
     return _project_cached(value)
 
@@ -127,9 +128,12 @@ def _texts(values):
 def _wrap_args(original, positions):
     @wraps(original)
     def wrapper(self, *args, **kwargs):
-        if _active is not None:
+        sources = args
+        if _active is not None and not getattr(self, "_ui_verbatim", False):
             args = tuple(project(a) if i in positions else a for i, a in enumerate(args))
-        return original(self, *args, **kwargs)
+        result = original(self, *args, **kwargs)
+        remember(self, original.__name__, sources)
+        return result
     return wrapper
 
 
@@ -137,18 +141,29 @@ def _wrap_all_str(original):
     """构造函数：所有字符串位置参数都视作显示文本（Qt 构造参数中的字符串只有标题/文字）。"""
     @wraps(original)
     def wrapper(self, *args, **kwargs):
-        if _active is not None:
-            args = tuple(project(a) if isinstance(a, str) else _texts(a) if isinstance(a, list) else a for a in args)
-        return original(self, *args, **kwargs)
+        sources = args
+        if _active is not None and not getattr(self, "_ui_verbatim", False):
+            if isinstance(self, QComboBox):
+                # 字符串 userData 也可能是稳定 ID，只翻译显示列。
+                i = 0 if args and isinstance(args[0], str) else 1
+                args = tuple(project(a) if j == i else a for j, a in enumerate(args))
+            else:
+                args = tuple(project(a) if isinstance(a, str) else _texts(a) if isinstance(a, list) else a for a in args)
+        result = original(self, *args, **kwargs)
+        remember(self, original.__name__, sources)
+        return result
     return wrapper
 
 
 def _wrap_list(original, position):
     @wraps(original)
     def wrapper(self, *args, **kwargs):
-        if _active is not None and len(args) > position:
+        sources = args
+        if _active is not None and len(args) > position and not getattr(self, "_ui_verbatim", False):
             args = (*args[:position], _texts(args[position]), *args[position + 1:])
-        return original(self, *args, **kwargs)
+        result = original(self, *args, **kwargs)
+        remember(self, original.__name__, sources)
+        return result
     return wrapper
 
 
@@ -167,11 +182,13 @@ def _install_once() -> None:
     if _installed:
         return
     _installed = True
-    for cls in (QLabel, QAbstractButton, QAction, QLineEdit, QMessageBox):
+    for cls in (QLabel, QAbstractButton, QAction, QMessageBox):
         cls.setText = _wrap_args(cls.setText, {0})
     for cls in (QLabel, QPushButton, QCheckBox, QRadioButton, QToolButton, QGroupBox, QAction, QMenu,
                 QTableWidgetItem, QListWidgetItem, QTreeWidgetItem, QStandardItem, QProgressDialog, QMessageBox):
         cls.__init__ = _wrap_all_str(cls.__init__)
+    QWidget.setAccessibleDescription = _wrap_args(QWidget.setAccessibleDescription, {0})
+    QWidget.setAccessibleName = _wrap_args(QWidget.setAccessibleName, {0})
     QWidget.setToolTip = _wrap_args(QWidget.setToolTip, {0})
     QWidget.setWindowTitle = _wrap_args(QWidget.setWindowTitle, {0})
     QLineEdit.setPlaceholderText = _wrap_args(QLineEdit.setPlaceholderText, {0})

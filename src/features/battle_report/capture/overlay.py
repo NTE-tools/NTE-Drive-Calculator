@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import resolve_text_catalog
 from collections import deque
 
@@ -122,7 +123,10 @@ class BattleReportOverlay(QWidget):
         self._halo_text(
             painter,
             QRectF(14, 8, 205, 18),
-            f"{summary_clock_label(summary.dps_time_mode)} DPS · {duration:.1f}s",
+            self.text_catalog.render(
+                "battle.overlay.clock", clock=summary_clock_label(summary.dps_time_mode, text_catalog=self.text_catalog),
+                duration=f"{duration:.1f}",
+            ),
             10,
             Qt.AlignLeft | Qt.AlignVCenter,
             QColor("#d8dee9"),
@@ -165,7 +169,7 @@ class BattleReportOverlay(QWidget):
             painter.drawRect(QRectF(x, bar_rect.y(), width, bar_rect.height()))
             x += width
 
-        half_label = summary.abyss.active_half if summary.abyss.detected else "全局战斗"
+        half_label = summary.abyss.active_half if summary.abyss.detected else ui_enum_text(self.text_catalog, "全局战斗")
         self._halo_text(
             painter,
             QRectF(14, 69, self.width() - 28, 16),

@@ -22,7 +22,7 @@ def _captured_halves(evidence: Mapping[str, Any] | None) -> set[str]:
         if str(hit.get("direction") or "") != "outgoing":
             continue
         half = str(hit.get("abyss_half") or "").casefold()
-        if half in {"upper", "lower"}:
+        if half in {"upper", "middle", "lower"}:
             result.add(half)
     return result
 

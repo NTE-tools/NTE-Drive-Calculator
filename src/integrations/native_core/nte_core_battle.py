@@ -182,6 +182,7 @@ def _abyss(value: Any) -> BattleAbyssSummary:
         active_half=_optional_text(item.get("active_half"), "abyss.active_half"),
         success=_boolean(item.get("success"), "abyss.success", default=False),
         first_half=_abyss_half(item.get("first_half"), "abyss.first_half"),
+        middle_half=_abyss_half(item.get("middle_half"), "abyss.middle_half"),
         second_half=_abyss_half(item.get("second_half"), "abyss.second_half"),
     )
 
@@ -197,6 +198,10 @@ def _quality(value: Any) -> BattleQualitySummary:
             item.get("packets_with_hits"), "quality.packets_with_hits", default=0
         ),
         hit_count=_integer(item.get("hit_count"), "quality.hit_count", default=0),
+        outgoing_damage=_optional_number(item.get("outgoing_damage"), "quality.outgoing_damage"),
+        unknown_direction_damage=_optional_number(
+            item.get("unknown_direction_damage"), "quality.unknown_direction_damage"
+        ),
         outgoing_hits=_integer(
             item.get("outgoing_hits"), "quality.outgoing_hits", default=0
         ),
@@ -386,7 +391,7 @@ def _axis_hit(value: Any, field: str, *, contract_version: int) -> dict[str, Any
     damage = _number(item.get("damage"), f"{field}.damage", default=0.0)
     overkill_damage = (
         _number(item.get("overkill_damage"), f"{field}.overkill_damage")
-        if contract_version >= 3 and native_capture is None
+        if 3 <= contract_version < 6 and native_capture is None
         else _optional_number(
             item.get("overkill_damage"),
             f"{field}.overkill_damage",
@@ -401,7 +406,7 @@ def _axis_hit(value: Any, field: str, *, contract_version: int) -> dict[str, Any
             item.get("max_hp_reduction"),
             f"{field}.max_hp_reduction",
         )
-        if contract_version >= 4 and native_capture is None
+        if 4 <= contract_version < 6 and native_capture is None
         else _optional_number(
             item.get("max_hp_reduction"),
             f"{field}.max_hp_reduction",

@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from src.domain.official_role.models import DEFAULT_THEORY_PROPERTY_IDS, ELEMENT_DAMAGE_PROPERTY_BY_TYPE, OfficialAttributeSummaryValue
 from src.domain.official_role.advancement import fork_active_panel_stats
-from src.domain.official_role.likeability import enabled_likeability_properties, likeability_input_issue
+from src.domain.official_role.likeability import enabled_likeability_properties
 from src.domain.equipment.properties.official_stats import (
     OfficialEquipmentStatTotal,
     calculate_official_equipment_stats,
@@ -520,7 +520,7 @@ def _role_panel_damage_inputs(
 ) -> tuple[DirectDamageInput, ...]:
     """Return one 100% attack hit using the role's own element and panel."""
 
-    if context_key == "theory" or likeability_input_issue(detail):
+    if context_key == "theory":
         return ()
     context = (detail.get("equipment_contexts") or {}).get(context_key) or {}
     if "suit_permanent_reviews" in detail and suit_permanent_source_unknown(

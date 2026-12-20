@@ -231,7 +231,9 @@ def _on_inventory_sync_state(self, notification):
         self._native_role_sync_revision = role_revision
         invalidate = getattr(self, "invalidate_saved_equipment_cache", None)
         content = getattr(self, "equip_content", None)
-        refresh = getattr(self, "refresh_saved_equipment_after_mutation", None)
+        refresh = getattr(self, "refresh_equipment_after_profile_sync", None)
+        if refresh is None:
+            refresh = getattr(self, "refresh_saved_equipment_after_mutation", None)
         if content is not None and content.isVisible() and callable(refresh):
             refresh()
         elif callable(invalidate):

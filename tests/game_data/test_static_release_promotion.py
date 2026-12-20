@@ -129,12 +129,16 @@ class StaticReleasePromotionTests(unittest.TestCase):
                 validate_logical_equivalence(baseline / DATABASE_FILENAME, repack / DATABASE_FILENAME)
 
     def test_size_policy_has_warning_repository_and_permanent_boundaries(self) -> None:
-        validate_database_size(DATABASE_WARNING_BYTES - 1)
+        self.assertEqual(DATABASE_REPOSITORY_BUDGET_BYTES, 99 * 1024 * 1024)
+        self.assertEqual(DATABASE_WARNING_BYTES, DATABASE_REPOSITORY_BUDGET_BYTES + 1)
+        validate_database_size(95 * 1024 * 1024)
+        validate_database_size(DATABASE_REPOSITORY_BUDGET_BYTES)
+        with self.assertRaisesRegex(StaticReleasePromotionError, "仓库绝对预算"):
+            validate_database_size(DATABASE_REPOSITORY_BUDGET_BYTES + 1)
         with self.assertRaisesRegex(StaticReleasePromotionError, "默认阻断"):
-            validate_database_size(DATABASE_WARNING_BYTES)
+            validate_database_size(DATABASE_WARNING_BYTES, repository_bound=False)
         validate_database_size(
-            DATABASE_WARNING_BYTES,
-            allow_size_warning=True,
+            DATABASE_WARNING_BYTES, allow_size_warning=True, repository_bound=False,
         )
         validate_database_size(
             DATABASE_REPOSITORY_BUDGET_BYTES,

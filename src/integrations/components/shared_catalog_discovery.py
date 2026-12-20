@@ -1,4 +1,4 @@
-# 四件按 PE 身份与版本复用，旧版独立核对原清单和签名。
+# 四件按随包摘要复用；旧版独立核对原清单和签名。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -23,7 +23,7 @@ from src.integrations.components.inspection import (
 )
 from src.integrations.components.native_plugin_bundle import (
     HUD_DEPLOYMENT_PATHS, PERFORMANCE_DEPLOYMENT_PATHS, SPLIT_PLUGIN_LAYOUT, NativePluginBundleInspection,
-    TOOLKIT_ROLE, TOOLKIT_MINIMUMS,
+    TOOLKIT_ROLE,
 )
 from src.integrations.components.native_update_intent import has_pending_native_update
 
@@ -130,14 +130,17 @@ def shared_proxy_package_changes(
         return True
 
 
-def _pe_update(root: Path, directory: Path, bundle: NativePluginBundleInspection, prefer_newer: bool) -> SharedProxyUpdate:
-    from src.integrations.components._toolkit_pe import read_version
+class UnverifiedSharedBuild(ValueError):
+    """共用件不在本包的已核验范围内；不能据此判断其来源、版本新旧或接口能力。"""
 
+
+def _toolkit_update(directory: Path, bundle: NativePluginBundleInspection) -> SharedProxyUpdate:
     before = _signed_disk_stamp(directory, _SHARED_DLL_PATHS)
     if (before is None or before.name_conflicts or has_pending_native_update(directory)
             or not toolkit_directory_clear(directory)):
         raise ValueError("unsafe toolkit layout")
     changes: dict[str, str | None] = {}
+    unknown = []
     verified = {}
     for role, name in bundle.deployment_paths.items():
         target = directory / name
@@ -149,20 +152,23 @@ def _pe_update(root: Path, directory: Path, bundle: NativePluginBundleInspection
         if not digest or not size:
             raise ValueError(name)
         source = bundle.roles[role]
-        if digest != bundle.files[source]:
-            # 无标准资源的旧宿主也可能标有更大的旧产品版本，只按已审查摘要迁移。
-            if digest in bundle.upgrade_from.get(name, ()):
-                changes[name] = digest
-                continue
-            installed = read_version(target, target.name)
-            minimum = tuple(map(int, TOOLKIT_MINIMUMS[name].split(".")))
-            if installed < minimum or (prefer_newer and installed < read_version(root / source, target.name)):
-                changes[name] = digest
-                continue
+        packaged = (bundle.file_sizes[source], bundle.files[source])
+        if (size, digest) != packaged:
+            # 仅允许同一槽位明确记录的旧文件进入升级确认，不推断未知构建的新旧。
+            # 存在 DPS 回执时，仍允许按 upgrade_from 升级这四个共用 DLL；不改动回执及 DPS 其他插件或配置。
+            known = digest in bundle.upgrade_from.get(name, ())
+            if not known:
+                unknown.append(name)
+            changes[name] = digest
+            continue
         verified[name] = (size, digest)
     if (before != _signed_disk_stamp(directory, _SHARED_DLL_PATHS) or has_pending_native_update(directory)
             or not toolkit_directory_clear(directory)):
         raise ValueError("toolkit changed during inspection")
+    if unknown:
+        # 缺件仍按缺件处理，整套存在但版本未核验才进入待核对状态。
+        error = ValueError if None in changes.values() else UnverifiedSharedBuild
+        raise error("unknown component: " + unknown[0])
     return SharedProxyUpdate(
         None, changes, None, {k: v[1] for k, v in verified.items()},
         waits_for_version_confirmation=any(changes.values()), verified=verified, pending_dlls=frozenset(changes),
@@ -172,11 +178,11 @@ def _pe_update(root: Path, directory: Path, bundle: NativePluginBundleInspection
 def prepare_shared_proxy_update(
     root: Path, directory: Path, bundle: NativePluginBundleInspection, *, prefer_packaged_upgrade: bool = False,
 ) -> SharedProxyUpdate | None:
-    # 四件模式只有显式更新才尝试替换已达标的低版本。
+    # 四件模式只按已核验的随包文件判断，不根据日期或文件名推测版本。
     if not bundle.ready or bundle.layout != SPLIT_PLUGIN_LAYOUT:
         return None
     if TOOLKIT_ROLE in bundle.roles:
-        return _pe_update(root, directory, bundle, prefer_packaged_upgrade)
+        return _toolkit_update(directory, bundle)
     source = _packaged_shared_catalog(root, bundle)
     source_dir = source.parent
     catalog = directory / SHARED_CATALOG_NAME

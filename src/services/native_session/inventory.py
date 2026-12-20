@@ -1,14 +1,20 @@
 # 将同修订读取去重与库存租约放在同一所有权模块，未知写入保留占用且不重发。
 from __future__ import annotations
 from time import monotonic
+
+from src.domain.localization.catalog import localized_text
 from src.integrations.native_core.nte_core_protocol import NteCoreProtocolError
 from src.integrations.native_core.snapshots.native_inventory_snapshot import NativeSnapshotPending
 from copy import deepcopy
 from contextlib import contextmanager
-from threading import Event
+from threading import Event, get_ident
 from src.domain.inventory.all_item_snapshot import ALL_ITEMS_CAPABILITY
+from src.services.native_session.inspection import missing_bundle_plugins, recover_missing_capabilities
 from src.services.inventory.sync.capture_wait import InventorySyncCancelled
-from src.integrations.native_core.nte_core_protocol import NteCoreError, NteCoreRpcError, equipment_request_failure_kind
+from src.integrations.native_core.nte_core_protocol import (
+    NteCoreError, NteCoreRpcError, equipment_request_failure_kind,
+    is_equipment_not_dispatched, is_equipment_pre_dispatch_rejection,
+)
 from src.observability import OperationContext, log_event
 
 
@@ -86,6 +92,8 @@ class NativeSnapshotChanges:
     def defer(self, status, domain):
         """同一修订未完整时降低只读重试频率；新修订不继承旧等待。"""
         key, now = snapshot_change_key(status, domain), self._clock()
+        # 刷新可能已清除 dirty，被拒绝的投影不能沿用上次的就绪标记。
+        self._accepted.pop(domain, None)
         previous = self._retry.get(domain)
         attempt = min(previous[1] + 1, 5) if previous and previous[0] == key else 1
         seconds = min(10, 2 ** (attempt - 1))
@@ -112,9 +120,11 @@ class NativeInventoryLease:
         self._sequence = 0
         self._snapshot_ready = False
         self._equipment_context = None
+        self._fast_apply_thread = None
         self._write_outcome_unknown = False
         self._write_operation = '游戏配装'
         self._changes = NativeSnapshotChanges()
+        self._inventory_mapping_pending = False
         self._all_items_pending = None
         self._all_items_saved_revision = None
         self._all_items_retry_at = 0.0
@@ -122,7 +132,7 @@ class NativeInventoryLease:
 
     @property
     def maintenance_blocked(self):
-        return self._equipment_context is not None or self._write_outcome_unknown
+        return self._fast_apply_thread is not None or self._equipment_context is not None or self._write_outcome_unknown
 
     @property
     def snapshot_ready(self):
@@ -135,6 +145,21 @@ class NativeInventoryLease:
     @property
     def executable_sha256(self):
         return self._client.executable_sha256
+
+    def can_rebind_client(self) -> bool:
+        return (not self._released and not self._stopped.is_set()
+                and self._equipment_context is None and self._fast_apply_thread is None
+                and not self._write_outcome_unknown)
+
+    def _rebind_client(self, client) -> None:
+        self._client = client
+        self._snapshot_ready = False
+
+    def recover_missing_equipment(self) -> None:
+        with self._owner._snapshot_scope(self._check):
+            with self._owner._lock:
+                if missing_bundle_plugins(self._client)[0]:
+                    recover_missing_capabilities(self._owner, force=True)
 
     def _check(self):
         if self._released or self._stopped.is_set() or self._owner._inventory_lease is not self:
@@ -187,16 +212,24 @@ class NativeInventoryLease:
 
     def _status(self):
         self._check()
+        with self._owner._lock:
+            recover_missing_capabilities(self._owner, force=False)
+        self._check()
         self._snapshot_ready = False
         if not self._started:
             return {"capture_status": "idle", "native_snapshot_ready": False}
+        status = None
         try:
             status = self._change_status()
             snapshot = self._refresh_domain("inventory", status)
         except NativeSnapshotPending as error:
             return {"capture_status": "running", "native_snapshot_ready": False, "message": str(error)}
         except NteCoreRpcError as error:
-            if (error.domain_code == "NATIVE_SNAPSHOT_INCOMPLETE"
+            if status is not None and error.domain_code == "NATIVE_MAPPING_UNSUPPORTED":
+                # 只有能跟踪修订的只读监听可以等待恢复，手动操作仍报告错误。
+                self._inventory_mapping_pending = True
+                snapshot = None
+            elif (error.domain_code == "NATIVE_SNAPSHOT_INCOMPLETE"
                     or error.message in {"not_ready", "source_changed", "snapshot_not_found", "disabled"}
                     or (error.code == -32001 and error.message == "control_timeout")):
                 return {"capture_status": "running", "native_snapshot_ready": False,
@@ -205,10 +238,17 @@ class NativeInventoryLease:
                                     "读取期间背包有变化，正在自动重读；已保存背包保持不变。"
                                     if error.message == "source_changed" else
                                     "正在等待游戏提供本次完整背包；已保存背包保持不变。")}
-            raise
+            else:
+                raise
         self._check()
         if snapshot is not None:
+            self._inventory_mapping_pending = False
             self._emit_inventory(snapshot)
+        elif self._inventory_mapping_pending:
+            # 退避和新修订稳定期间也不继续读取/应用这一批的角色和附属物品。
+            return {"capture_status": "running", "native_snapshot_ready": False,
+                    "message": localized_text(None, "inventory.mapping_pending",
+                        "角色或装备映射不完整，本次背包未保存，正在自动重试。若退出剧情后仍未恢复，请检查采集组件更新和检测详情（NATIVE_MAPPING_UNSUPPORTED）。")}
         character = None
         character_error = None
         # 先交付新背包给稳定器，再启动可能阻塞的其他域读取；角色域留下一轮继续。
@@ -228,7 +268,7 @@ class NativeInventoryLease:
         all_items = None
         all_items_error = None
         if (self.snapshot_ready and snapshot is None and character is None and character_error is None
-                and current is not None and self._equipment_context is None
+                and current is not None and self._equipment_context is None and self._fast_apply_thread is None
                 and ALL_ITEMS_CAPABILITY in (self.hello_result or {}).get("capabilities", ())):
             try:
                 all_items = self._all_items_for_storage(current)
@@ -376,7 +416,7 @@ class NativeInventoryLease:
             self._owner._release_inventory(self)
 
     @contextmanager
-    def equipment_batch(self, *, check_cancelled=None, timeout: float | None = None):
+    def equipment_batch(self, *, check_cancelled=None, timeout: float | None = None, fast_apply=False):
         """暂缓快照读取直到整批派发完成；通知仍由 DLL 累积。"""
         deadline = None if timeout is None else monotonic() + timeout
         def check():
@@ -388,6 +428,21 @@ class NativeInventoryLease:
                 raise TimeoutError("等待装配读取锁超时，本次未派发")
 
         with self._owner._snapshot_scope(check):
+            with self._owner._lock:
+                if missing_bundle_plugins(self._client)[0]:
+                    recover_missing_capabilities(self._owner, force=True)
+            if fast_apply:
+                # 极速装配只持有同步读取锁。Core 自行核对装备域，Calc 不另发状态 RPC。
+                self.fast_apply_identity()
+                previous = self._fast_apply_thread
+                self._fast_apply_thread = get_ident()
+                try:
+                    check()
+                    yield self
+                finally:
+                    self._fast_apply_thread = previous
+                    self._snapshot_ready = False
+                return
             if self._equipment_context is not None:
                 yield self
                 return
@@ -405,8 +460,19 @@ class NativeInventoryLease:
                 self._equipment_context = None
                 self._snapshot_ready = False
 
+    def fast_apply_identity(self):
+        """本地租约与连接身份；不把背包域伪装成装备域，不查询装备状态。"""
+        from src.services.native_session.session import NATIVE_EQUIPMENT_CAPABILITIES
+
+        self._check()
+        self._owner._guard("native_equipment")
+        if not NATIVE_EQUIPMENT_CAPABILITIES.issubset((self.hello_result or {}).get("capabilities", ())):
+            raise NteCoreRpcError({"code": -32001, "message": "当前原生组件不支持装备执行。",
+                                   "data": {"domain_code": "NATIVE_CAPABILITY_MISSING"}})
+        return (id(self), id(self._client), self._client.executable_sha256)
+
     def _equipment(self, method, **kwargs):
-        if self._equipment_context is not None:
+        if self._fast_apply_thread == get_ident() or self._equipment_context is not None:
             return self._equipment_direct(method, **kwargs)
         with self.equipment_batch():
             return self._equipment_direct(method, **kwargs)
@@ -430,8 +496,10 @@ class NativeInventoryLease:
     def _equipment_direct(self, method, **kwargs):
         self._check()
         self._owner._guard("native_equipment")
-        if method not in {"set_item_locked", "set_item_discarded", "set_item_states"}:
-            # 装卸期间仍可能切换目标角色对象域；逐条复核身份，不把 epoch 增长当切场。
+        state_write = method in {"set_item_locked", "set_item_discarded", "set_item_states"}
+        fast_apply = self._fast_apply_thread == get_ident()
+        if not state_write and not fast_apply:
+            # 普通诊断装配保留逐条复核；极速装配不走这条路径。
             # 仓库状态批保留既有入批/拒绝后复核，不增加逐件状态探测。
             # 此时尚未派发，检查失败不进入下方“写结果未知”的异常分支。
             self.equipment_identity()
@@ -446,19 +514,23 @@ class NativeInventoryLease:
             # RPC 已返回不等于副作用已确认；未知结果跨批次保留维护占用，仍原样抛给调用方。
             if equipment_request_failure_kind(error) == "outcome_unknown":
                 self._write_outcome_unknown = True
-            if error.code != -32001 or error.message != "source_changed" or error.domain_code is not None:
+            if fast_apply:
+                # 原样交给极速装配恢复层；异常路径也不额外向 Core 查询状态。
                 raise
-            self._check()
-            current = self._owner.equipment_status(self._client)
-            current_context = tuple(current.get(key) for key in ("providerId", "domainKey"))
-            self._check()
-            if current.get("ready") is True and current_context == self._equipment_context:
-                raise
-            raise NteCoreRpcError({
-                "code": -32001,
-                "message": "source_changed",
-                "data": {"domain_code": "EQUIPMENT_REQUEST_REJECTED"},
-            }) from error
+            # 仓库不逐件查询，明确未派发后须先核对原批次来源。
+            revision_changed = error.code == -32001 and error.message == "source_changed" and error.domain_code is None
+            if revision_changed or (state_write and is_equipment_not_dispatched(error)):
+                try:
+                    self.equipment_identity()
+                except NteCoreRpcError as probe_error:
+                    # 复核本身未派发不代表来源一致，不能让外层将探测失败当成写入重试许可。
+                    if not is_equipment_pre_dispatch_rejection(probe_error):
+                        raise
+                    raise NteCoreRpcError({
+                        "code": -32001, "message": "source_changed",
+                        "data": {"domain_code": "EQUIPMENT_REQUEST_REJECTED"},
+                    }) from probe_error
+            raise
         except Exception:
             # 未被已知 RPC 拒绝分支处理的传输/协议异常保留未知写占用，不当成功也不重发。
             self._write_outcome_unknown = True

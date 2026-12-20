@@ -93,11 +93,12 @@ def test_persistent_pre_dispatch_busy_stops_after_bounded_fast_retries():
     assert sleeper.call_count == 7
 
 
-def test_source_changed_same_context_retries_without_per_item_snapshot_read():
+@pytest.mark.parametrize("reason", ["source_changed", "equipment_not_dispatched"])
+def test_same_context_retries_without_per_item_snapshot_read(reason):
     core = EquipmentCore()
     core.set_item_discarded = Mock(
         side_effect=[
-            NteCoreRpcError({"code": -32001, "message": "source_changed"}),
+            NteCoreRpcError({"code": -32001, "message": reason}),
             {"status": "rpc_dispatched"},
         ]
     )
@@ -120,7 +121,8 @@ def test_source_changed_same_context_retries_without_per_item_snapshot_read():
         session.close()
 
 
-def test_source_changed_provider_switch_is_not_retried():
+@pytest.mark.parametrize("reason", ["source_changed", "equipment_not_dispatched"])
+def test_provider_switch_is_not_retried(reason):
     core = EquipmentCore()
     original_call = core.call
     status_calls = 0
@@ -136,7 +138,7 @@ def test_source_changed_provider_switch_is_not_retried():
 
     core.call = changing_status
     core.set_item_discarded = Mock(
-        side_effect=NteCoreRpcError({"code": -32001, "message": "source_changed"})
+        side_effect=NteCoreRpcError({"code": -32001, "message": reason})
     )
     session = NativeGameSession(lambda: core, lambda _cap: None)
     lease = session.inventory_client()
@@ -146,6 +148,24 @@ def test_source_changed_provider_switch_is_not_retried():
         assert lease.status()["native_snapshot_ready"]
         with pytest.raises(NteCoreRpcError, match="EQUIPMENT_REQUEST_REJECTED"):
             with writer.batch():
+                writer.apply_one({}, "discarded", {"slot": 8, "serial": 1})
+        core.set_item_discarded.assert_called_once()
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_failed_identity_probe_after_rejection_does_not_authorize_another_write():
+    core = EquipmentCore()
+    failure = NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched"})
+    core.set_item_discarded = Mock(side_effect=[failure, {"status": "rpc_dispatched"}])
+    session = NativeGameSession(lambda: core, lambda _cap: None)
+    lease = session.inventory_client()
+    lease.start_capture(profile="inventory")
+    writer = WarehouseStateWriter(lease)
+    try:
+        with writer.batch(), patch.object(core, "call", side_effect=failure):
+            with pytest.raises(NteCoreRpcError, match="EQUIPMENT_REQUEST_REJECTED"):
                 writer.apply_one({}, "discarded", {"slot": 8, "serial": 1})
         core.set_item_discarded.assert_called_once()
     finally:

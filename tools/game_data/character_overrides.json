@@ -2,6 +2,13 @@
   "schema_version": 1,
   "name_aliases": {},
   "character_overrides": {
+    "1044": {
+      "logical_character_key": "character:1044",
+      "classification": "scheduled_character",
+      "calculation_exclusion_reason": "deferred_upcoming_character_release",
+      "confidence": "confirmed",
+      "reason": "CN 1.9.2 仅更新妮夏（1078）；绘莉（1044）排期为 2027-01-07，本批显式排除于可计算与展示角色集合。"
+    },
     "1046": {
       "logical_character_key": "protagonist",
       "classification": "available_avatar_variant",
@@ -78,6 +85,13 @@
       "scope": "999_nights",
       "included_by_default": false,
       "confidence": "confirmed"
+    }
+  },
+  "fork_overrides": {
+    "fork_ellie": {
+      "exclusion_reason": "deferred_upcoming_character_fork_release",
+      "confidence": "confirmed",
+      "reason": "CN 1.9.2 仅更新妮夏（1078）及其专属弧盘 fork_nitsa；绘莉专属弧盘 fork_ellie 本批显式排除。"
     }
   }
 }

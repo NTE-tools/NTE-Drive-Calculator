@@ -1,6 +1,7 @@
 # 渲染单角色养成合计及折叠明细，保持页面编辑与结果展示分离。
 from __future__ import annotations
 
+from src.features.toolbox.cultivation.single.section_caption import section_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import Qt
@@ -68,6 +69,7 @@ class CultivationSingleResultMixin:
         if remaining:
             total_grid = build_material_grid(
                 remaining,
+                text_catalog=getattr(self, "text_catalog", None),
                 icon_lookup=self._asset_catalog.progression_item_icon,
                 parent=total,
             )
@@ -149,7 +151,10 @@ class CultivationSingleResultMixin:
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(10, 8, 10, 8)
             heading_row = QHBoxLayout()
-            heading = plain_label(section.label, card)
+            heading = plain_label(section_caption(
+                section.label, getattr(self, "text_catalog", None),
+                getattr(self, "_seed", None), getattr(self, "_fork_seed", None),
+            ), card)
             heading.setStyleSheet(themed_style("color:#58a6ff;font-weight:800"))
             heading_row.addWidget(heading)
             heading_row.addStretch(1)
@@ -166,6 +171,7 @@ class CultivationSingleResultMixin:
             if section_materials:
                 grid = build_material_grid(
                     section_materials,
+                    text_catalog=getattr(self, "text_catalog", None),
                     icon_lookup=self._asset_catalog.progression_item_icon,
                     parent=card,
                     minimum_card_width=118,

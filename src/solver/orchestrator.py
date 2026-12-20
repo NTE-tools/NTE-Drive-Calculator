@@ -34,7 +34,7 @@ class NTEPipelineOrchestrator:
         self, config_dir: str | Path | None = None, *, user_database_path=None,
         static_database_path: str | Path | None = None,
         expected_dataset: tuple[str, int, str] | None = None, stat_catalog: StatCatalog | None = None,
-        static_read_unit=None, blueprint_executor=None, timings=None,
+        static_read_unit=None, blueprint_executor=None, timings=None, selected_roles=None,
     ):
         self.config_dir = str(Path(config_dir) if config_dir is not None else bundled_config_dir())
         self.user_database_path = user_database_path
@@ -49,7 +49,7 @@ class NTEPipelineOrchestrator:
         self.shapes_db = {}
         self._board_matrices = {}
         self._fork_ids_by_name = {}
-        self._load_configs()
+        self._load_configs(selected_roles)
 
     @classmethod
     def from_frozen_inputs(
@@ -89,13 +89,13 @@ class NTEPipelineOrchestrator:
         instance._blueprint_cache = cls._blueprint_cache if blueprint_executor is not None else {}
         return instance
 
-    def _load_configs(self):
+    def _load_configs(self, selected_roles=None):
         catalog = build_legacy_allocation_static_catalog(
             config_dir=self.config_dir,
             user_database_path=self.user_database_path,
             static_database_path=self.static_database_path,
             expected_dataset=self._expected_dataset, stat_catalog=self._stat_catalog,
-            static_read_unit=self._static_read_unit,
+            static_read_unit=self._static_read_unit, selected_roles=selected_roles,
         )
         self.roles_db = catalog.roles_db
         self.sets_db = catalog.sets_db

@@ -95,7 +95,8 @@ def test_switch_result_keeps_account_settings_index_and_automatic_owner_together
         trace.append(("projection", event.current.active_account_id, event.generation))
         # 模拟检测回调和 lifecycle.start 的重入刷新：发布完成前不得沿用旧账号的开关。
         host.auto_sync_controller.observe_probe(WorkModeProbe(
-            game_running=True, core_available=True, native_inventory=NativeFeatureProbe(handshake=True),
+            game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+            native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True),
         ))
         if failure == "notify" and event.current == target:
             raise RuntimeError("SYNTHETIC_PROJECTION_FAILURE")

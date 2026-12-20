@@ -8,6 +8,7 @@ viewport, which keeps a 2,000-item inventory responsive.
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import display_stat, gear_text, item_caption
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import resolve_text_catalog
 import os
@@ -515,8 +516,9 @@ def filter_warehouse_items(
 class WarehouseInventoryModel(QAbstractListModel):
     """A lightweight data model; no card widgets are created for inventory rows."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, text_catalog=None):
         super().__init__(parent)
+        self.text_catalog = resolve_text_catalog(text_catalog)
         self._items: list[dict[str, Any]] = []
 
     def set_items(self, items: Iterable[Mapping[str, Any]]) -> None:
@@ -534,19 +536,50 @@ class WarehouseInventoryModel(QAbstractListModel):
         if role == Qt.UserRole:
             return item
         if role == Qt.DisplayRole:
-            return f"{item['title']}\n{item['item_name']}\n{item['suit_name']}"
+            name = gear_text(self.text_catalog, item["item_name"], "equipment_item")
+            suit = gear_text(self.text_catalog, item["suit_name"], "equipment_suit")
+            return f"{ui_enum_text(self.text_catalog, item['title'])}\n{name}\n{suit}"
         return None
 
 
 class WarehouseGridView(QListView):
-    """Icon view that always divides the available row width into four cards."""
+    """Icon view that adapts column count and card width to the viewport."""
 
     COLUMN_COUNT = 4
+    MIN_CARD_WIDTH = 228
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+
+    def _grid_cell_size(self, viewport_width: int) -> QSize:
+        usable = max(1, viewport_width - 2)
+        columns = max(1, usable // self.MIN_CARD_WIDTH)
+        return QSize(max(1, usable // columns), WarehouseCardDelegate.CARD_SIZE.height())
+
+    def _sync_grid_size(self) -> None:
+        viewport_width = self.viewport().width()
+        if viewport_width <= 0:
+            return
+        target = self._grid_cell_size(viewport_width)
+        if target != self.gridSize():
+            self.setGridSize(target)
+            # uniformItemSizes=True 会缓存首项尺寸，列宽变化后须立即重算布局。
+            self.doItemsLayout()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        width = max(1, (self.viewport().width() - 16) // self.COLUMN_COUNT)
-        self.setGridSize(QSize(width, WarehouseCardDelegate.CARD_SIZE.height()))
+        self._sync_grid_size()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._sync_grid_size()
+
+    def viewportEvent(self, event) -> bool:
+        handled = super().viewportEvent(event)
+        if event.type() == QEvent.Resize:
+            self._sync_grid_size()
+        return handled
 
     def wheelEvent(self, event) -> None:
         """Keep mouse-wheel movement below one page while still traversing a large inventory quickly."""
@@ -568,7 +601,12 @@ class WarehouseCardDelegate(QStyledItemDelegate):
 
     CARD_SIZE = QSize(228, 260)
 
-    def sizeHint(self, _option, _index):
+    def sizeHint(self, option, _index):
+        widget = getattr(option, "widget", None)
+        if isinstance(widget, QListView):
+            grid = widget.gridSize()
+            if grid.isValid() and grid.width() > 0:
+                return QSize(grid.width(), self.CARD_SIZE.height())
         return self.CARD_SIZE
 
     @staticmethod
@@ -640,28 +678,15 @@ class WarehouseCardDelegate(QStyledItemDelegate):
         icon_color = QColor(theme_color(foreground))
         painter.setPen(QPen(icon_color, 1.5))
         if action == "discard":
-            body = QRectF(rect.left() + 6.0, rect.top() + 9.0, 8.0, 7.2)
             painter.setPen(Qt.NoPen)
             painter.setBrush(icon_color)
-            painter.drawRoundedRect(body, 1.4, 1.4)
-            painter.drawRoundedRect(
-                QRectF(rect.left() + 5.0, rect.top() + 6.9, 10.0, 1.7),
-                0.8,
-                0.8,
-            )
-            painter.drawRoundedRect(
-                QRectF(rect.left() + 8.5, rect.top() + 5.1, 3.0, 1.7),
-                0.7,
-                0.7,
-            )
+            painter.drawRoundedRect(QRectF(rect.left() + 6.0, rect.top() + 9.0, 8.0, 7.2), 1.4, 1.4)
+            painter.drawRoundedRect(QRectF(rect.left() + 5.0, rect.top() + 6.9, 10.0, 1.7), 0.8, 0.8)
+            painter.drawRoundedRect(QRectF(rect.left() + 8.5, rect.top() + 5.1, 3.0, 1.7), 0.7, 0.7)
             painter.setPen(QPen(QColor(theme_color(background)), 1.0, Qt.SolidLine, Qt.RoundCap))
             for offset in (8.6, 11.4):
-                painter.drawLine(
-                    int(rect.left() + offset),
-                    int(rect.top() + 10.8),
-                    int(rect.left() + offset),
-                    int(rect.top() + 14.6),
-                )
+                x = int(rect.left() + offset)
+                painter.drawLine(x, int(rect.top() + 10.8), x, int(rect.top() + 14.6))
         elif action == "inspect":
             lens = rect.adjusted(5, 5, -8, -8)
             painter.drawEllipse(lens)
@@ -736,7 +761,7 @@ class WarehouseCardDelegate(QStyledItemDelegate):
         self._paint_action_button(painter, discard_rect, action="discard", active=bool(item.get("discarded")), available=state_known)
         self._paint_action_button(painter, lock_rect, action="lock", active=bool(item.get("locked")), available=state_known)
         name_size = 10 if item.get("kind") == "core" else 11
-        self._text(painter, QRect(left + 52, top + 2, width - 112, 20), str(item.get("display_name") or item.get("item_name") or ""), theme_color("#f0f6fc"), name_size, bold=True)
+        self._text(painter, QRect(left + 52, top + 2, width - 112, 20), item_caption(self.text_catalog, item), theme_color("#f0f6fc"), name_size, bold=True)
         if item.get("level_known", True):
             level = f"Lv.{item.get('level', 0)}"
             max_level = int(item.get("max_level", 0) or 0)
@@ -764,7 +789,7 @@ class WarehouseCardDelegate(QStyledItemDelegate):
         else:
             for number, stat in enumerate(stats[:6]):
                 row_rect = QRect(left, content_top + number * 23, width, 21)
-                self._stat_row(painter, row_rect, stat, main=bool(stat.get("main")))
+                self._stat_row(painter, row_rect, display_stat(self.text_catalog, stat), main=bool(stat.get("main")))
         painter.restore()
 
     def __init__(self, *args, text_catalog=None, **kwargs):

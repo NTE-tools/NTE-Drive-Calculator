@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import matches_caption
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
 from src.observability.stage_timings import StageTimings, timed_call
@@ -181,7 +182,7 @@ def _page_warehouse(self):
     filters.addWidget(self.warehouse_filter_btn)
     layout.addLayout(filters)
 
-    self.warehouse_model = WarehouseInventoryModel(page)
+    self.warehouse_model = WarehouseInventoryModel(page, text_catalog=getattr(self, "text_catalog", None))
     self.warehouse_view = WarehouseGridView(page)
     self.warehouse_view.setObjectName("warehouseView")
     self.warehouse_view.setViewMode(QListView.IconMode)
@@ -259,10 +260,21 @@ def _apply_warehouse_filters(self, *, timings=None):
     _ui_text = resolve_text_catalog(getattr(self, 'text_catalog', None)).render
     if not hasattr(self, "warehouse_model"):
         return
+    items = getattr(self, "_warehouse_all_items", [])
+    spec = getattr(self, "_warehouse_filter_spec", WarehouseFilterSpec())
+    query = self.warehouse_search.text() or spec.search
+    catalog = getattr(self, "text_catalog", None)
+    if query.strip() and getattr(catalog, "locale", "zh-CN") != "zh-CN":
+        needle = query.strip().casefold()
+        # 只在本次显示查询中扩充匹配范围，原快照和搜索字段不落译文。
+        items = [item for item in items if needle in str(item.get("search_text") or "")
+                 or matches_caption(catalog, item, needle)]
+        query = ""
+        spec = spec.with_search("")
     filtered = timed_call(timings, "gui.filter_sort", filter_warehouse_items,
-        getattr(self, "_warehouse_all_items", []),
-        search=self.warehouse_search.text(),
-        spec=getattr(self, "_warehouse_filter_spec", WarehouseFilterSpec()),
+        items,
+        search=query,
+        spec=spec,
     )
     timed_call(timings, "gui.model_reset", self.warehouse_model.set_items, filtered)
     if timings is not None:

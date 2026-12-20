@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title
 from src.ui.common.text_catalog import resolve_text_catalog
 
 
@@ -40,7 +41,7 @@ def assembly_report_dialog(
         text("assembly.report.summary", count=role_count, actions=action_count)
     ]
     if getattr(report, "error", ""):
-        lines.append(text("assembly.status.problem", role=getattr(report, "current_role", None) or text("selector.unknown_role"),
+        lines.append(text("assembly.status.problem", role=role_title(catalog, getattr(report, "current_role", None)) or text("selector.unknown_role"),
                           reason=report.error))
     if getattr(report, "stopped", False):
         lines.append(text("assembly.stopped_detail"))
@@ -116,14 +117,14 @@ def assembly_report_dialog(
                 else ""
             )
             lines.append(
-                text("assembly.report.duplicate_block", role=role_name, block=block_id, detail=count_text)
+                text("assembly.report.duplicate_block", role=role_title(catalog, role_name), block=block_id, detail=count_text)
             )
         for role_name, block_id in ordinary_missing:
             lines.append(
-                text("assembly.report.missing_block", role=role_name, block=block_id)
+                text("assembly.report.missing_block", role=role_title(catalog, role_name), block=block_id)
             )
         for role_name in empty_screenshots:
-            lines.append(text("assembly.report.empty_screenshot", role=role_name))
+            lines.append(text("assembly.report.empty_screenshot", role=role_title(catalog, role_name)))
         if duplicate_missing:
             lines.append(
                 text("assembly.report.duplicate_reason")

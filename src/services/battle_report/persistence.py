@@ -216,6 +216,28 @@ class BattleReportPersistenceService:
                 selected_equipment = [item for item in equipment or [] if item.get("equipped_character_id") in ids]
                 stats = {}
                 unavailable_characters = []
+                # 毕业模板只覆盖每个逻辑角色的一个身份。变体只能使用本次首击的同 ID 观测，
+                # 不复制模板角色的等级、弧盘、技能或觉醒，缺少必要字段仍保持不可用。
+                missing = (ids & observations.keys()) - profiles.keys()
+                if missing and reason is None:
+                    with static_catalog_read_unit(dependencies.static_database_path) as unit:
+                        for cid in sorted(missing):
+                            row = unit.dao.get_character(cid) or {}
+                            if row.get("classification") not in {"available_avatar_variant", "combat_transformation"}:
+                                continue
+                            observed = observations[cid]
+                            # 无独立成长表的战斗形态只参与阵容识别，不凭空构造面板。
+                            if (not unit.dao.list_character_panel_growth(cid)
+                                    or any(observed.get(k) is None for k in
+                                           ("character_level", "breakthrough_stage", "awakening_level"))
+                                    or observed.get("fork_observed") is not True
+                                    or (observed.get("fork_id") and any(observed.get(k) is None for k in
+                                        ("fork_level", "fork_breakthrough_stage", "fork_refinement_level")))
+                                    or (observed["awakening_level"] and not observed.get("awakening_selection_initialized"))):
+                                unavailable_characters.append(cid)
+                                continue
+                            profiles[cid] = {"character_id": cid, "profile_source": "native_first_hit",
+                                             **static_character_shape_profile_fields(unit.dao, cid)}
                 for character_id, profile in tuple(profiles.items()):
                     try:
                         observation = observations.get(character_id)
@@ -672,7 +694,7 @@ class BattleReportPersistenceService:
                     ordered.append(character_id)
 
         append(summary.characters)
-        for half in (summary.abyss.first_half, summary.abyss.second_half):
+        for half in (summary.abyss.first_half, summary.abyss.middle_half, summary.abyss.second_half):
             if half is not None:
                 append(half.characters)
         return tuple(ordered)
@@ -684,7 +706,7 @@ class BattleReportPersistenceService:
             summary.characters,
             *(
                 half.characters
-                for half in (summary.abyss.first_half, summary.abyss.second_half)
+                for half in (summary.abyss.first_half, summary.abyss.middle_half, summary.abyss.second_half)
                 if half is not None
             ),
         ):

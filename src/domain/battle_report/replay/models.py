@@ -117,3 +117,6 @@ class BattleHitReplayResult:
     formula_context_basis: str = ""
     formula_is_formal_follow_up: bool = False
     formula_target_has_weave: bool = False
+    # 仅用于原始轴的证据复核，正式重放和反事实都不读取这两个展示字段。
+    conditional_damage: float | None = None
+    conditional_basis: str = ""

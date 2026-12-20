@@ -12,9 +12,9 @@ import os
 from src.integrations.native_core.nte_core_protocol import NteCoreProcessError
 
 
-def _native_game_identity() -> tuple[int, int] | None:
+def _matching_pids(executable: str) -> list[int]:
     if os.name != "nt":
-        return None
+        return []
 
     class ProcessEntry(ctypes.Structure):
         _fields_ = [
@@ -45,18 +45,35 @@ def _native_game_identity() -> tuple[int, int] | None:
         entry.dwSize = ctypes.sizeof(entry)
         found = first(handle, ctypes.byref(entry))
         while found:
-            if entry.szExeFile.casefold() == "htgame.exe":
+            if entry.szExeFile.casefold() == executable.casefold():
                 matches.append(int(entry.th32ProcessID))
             found = following(handle, ctypes.byref(entry))
         if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
             raise NteCoreProcessError("读取游戏进程列表失败。")
     finally:
         close(handle)
+    return matches
+
+
+def dps_running() -> bool | None:
+    """仅识别 DPS 桌面端，不把共用 Core、Loader 或检测失败当作进程状态。"""
+    try:
+        return bool(_matching_pids("nte-dps-tool.exe"))
+    except (NteCoreProcessError, OSError):
+        return None
+
+
+def _native_game_identity() -> tuple[int, int] | None:
+    matches = _matching_pids("htgame.exe")
     if not matches:
         return None
     if len(matches) != 1:
         raise NteCoreProcessError("检测到多个游戏进程，请保留一个后再开始增强采集。")
     pid = matches[0]
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    close = kernel.CloseHandle
+    close.argtypes = [wintypes.HANDLE]
+    close.restype = wintypes.BOOL
     open_process = kernel.OpenProcess
     open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     open_process.restype = wintypes.HANDLE

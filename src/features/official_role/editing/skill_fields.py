@@ -1,6 +1,8 @@
 # 编辑正式 SkillID 的基础等级，独立展示觉醒后的生效等级与倍率详情。
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from PySide6.QtCore import QSize
 from PySide6.QtWidgets import (
@@ -73,7 +75,7 @@ def _show_skill_detail(
             rows.append((damage, row))
     # 弹窗归调用页面所有，复用屏幕限位；关闭详情不提交任何角色草稿。
     dialog = QDialog(window)
-    dialog.setWindowTitle(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.show_skill_detail.dialog', value=f'{_skill_name(skill)}'))
+    dialog.setWindowTitle(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.show_skill_detail.dialog', value=str(game_text(getattr(window, "text_catalog", None), "gameplay_ability_catalog", skill_id, _skill_name(skill)))))
     dialog_layout = QVBoxLayout(dialog)
     summary = plain_label(
         resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.show_skill_detail.summary', base_level=f'{base_level}')
@@ -88,7 +90,7 @@ def _show_skill_detail(
     table.setSelectionBehavior(QTableWidget.SelectRows)
     for row_index, (_damage, values) in enumerate(rows):
         for column_index, value in enumerate(values):
-            item = QTableWidgetItem(value)
+            item = QTableWidgetItem(gear_text(getattr(window, "text_catalog", None), value) if column_index == 1 else value)
             table.setItem(row_index, column_index, item)
     table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
     for column in range(1, 4):
@@ -126,7 +128,7 @@ def _build_skill_group(
         maximum = max(levels, default=0) + 1
         skill_levels.setdefault(skill_id, maximum)
         row = QHBoxLayout()
-        name = plain_label(_skill_name(skill))
+        name = plain_label(game_text(getattr(window, "text_catalog", None), "gameplay_ability_catalog", skill_id, _skill_name(skill)))
         name.setMinimumWidth(64)
         row.addWidget(name)
         row.addWidget(plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_fork_group.caption_2')))

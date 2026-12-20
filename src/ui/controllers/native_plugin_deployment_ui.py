@@ -4,9 +4,9 @@ from pathlib import Path
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from PySide6.QtCore import QEventLoop, QSize, Qt, QThread, QTimer
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QMessageBox, QProgressBar, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QMessageBox, QProgressBar, QSizePolicy, QVBoxLayout
 
-from src.app.theme import theme_color
+from src.app.theme import themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.integrations.components.game_component_bundle import inspect_game_component_bundle
 from src.integrations.components.inspection import inspect_deployed_native_plugin
@@ -16,11 +16,17 @@ from src.integrations.components.native_files import (
     NativeComponentExistingSetUnverified, NativeComponentGameExitRequired,
     PluginDeploymentPendingCleanup, deploy_native_plugin,
 )
+from src.integrations.components.mod_loader import (
+    LOADER_REASON_BLOCKED_BY_SECURITY,
+    LOADER_REASON_MISSING,
+    expected_mod_loader_path,
+)
 from src.integrations.components.native_plugin_bundle import SPLIT_PLUGIN_LAYOUT, TOOLKIT_ROLE, inspect_native_plugin_bundle
 from src.integrations.components.shared_catalog_discovery import (
     SHARED_CATALOG_NAME, shared_proxy_package_changes,
 )
 from src.services.components.loader_service import ModPluginLoadingError, ModPluginLoadingWaiting
+from src.ui.controllers.mod_loader_recovery_dialog import show_mod_loader_recovery_dialog
 from src.utils.logger import logger
 
 
@@ -29,6 +35,11 @@ def _deployment_error_hint(error: Exception) -> str:
     logger.warning(f"组件部署未完成 kind={type(error).__name__}")
     if isinstance(error, (NativeComponentGameExitRequired, NativeComponentExistingSetUnverified)):
         return str(error)
+    if isinstance(error, ModPluginLoadingError):
+        if error.reason == LOADER_REASON_BLOCKED_BY_SECURITY:
+            return "安全软件阻止了 Mod Loader 运行；可改用 D3D12 加载方式或在安全软件中手动核验恢复。"
+        if error.reason == LOADER_REASON_MISSING:
+            return "未找到 nte-mod-loader.exe（可能已被安全软件隔离或删除）；可改用 D3D12 加载方式。"
     if isinstance(error, PermissionError):
         return "组件处理未完成；请核对工作模式、游戏目录权限，并确认游戏已退出。"
     if isinstance(error, TimeoutError):
@@ -127,10 +138,58 @@ def _set_component_status(label, *, issues=(), ready=False, pending=False, text_
         label.setToolTip("\n".join(str(issue) for issue in issues))
 
 
+def open_mod_loader_recovery_guide(window, *, reason: str = LOADER_REASON_MISSING) -> bool:
+    """打开 Mod Loader 缺失/被拦自助处理弹窗，并支持一键切回 D3D12 加载方式。"""
+    root = window.app_context.paths.root
+    loader_path = expected_mod_loader_path(root)
+    try:
+        bundle = inspect_game_component_bundle(root)
+        loader_relative = bundle.roles.get("loader")
+        if loader_relative:
+            loader_path = (Path(root).resolve() / loader_relative).resolve()
+    except Exception:
+        pass
+
+    def switch_to_d3d12():
+        combo = getattr(window, "_equipment_plugin_loading_method_combo", None)
+        if combo is not None:
+            index = combo.findData("native-capture")
+            if index >= 0 and combo.currentIndex() != index:
+                combo.setCurrentIndex(index)
+                return
+        record = window.work_mode_service.deployment_record
+        record["loading_method"] = "native-capture"
+        window.work_mode_service.update_deployment(record)
+        window.work_mode_runtime.invalidate()
+        window._refresh_equipment_plugin_status()
+
+    return show_mod_loader_recovery_dialog(
+        window,
+        reason=reason,
+        loader_path=loader_path,
+        on_switch_to_d3d12=switch_to_d3d12,
+        text_catalog=getattr(window, "text_catalog", None),
+    )
+
+
 def apply_loader_status(window, workspace) -> None:
     if window._equipment_plugin_loading_method_combo.currentData() != "loader":
         return
-    _set_component_status(window._equipment_plugin_status_label, pending=workspace is None,
+    loader_missing = bool(getattr(workspace, "loader_missing", False))
+    recovery_btn = getattr(window, "_equipment_plugin_recovery_button", None)
+    if recovery_btn is not None:
+        recovery_btn.setVisible(loader_missing)
+    if loader_missing:
+        catalog = resolve_text_catalog(getattr(window, 'text_catalog', None))
+        window._equipment_plugin_status_label.setText(
+            catalog.render('ui.controllers.set_component_status.loader_missing')
+        )
+        window._equipment_plugin_status_label.setToolTip(
+            "\n".join(str(issue) for issue in (workspace.issues if workspace is not None else ()))
+        )
+        return
+    pending = workspace is None or getattr(workspace, "shared_unverified", False) is True
+    _set_component_status(window._equipment_plugin_status_label, pending=pending,
                           ready=workspace is not None and workspace.files_compatible,
                           issues=workspace.issues if workspace is not None else (),
                           text_catalog=getattr(window, 'text_catalog', None))
@@ -157,14 +216,19 @@ def refresh_native_plugin_status(window) -> None:
     if primary is not None:
         primary.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary') if combo is not None and combo.currentData() == "loader" else resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.refresh_native_plugin_status.primary_2'))
     label = getattr(window, "_equipment_plugin_status_label", None)
+    recovery_btn = getattr(window, "_equipment_plugin_recovery_button", None)
     if label is not None:
         if combo is not None and combo.currentData() == "loader":
             # 工作区检查已经包含随包核验，不能在 GUI 线程再读一遍整个发行包。
             label.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render(
                 'ui.controllers.set_component_status.loader_checking'))
             label.setToolTip("")
+            if recovery_btn is not None:
+                recovery_btn.setVisible(False)
             window.work_mode_controller.request_loader_status()
             return
+        if recovery_btn is not None:
+            recovery_btn.setVisible(False)
         bundle = inspect_game_component_bundle(window.app_context.paths.root)
         if not bundle.ready:
             _set_component_status(label, issues=bundle.issues, text_catalog=getattr(window, 'text_catalog', None))
@@ -180,45 +244,73 @@ def refresh_native_plugin_status(window) -> None:
 
 
 def _confirm_d3d_deployment(window, signed_set: bool) -> bool:
+    del signed_set  # 确认弹窗只保留退出游戏提醒，不再展示底层文件明细。
+    catalog = resolve_text_catalog(getattr(window, 'text_catalog', None))
     dialog = QDialog(window)
     dialog.setObjectName("d3dDeploymentConfirmation")
-    dialog.setWindowTitle(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.dialog'))
+    dialog.setWindowTitle(catalog.render('ui.controllers.confirm_d3d_deployment.dialog'))
     dialog.setWindowModality(Qt.WindowModal)
     layout = QVBoxLayout(dialog)
-    layout.setContentsMargins(22, 20, 22, 18)
+    layout.setContentsMargins(24, 22, 24, 20)
     layout.setSpacing(14)
 
-    warning = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.warning'), dialog)
+    title_row = QHBoxLayout()
+    title_row.setContentsMargins(0, 0, 0, 0)
+    title_row.setSpacing(10)
+    badge = plain_label(catalog.render('components.d3d_confirm.badge'), dialog)
+    badge.setObjectName("statusBadge")
+    badge.setProperty("tone", "error")
+    title_row.addWidget(badge, 0, Qt.AlignVCenter)
+    warning = plain_label(catalog.render('ui.controllers.confirm_d3d_deployment.warning'), dialog)
     warning.setObjectName("d3dDeploymentExitWarning")
-    warning.setStyleSheet(f"color:{theme_color('#f85149')};font-size:17px;font-weight:700")
-    layout.addWidget(warning)
-    guidance = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.guidance'), dialog)
+    warning.setStyleSheet(themed_style("color:#f0f6fc;font-size:17px;font-weight:700;"))
+    title_row.addWidget(warning, 1, Qt.AlignVCenter)
+    layout.addLayout(title_row)
+
+    guide_card = QFrame(dialog)
+    guide_card.setObjectName("d3dDeploymentGuideCard")
+    guide_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+    guide_card.setStyleSheet(themed_style(
+        "QFrame#d3dDeploymentGuideCard{background:#161b22;border:1px solid #21262d;border-radius:8px;}"
+    ))
+    guide_row = QHBoxLayout(guide_card)
+    guide_row.setContentsMargins(12, 12, 14, 12)
+    guide_row.setSpacing(12)
+    accent = QFrame(guide_card)
+    accent.setFixedWidth(3)
+    accent.setStyleSheet(themed_style("background:#f85149;border:none;border-radius:1px;"))
+    guide_row.addWidget(accent)
+    guidance = plain_label(catalog.render('ui.controllers.confirm_d3d_deployment.guidance'), guide_card)
     guidance.setWordWrap(True)
-    layout.addWidget(guidance)
-    detail_key = (
-        'ui.controllers.confirm_d3d_deployment.signed_detail'
-        if signed_set else 'ui.controllers.confirm_d3d_deployment.detail'
-    )
-    detail = plain_label(resolve_text_catalog(getattr(window, 'text_catalog', None)).render(detail_key), dialog)
-    detail.setObjectName("d3dDeploymentChanges")
-    detail.setWordWrap(True)
-    detail.setStyleSheet(f"color:{theme_color('#8b949e')}")
-    layout.addWidget(detail)
+    guidance.setStyleSheet(themed_style("color:#c9d1d9;font-size:13px;"))
+    guide_row.addWidget(guidance, 1)
+    layout.addWidget(guide_card)
+
+    layout.addStretch(1)
+    divider = QFrame(dialog)
+    divider.setFixedHeight(1)
+    divider.setStyleSheet(themed_style("background:#21262d;border:none;"))
+    layout.addWidget(divider)
 
     actions = QHBoxLayout()
+    actions.setContentsMargins(0, 2, 0, 0)
+    actions.setSpacing(10)
     actions.addStretch()
-    cancel = TextActionButton(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('common.cancel'), dialog)
+    cancel = TextActionButton(catalog.render('common.cancel'), dialog)
     cancel.setDefault(True)
+    cancel.setMinimumWidth(88)
     cancel.setFocus()
     cancel.clicked.connect(dialog.reject)
     actions.addWidget(cancel)
-    proceed = TextActionButton(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.controllers.confirm_d3d_deployment.proceed'), dialog)
-    proceed.setObjectName("d3dDeploymentProceed")
+    proceed = TextActionButton(catalog.render('components.d3d_confirm.proceed'), dialog)
+    proceed.setObjectName("btnNew")
     proceed.setAutoDefault(False)
+    proceed.setMinimumWidth(104)
     proceed.clicked.connect(dialog.accept)
     actions.addWidget(proceed)
     layout.addLayout(actions)
-    fit_dialog_to_available_screen(dialog, QSize(560, 250))
+    dialog.adjustSize()
+    fit_dialog_to_available_screen(dialog, QSize(460, max(dialog.sizeHint().height(), 196)))
     return dialog.exec() == QDialog.Accepted
 
 
@@ -373,4 +465,9 @@ def start_native_loader_from_settings(window) -> None:
         if not current():
             return
         window._refresh_equipment_plugin_status()
+        if isinstance(error, ModPluginLoadingError) and error.reason in {
+            LOADER_REASON_MISSING, LOADER_REASON_BLOCKED_BY_SECURITY,
+        }:
+            open_mod_loader_recovery_guide(window, reason=error.reason)
+            return
         window.operation_unavailable("启动原生 Loader", _deployment_error_hint(error), target="deployment")

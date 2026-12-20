@@ -8,11 +8,14 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageOps
 
+from src.integrations.preferences.game_text import game_source, game_value
 from src.domain.localization.catalog import localized_text
 from src.domain.sharing.practice_share import PracticeEntry, PracticeSharePanel, PracticeValue
 from src.integrations.runtime.bundled_resources import bundled_root
 from src.integrations.sharing.loadout_share_assets import share_asset
-from src.integrations.sharing.loadout_share_image import HEADER_CONTACT_LINES, _font, _grade, _icon, _image, _text
+from src.integrations.sharing.loadout_share_image import (
+    HEADER_CONTACT_LINES, _SHARE_CATALOG, _caption, _game_label, _font, _grade, _icon, _image, _stage_text, _text,
+)
 
 WIDTH = 1860
 BANNER_H = 300
@@ -97,7 +100,7 @@ def _banner_info(canvas: Image.Image) -> None:
         draw.rounded_rectangle((0, y, 479, y+48), radius=10,
                                fill=(18, 25, 43, 165), outline=(137, 158, 193, 110), width=1)
         draw.line((0, y+15, 0, y+33), fill=(130, 183, 214, 160), width=2)
-        _text(draw, (240, y+24), text, 22, MUTED, anchor='mm', width=440)
+        _text(draw, (240, y+24), _caption(text), 22, MUTED, anchor='mm', width=440)
     canvas.alpha_composite(info, (1332, 78))
 
 
@@ -108,12 +111,12 @@ def _banner(canvas: Image.Image, total: int) -> None:
         gradient.putpixel((0, y), (8, 6, 20, round(220*y/175)))
     canvas.alpha_composite(gradient.resize((WIDTH, 176)), (0, BANNER_H-176))
     draw = ImageDraw.Draw(canvas)
-    _text(draw, (48, 96), '面板练度统计', 62)
+    _text(draw, (48, 96), _caption('面板练度统计'), 62, width=1160, shrink=True)
     draw.line((52, 140, 372, 140), fill=MAGENTA, width=6)
     draw.line((52, 140, 252, 140), fill=CYAN, width=6)
     _icon(canvas, bundled_root()/'assets/app_icon.png', (40, 164, 118, 118))
     _text(draw, (182, 208), 'NTE DRIVE CALC', 44)
-    _text(draw, (184, 260), localized_text(None, 'auto.integrations.sharing.practice_share_image.banner.f1b98c025', '游戏配装 · 共 {total} 名角色', total=f'{total}'), 28, MUTED)
+    _text(draw, (184, 260), localized_text(_SHARE_CATALOG.get(), 'auto.integrations.sharing.practice_share_image.banner.f1b98c025', '游戏配装 · 共 {total} 名角色', total=f'{total}'), 28, MUTED)
     _banner_info(canvas)
 
 
@@ -123,7 +126,7 @@ def _colhead(canvas: Image.Image) -> None:
     for x, label in ((165, '#'), (268, '角色'), (700, 'Lv'), (780, '觉醒'), (860, '好感'),
                      (940, '普'), (1002, '技'), (1064, '终'), (1126, '连'),
                      (1335, '弧盘'), (1620, '配装 · 评分')):
-        _text(draw, (x, BANNER_H+COLHEAD_H//2-2), label, 32, anchor='mm')
+        _text(draw, (x, BANNER_H+COLHEAD_H//2-2), _caption(label), 32, anchor='mm', width=60 if 700 <= x <= 1126 else 206, shrink=True)
 
 
 def _row(canvas: Image.Image, y: int, rank: int, entry: PracticeEntry) -> None:
@@ -143,7 +146,7 @@ def _row(canvas: Image.Image, y: int, rank: int, entry: PracticeEntry) -> None:
     if entry.element_icon is not None:
         draw.ellipse((212, mid-60, 260, mid-12), fill='#211a33', outline=MAGENTA, width=2)
         _icon(canvas, entry.element_icon, (218, mid-54, 36, 36))
-    _text(draw, (336, mid), entry.name, 40, '#ffb25c', width=320)
+    _text(draw, (336, mid), game_value(game_source(_SHARE_CATALOG.get()), "character", (entry.character_id,), "name_zh", entry.name), 40, '#ffb25c', width=320)
     _value(draw, (700, mid), entry.level)
     _value(draw, (780, mid), entry.awakening, GOLD)
     _value(draw, (860, mid), entry.heart, '#ff96c4', 32)
@@ -151,9 +154,9 @@ def _row(canvas: Image.Image, y: int, rank: int, entry: PracticeEntry) -> None:
         _value(draw, (940+index*62, mid), entry.skills[index] if index < len(entry.skills) else PracticeValue(), size=38)
     if entry.fork_name:
         _icon(canvas, entry.fork_icon, (1166, mid-36, 72, 72))
-        _text(draw, (1248, mid-15), entry.fork_name, 30, width=270)
+        _text(draw, (1248, mid-15), _game_label(entry.fork_name, "fork_item"), 30, width=270, shrink=True)
         _value(draw, (1285, mid+22), PracticeValue(
-            entry.fork_refinement.text+'阶' if entry.fork_refinement.text != '—' else '—阶',
+            _stage_text(entry.fork_refinement.text),
             entry.fork_refinement.configured), CYAN, 24)
     else:
         _text(draw, (1248, mid), '—', 32, MUTED)
@@ -162,7 +165,7 @@ def _row(canvas: Image.Image, y: int, rank: int, entry: PracticeEntry) -> None:
     else:
         _grade(canvas, entry.grade, (1530, mid-27), 54)
         _score_number(canvas, entry, (1745, mid-10))
-    set_text = localized_text(None, 'auto.integrations.sharing.practice_share_image.row.f979fdd67', '· {active_set_count}件', active_set_count=f'{entry.active_set_count}') if entry.active_set_count is not None else '· —'
+    set_text = localized_text(_SHARE_CATALOG.get(), 'auto.integrations.sharing.practice_share_image.row.f979fdd67', '· {active_set_count}件', active_set_count=f'{entry.active_set_count}') if entry.active_set_count is not None else '· —'
     _text(draw, (1745, mid+32), set_text, 24, MUTED, anchor='rm')
 
 
@@ -183,7 +186,7 @@ def render_practice_share_png(
         _row(canvas, BANNER_H+COLHEAD_H+index*(ROW_H+ROW_GAP), index+1, entry)
     canvas.alpha_composite(_asset('marquee').resize((ROW_W, 54), Image.Resampling.LANCZOS), (ROW_X, end+16))
     draw = ImageDraw.Draw(canvas)
-    _text(draw, (WIDTH//2, end+108), '配装生成 NTE DRIVE CALC · 面板模板 Wuyi / NTEUID',
+    _text(draw, (WIDTH//2, end+108), _caption('配装生成 NTE DRIVE CALC · 面板模板 Wuyi / NTEUID'),
           28, MUTED, anchor='mm')
     _cancel(cancelled)
     output = BytesIO()

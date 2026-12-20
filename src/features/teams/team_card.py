@@ -8,13 +8,13 @@ from PySide6.QtWidgets import (
 from src.app.theme import themed_style
 from src.ui.common.text_catalog import ElidedTextLabel, TextActionButton, plain_tooltip, resolve_text_catalog, set_button_text
 from src.domain.teams.models import TeamRole
-from src.features.teams.cards import MemberSlots, set_role
+from src.features.teams.cards import member_title, MemberSlots, set_role
 
 
 class TeamCard(QWidget):
     """只拥有队伍展示；所有操作把稳定 team_id 发回页面，不自行读库或计算。"""
 
-    def __init__(self, team, roles, *, actions, parent=None, catalog=None):
+    def __init__(self, team, roles, *, actions, parent=None, catalog=None, wide=False):
         super().__init__(parent)
         catalog = resolve_text_catalog(catalog)
         text = catalog.render
@@ -50,7 +50,7 @@ class TeamCard(QWidget):
                 role = roles.get(key, TeamRole(key, text('teams.editor.unavailable_role', id=key)))
                 self.names.append(role.name)
             set_role(button, role)
-            button.setAccessibleName(text('teams.card.edit_member', team=team.name, member=role.name if role else text('teams.card.add_member')))
+            button.setAccessibleName(text('teams.card.edit_member', team=team.name, member=member_title(catalog, role) if role else text('teams.card.add_member')))
             button.clicked.connect(lambda checked=False, key=team.team_id: actions['edit'].emit(key))
 
         # 两行共享四列，摘要与入口始终一一对齐；窄屏只重排外层阵容区域。
@@ -116,7 +116,7 @@ class TeamCard(QWidget):
         QWidget.setTabOrder(self.members.buttons[-1], calculate)
         for previous, following in zip([calculate, *action_buttons], [*action_buttons, more]):
             QWidget.setTabOrder(previous, following)
-        self._reflow(False)
+        self._reflow(bool(wide))
 
     def _reflow(self, wide):
         if self._wide == wide:

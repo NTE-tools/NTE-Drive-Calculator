@@ -6,8 +6,10 @@ from contextlib import ExitStack
 import time
 from concurrent.futures import CancelledError
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from src.domain.battle_report.capture.state import BattleCaptureState, EMPTY_BATTLE_CAPTURE_STATE
@@ -21,11 +23,13 @@ from src.integrations.native_core.nte_core_battle import (
     parse_battle_summary_event,
 )
 from src.integrations.native_core.nte_core import nte_core_error_has_domain_code
+from src.integrations.native_core.nte_core_battle_client import (
+    can_confirm_live, capture_capacity, confirm_live, supports_live_record,
+)
 from src.integrations.runtime.operation_guard import OperationGuard, require_operation
 from src.observability import OperationContext
 from src.observability.operation import log_event
 from src.observability.redaction import safe_exception
-from src.integrations.capture.raw_retention import prune_raw_capture_files
 from src.domain.battle_report.capture.summary import has_active_battle_observation
 from src.services.battle_report.inputs.scopes import observe_native_scopes
 from src.services.battle_report.capture.metadata import (
@@ -35,7 +39,7 @@ from src.services.battle_report.capture.metadata import (
     with_comparison_metadata,
 )
 from src.services.battle_report.capture.lifecycle import (
-    start_battle_capture, stop_capture_with_timeout, supports_packet_wait,
+    capture_start_costs, start_battle_capture, stop_capture_with_timeout, supports_packet_wait, prune_capture_history, notify_state,
 )
 from src.services.battle_report.capture.contracts import BattleCoreClient, BattleClientFactory, BattleStateHandler, BattleSummaryWriter
 from src.services.battle_report.capture.polling import poll_battle_until_stopped
@@ -98,6 +102,7 @@ class BattleCaptureService:
         self._axis_cursor: str | None = None
         self._discard_requested = False
         self._native_terminal: dict[str, Any] | None = None
+        self._capacity: Mapping[str, int | bool | None] | None = None
         self._requested_end_reason: Literal["scene_transition"] | None = None
         self._packet_capture_waiting = False
 
@@ -110,6 +115,25 @@ class BattleCaptureService:
     def state(self) -> BattleCaptureState:
         with self._lock:
             return self._state
+
+    @property
+    def capacity(self) -> dict | None:
+        # 本机查询只取已观察的计数，不发起额外轮询，也不依赖上一次伤害摘要的时间。
+        with self._lock:
+            return dict(self._capacity) if self._capacity is not None else None
+
+    def _observe_capacity(self, record: Mapping[str, Any], *, projected: bool) -> None:
+        capacity = capture_capacity(record, projected=projected)
+        with self._lock:
+            if self._capacity == capacity:
+                return
+            self._capacity = MappingProxyType(capacity) if capacity is not None else None
+            # 只随现有 0.5 秒轮询推送变化，避免空闲期间重复刷新或用实时状态覆盖收尾。
+            if not projected or self._state.phase != "running" or self._stop_event.is_set():
+                return
+            state = self._state = replace(self._state, capacity=self._capacity)
+            handlers = tuple(self._handlers)
+        notify_state(state, handlers)
 
     def add_state_handler(self, handler: BattleStateHandler) -> None:
         with self._lock:
@@ -141,6 +165,7 @@ class BattleCaptureService:
             with self._lock:
                 self._discard_requested = False
                 self._native_terminal = None
+                self._capacity = None
                 self._requested_end_reason = None
                 self._latest_summary, self._event_error = None, None
                 self._source_battle_record_id, self._axis_cursor = None, None
@@ -198,15 +223,6 @@ class BattleCaptureService:
         start_requested_at = time.monotonic()
         startup_ms = {}
 
-        def start_costs():
-            # 总耗时包含等待就绪；末次 RPC 单列，不把共享会话等待算成原生执行。
-            if self._required_source == "native":
-                for key in ("start_wait_ms", "start_rpc_ms"):
-                    value = getattr(client, key, None)
-                    if isinstance(value, (int, float)):
-                        startup_ms[key] = value
-            return startup_ms
-
         log_event(
             "INFO",
             "battle_report.capture_starting",
@@ -216,6 +232,12 @@ class BattleCaptureService:
         )
         client: BattleCoreClient | None = None
         capture_started = False
+        raw_warning = ""
+
+        def raw_unavailable() -> None:
+            nonlocal raw_warning
+            raw_warning = "当前组件不支持保存原始采集数据，本次仅采集战报。"
+
         capture_was_started = False
         startup_cancelled = False
         terminal_error: Exception | None = None
@@ -232,7 +254,7 @@ class BattleCaptureService:
             if self._raw_capture_enabled:
                 assert self._raw_capture_directory is not None
                 self._raw_capture_directory.mkdir(parents=True, exist_ok=True)
-                self._prune_raw_captures()
+                prune_capture_history(self._raw_capture_directory, self._operation_context)
             client = self._client_factory()
             self._client = client
             if self._required_source == "native":
@@ -259,6 +281,7 @@ class BattleCaptureService:
                 client, source=source, require_start=self._require_start_permission,
                 stop_event=self._stop_event, stop_timeout_seconds=self._stop_timeout_seconds,
                 device_name=self._device_name, raw_capture_enabled=self._raw_capture_enabled,
+                on_raw_unavailable=raw_unavailable,
                 on_wait=lambda message: self._publish(
                     "starting", message, running=True,
                 ),
@@ -268,11 +291,11 @@ class BattleCaptureService:
                 capture_was_started = True
                 log_event("INFO", "battle_report.capture_started", "战报采集已就绪，开始监听",
                           self._operation_context, phase="running", source=source,
-                          duration_ms=round((time.monotonic() - start_requested_at) * 1000, 2), **start_costs())
+                          duration_ms=round((time.monotonic() - start_requested_at) * 1000, 2), **capture_start_costs(client, self._required_source, startup_ms))
                 if not self._stop_event.is_set():
                     self._publish(
                         "running",
-                        ("增强采集中：DLL 逐击与 Buff；伤害覆盖、时停尚未完整验证。"
+                        (raw_warning or "增强采集中：DLL 逐击与 Buff；伤害覆盖、时停尚未完整验证。"
                          if getattr(client, "native_capture", False)
                          else "抓包采集中：进入战斗后将实时显示队伍伤害。"),
                         running=True,
@@ -300,7 +323,9 @@ class BattleCaptureService:
                 elif not native and not self._has_observed_battle_evidence():
                     empty_capture_discarded = True
                 else:
-                    final_record = self._read_final_axis(client)
+                    final_record = self._read_final_axis(
+                        client, expected_core_sha256=nte_core_provenance["executable_sha256"],
+                    )
                     if self._comparison_id is not None and final_record is None:
                         raise RuntimeError("双路对照缺少最终战斗记录，无法保存可追溯的配对战报。")
                     final_payload = (
@@ -360,7 +385,7 @@ class BattleCaptureService:
                     if terminal_error is None:
                         terminal_error = close_error
             if self._raw_capture_enabled:
-                self._prune_raw_captures()
+                prune_capture_history(self._raw_capture_directory, self._operation_context)
             self._client = None
             if (
                 capture_staged
@@ -430,6 +455,8 @@ class BattleCaptureService:
                 message += persistence_outcome.warning_message
             native_warning = native_capture_end_warning(self._native_terminal, final_record)
             message += native_warning
+            if capture_was_started:
+                message += raw_warning
             self._publish(
                 "stopped",
                 message,
@@ -471,7 +498,7 @@ class BattleCaptureService:
                 phase="failed",
                 result="failed",
                 error=safe_exception(terminal_error),
-                **(start_costs() if not capture_was_started else {}),
+                **(capture_start_costs(client, self._required_source, startup_ms) if not capture_was_started else {}),
             )
 
     def _require_start_permission(self) -> None:
@@ -501,46 +528,29 @@ class BattleCaptureService:
     def _stop_client_capture(self, client: BattleCoreClient) -> Mapping[str, Any]:
         return stop_capture_with_timeout(client, self._stop_timeout_seconds)
 
-    def _prune_raw_captures(self) -> None:
-        """战报 owner 保留事件投影；文件清理失败不改变本次采集结算。"""
-        if self._raw_capture_directory is None:
-            return
-        try:
-            result = prune_raw_capture_files(self._raw_capture_directory)
-        except Exception as error:
-            log_event(
-                "WARNING", "battle_report.raw_capture_prune_failed",
-                "清理战报原始抓包失败，将在下次采集时重试", self._operation_context,
-                error=safe_exception(error),
-            )
-            return
-        if result.deleted_count:
-            log_event(
-                "INFO", "battle_report.raw_capture_pruned", "已清理旧战报原始抓包", self._operation_context,
-                deleted_count=result.deleted_count, deleted_bytes=result.deleted_bytes,
-                retained_count=result.retained_count,
-            )
-
     def _poll_axis(
         self,
         client: BattleCoreClient,
         *,
         maximum_pages: int,
     ) -> dict[str, Any] | None:
+        projected = supports_live_record(client)
         raw_record = client.get_battle_record(
             battle_record_id=self._source_battle_record_id,
             subtract_time_stop=True,
+            **({"live": True} if projected else {}),
         )
         if raw_record is None:
             return None
         record = parse_battle_record(raw_record)
         self._require_contract_v5(record)
-        observe_native_scopes(client, self._summary_writer, self._operation_context.operation_id, record, stop_requested=self._stop_event.is_set)
         source_record_id = str(record["battle_record_id"])
         if self._source_battle_record_id is None:
             self._source_battle_record_id = source_record_id
         elif source_record_id != self._source_battle_record_id:
             raise RuntimeError("同一次采集出现了不同的 nte-core 战斗记录")
+        self._observe_capacity(record, projected=projected)
+        observe_native_scopes(client, self._summary_writer, self._operation_context.operation_id, record, stop_requested=self._stop_event.is_set)
 
         for _page_index in range(maximum_pages):
             try:
@@ -578,6 +588,8 @@ class BattleCaptureService:
     def _read_final_axis(
         self,
         client: BattleCoreClient,
+        *,
+        expected_core_sha256: str | None = None,
     ) -> dict[str, Any] | None:
         raw_record = client.get_battle_record(
             battle_record_id=self._source_battle_record_id,
@@ -587,8 +599,11 @@ class BattleCaptureService:
             return None
         record = parse_battle_record(raw_record)
         self._require_contract_v5(record)
-        observe_native_scopes(client, self._summary_writer, self._operation_context.operation_id, record, final=True)
         source_record_id = str(record["battle_record_id"])
+        if self._source_battle_record_id is not None and self._source_battle_record_id != source_record_id:
+            raise RuntimeError("最终战报与采集中的战斗记录不一致")
+        self._observe_capacity(record, projected=False)
+        observe_native_scopes(client, self._summary_writer, self._operation_context.operation_id, record, final=True)
         generation = str(record["generation"])
         incomplete_reason: str | None = None
         pages: list[dict[str, Any]] = []
@@ -645,15 +660,21 @@ class BattleCaptureService:
 
         verified: dict[str, Any] | None = None
         if incomplete_reason is None:
+            light = can_confirm_live(client, expected_core_sha256, raw_record, pages)
             verify_raw = client.get_battle_record(
                 battle_record_id=source_record_id,
                 subtract_time_stop=True,
+                **({"live": True} if light else {}),
             )
-            if verify_raw is None:
+            if light:
+                confirm_live(client, expected_core_sha256 or "", raw_record, verify_raw)
+                verified = record
+            elif verify_raw is None:
                 incomplete_reason = "final_record_disappeared"
             else:
                 verified = parse_battle_record(verify_raw)
                 self._require_contract_v5(verified)
+                capture_capacity(verified, projected=False)
                 if (
                     str(verified["generation"]) != generation
                     or str(verified["battle_record_id"]) != source_record_id
@@ -769,11 +790,8 @@ class BattleCaptureService:
             end_reason=end_reason or self._end_reason(),
         )
         with self._lock:
+            if self._capacity is not None:
+                state = replace(state, capacity=self._capacity)
             self._state = state
             handlers = tuple(self._handlers)
-        for handler in handlers:
-            try:
-                handler(state)
-            except Exception:
-                # 单个界面观察者异常不终止采集生命周期。
-                continue
+        notify_state(state, handlers)

@@ -24,8 +24,7 @@ from typing import Any, Literal
 
 from src.integrations.native_core.nte_core_events import CoalescingEventQueue as _CoalescingEventQueue
 from src.integrations.native_core.nte_core_battle_client import (
-    query_battle_axis as _query_battle_axis,
-    query_battle_record as _query_battle_record,
+    query_battle_axis as _query_battle_axis, query_battle_record as _query_battle_record, supports_live_record,
 )
 from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
 from src.integrations.native_core.nte_core_protocol import (
@@ -784,9 +783,10 @@ class NteCoreClient:
         self._finish_process()
 
     def get_battle_record(
-        self, *, battle_record_id: str | None = None, subtract_time_stop: bool = True,
+        self, *, battle_record_id: str | None = None, subtract_time_stop: bool = True, live: bool = False,
     ) -> JsonObject | None:
-        return _query_battle_record(self.call, battle_record_id=battle_record_id, subtract_time_stop=subtract_time_stop)
+        return _query_battle_record(self.call, battle_record_id=battle_record_id,
+                                    subtract_time_stop=subtract_time_stop, live=live and supports_live_record(self))
 
     def get_battle_axis(
         self, *, battle_record_id: str, cursor: str | None = None, limit: int = 500,

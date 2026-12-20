@@ -59,15 +59,10 @@ TRAINING_DEPLOYMENT_PATHS = {
 SHARED_MANIFEST_ROLE = "shared_manifest"
 # 显式绑定四件交付；缺专用件不能把损坏的六件包解释成新包。
 TOOLKIT_ROLE = "toolkit_profile"
-TOOLKIT_POLICY = "toolkit-pe-v1"
+TOOLKIT_POLICY = "toolkit-sha256-v1"
 TOOLKIT_PATHS = {
     "host": "d3d12.dll", "capture_plugin": "plugins/NTE_PluginCombat.dll",
     "user_plugin": "plugins/NTE_PluginUser.dll", "training_plugin": "plugins/NTE_PluginTraining.dll",
-}
-# 四件版依赖 Combat 的角色快照和 Training 的过期租约交接；User 不跟随升级。
-TOOLKIT_MINIMUMS = {
-    path: "6.1.2" if role in {"host", "capture_plugin", "training_plugin"} else "6.1.1"
-    for role, path in TOOLKIT_PATHS.items()
 }
 RETIRED_PATHS = (
     *HUD_DEPLOYMENT_PATHS.values(), *PERFORMANCE_DEPLOYMENT_PATHS.values(), CALC_PRIVATE_MANIFEST_NAME,
@@ -125,10 +120,17 @@ class NativePluginBundleInspection(GameComponentBundleInspection):
     upgrade_from: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: MappingProxyType({}))
     upgrade_from_sets: tuple[Mapping[str, str], ...] = ()
     individual_private_proofs: bool = False
+    loader_issues: tuple[str, ...] = ()
+    loader_checked: bool = False
 
     @property
     def deployment_paths(self) -> Mapping[str, str]:
         return native_deployment_paths(self.layout, self.roles)
+
+    @property
+    def loader_ready(self) -> bool:
+        """Mod Loader 可选文件与基础整包均可用时才允许走 Loader 路径。"""
+        return self.ready and not self.loader_issues
 
 
 def native_upgrade_predecessors(payload: dict) -> Mapping[str, tuple[str, ...]]:
@@ -187,6 +189,32 @@ def native_upgrade_predecessor_sets(payload: dict) -> tuple[Mapping[str, str], .
             raise ValueError("upgrade_from_sets duplicate")
         result.append(MappingProxyType(cohort))
     return tuple(result)
+
+
+def _validate_x64_dll(path: Path) -> None:
+    # 只核对架构与节区边界，不加载 DLL，也不要求版本资源。
+    import os
+    import struct
+
+    with path.open("rb") as stream:
+        head = stream.read(64)
+        if len(head) != 64 or head[:2] != b"MZ":
+            raise ValueError("missing DOS header")
+        stream.seek(int.from_bytes(head[60:], "little"))
+        pe = stream.read(26)
+        if (len(pe) != 26 or pe[:6] != b"PE\0\0\x64\x86" or pe[24:] != b"\x0b\x02"
+                or not int.from_bytes(pe[22:24], "little") & 0x2000):
+            raise ValueError("not an x64 DLL")
+        count = int.from_bytes(pe[6:8], "little")
+        offset = int.from_bytes(pe[20:22], "little")
+        if not 1 <= count <= 96 or offset < 112:
+            raise ValueError("invalid section table")
+        stream.seek(offset - 2, 1)
+        length = os.fstat(stream.fileno()).st_size
+        for _ in range(count):
+            section = stream.read(40)
+            if len(section) != 40 or sum(struct.unpack_from("<II", section, 16)) > length:
+                raise ValueError("truncated section")
 
 
 def _validate_split_protection(root: Path, roles: dict, files: dict, digests: dict, payload: dict) -> None:
@@ -299,29 +327,41 @@ def _validate_private_manifest(root, roles, sizes, files, paths) -> bool:
     return bool(records)
 
 
-def _verify_members(root, files, sizes, toolkit):
+def _verify_members(root, files, sizes, toolkit, *, skip_relatives=frozenset(), loader_relative=None):
+    target_files = [relative for relative in files if relative not in skip_relatives]
+
     def verify(relative):
         path = _file_path(root, relative)
         if path is None:
             raise ValueError("file path/hash")
         if not path.is_file():
             return relative, "missing"
-        with path.open("rb") as stream:
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
-        if path.stat().st_size != sizes[relative] or actual != files[relative]:
+        try:
+            with path.open("rb") as stream:
+                actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            size = path.stat().st_size
+        except OSError as error:
+            if loader_relative is not None and relative == loader_relative:
+                winerror = getattr(error, "winerror", None)
+                if isinstance(error, FileNotFoundError) or winerror == 2:
+                    return relative, "missing"
+                return relative, "blocked"
+            raise
+        if size != sizes[relative] or actual != files[relative]:
             return relative, "mismatch"
         return relative, "ok"
 
-    if not toolkit or len(files) < 32:
-        yield from map(verify, files)
+    if not toolkit or len(target_files) < 32:
+        yield from map(verify, target_files)
         return
     with ThreadPoolExecutor(max_workers=4, thread_name_prefix="bundle-check") as pool:
-        yield from pool.map(verify, files)
+        yield from pool.map(verify, target_files)
 
 
 def _inspect_native_plugin_payload(
     root: Path, manifest: Path, payload: object, *,
     text_catalog: TextCatalog | None = None,
+    include_loader: bool = False,
 ) -> NativePluginBundleInspection:
     files, roles, sizes, digests, commits = {}, {}, {}, {}, {}
     capabilities = frozenset()
@@ -330,6 +370,7 @@ def _inspect_native_plugin_payload(
     predecessor_sets = ()
     individual_private_proofs = False
     issues = []
+    loader_issues = []
     layout = NATIVE_PLUGIN_LAYOUT
     try:
         if not isinstance(payload, dict) or payload.get("layout") not in NATIVE_PLUGIN_LAYOUTS:
@@ -405,13 +446,35 @@ def _inspect_native_plugin_payload(
                 raise ValueError("file size")
             seen.add(relative.casefold())
             files[relative], sizes[relative] = expected.casefold(), size
+        loader_relative = declared_roles.get("loader") if isinstance(declared_roles.get("loader"), str) else None
+        # D3D12 与 Core 路径完全不碰可选 Mod Loader 文件，避免被杀软隔离/拦截时误报。
+        skip_relatives = frozenset({loader_relative}) if (not include_loader and loader_relative is not None) else frozenset()
         # 各文件独立核验，错误按清单顺序归集。每次启动重新读盘，不跨连接缓存结果。
-        for relative, result in _verify_members(root, files, sizes, toolkit):
+        for relative, result in _verify_members(
+            root, files, sizes, toolkit,
+            skip_relatives=skip_relatives,
+            loader_relative=loader_relative if include_loader else None,
+        ):
             if result == "missing":
-                issues.append(localized_text(
+                if loader_relative is not None and relative == loader_relative:
+                    loader_issues.append(localized_text(
+                        text_catalog,
+                        "integration.plugin_bundle.issue.loader_missing",
+                        "未找到可选组件 {relative}（可能已被安全软件隔离或删除）。",
+                        relative=relative,
+                    ))
+                else:
+                    issues.append(localized_text(
+                        text_catalog,
+                        "integration.plugin_bundle.issue.missing_file",
+                        "原生整包缺少文件：{relative}",
+                        relative=relative,
+                    ))
+            elif result == "blocked":
+                loader_issues.append(localized_text(
                     text_catalog,
-                    "integration.plugin_bundle.issue.missing_file",
-                    "原生整包缺少文件：{relative}",
+                    "integration.plugin_bundle.issue.loader_missing",
+                    "未找到可选组件 {relative}（可能已被安全软件隔离或删除）。",
                     relative=relative,
                 ))
             elif result == "mismatch":
@@ -434,11 +497,8 @@ def _inspect_native_plugin_payload(
         if layout == SPLIT_PLUGIN_LAYOUT:
             _validate_split_protection(root, roles, files, digests, payload)
         if toolkit:
-            from src.integrations.components._toolkit_pe import read_version
-            for role, name in TOOLKIT_PATHS.items():
-                version = read_version(root / roles[role], Path(name).name)
-                if version < tuple(map(int, TOOLKIT_MINIMUMS[name].split("."))):
-                    raise ValueError("unsupported toolkit release")
+            for role in TOOLKIT_PATHS:
+                _validate_x64_dll(root / roles[role])
         if shared_manifest:
             _validate_shared_manifest(root, roles, sizes, files, deployment_paths, capabilities)
         if private_manifest:
@@ -454,12 +514,14 @@ def _inspect_native_plugin_payload(
         file_sizes=MappingProxyType(sizes), input_digests=MappingProxyType(digests),
         source_commits=MappingProxyType(commits), capture_protocol_version=capture_protocol,
         native_capabilities=capabilities, upgrade_from=predecessors, upgrade_from_sets=predecessor_sets,
-        individual_private_proofs=individual_private_proofs,
+        individual_private_proofs=individual_private_proofs, loader_issues=tuple(loader_issues),
+        loader_checked=include_loader,
     )
 
 
 def inspect_native_plugin_bundle(
     application_root: str | Path, *, text_catalog: TextCatalog | None = None,
+    include_loader: bool = False,
 ) -> NativePluginBundleInspection:
     """Return declared file facts; never fall back to legacy DLLs or runtime readiness."""
     root = Path(application_root).expanduser().resolve()
@@ -482,7 +544,7 @@ def inspect_native_plugin_bundle(
                                                 "无法读取有效的 原生采集整包清单。",
                                             ),))
     return _inspect_native_plugin_payload(
-        root, manifest, payload, text_catalog=text_catalog,
+        root, manifest, payload, text_catalog=text_catalog, include_loader=include_loader,
     )
 
 

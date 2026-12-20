@@ -11,7 +11,6 @@ from src.features.home.page import build_home_page
 from src.features.scanning.files.file_lifecycle import (
     build_screenshot_cleanup_plan,
     execute_screenshot_cleanup,
-    iter_image_files as _iter_image_files,
     managed_screenshot_usage,
 )
 from src.features.settings.page import build_settings_page
@@ -170,9 +169,10 @@ class MainWindowDataMixin:
                 shape_areas=shape_areas, set_names=self.all_set_names,
             )
         self._allocation_catalog_loaded_key = source_key
-        if hasattr(self, "btn_run"):
-            self.btn_run.setEnabled(not self.scanning_controller.is_running())
-            self.btn_run.setToolTip("")
+        btn_run = getattr(self, "btn_run", None) or getattr(self.scanning_controller, "btn_run", None)
+        if btn_run is not None:
+            btn_run.setEnabled(not self.scanning_controller.is_running())
+            btn_run.setToolTip("")
         selector = self.scanning_controller.role_selector
         if hasattr(selector, "setEnabled"):
             selector.setEnabled(True)
@@ -264,16 +264,15 @@ class MainWindowDataMixin:
             self,
             APP_VERSION,
             self.app_context,
-            _iter_image_files,
+            managed_screenshot_usage,
             NETDISK_DOWNLOAD_LINKS,
-            language_settings=self._language_settings,
         )
 
     def _page_plugins(self):
         from src.features.plugins.page import PluginsPage
         self.plugins_page = PluginsPage(
             service=self.plugin_service, request_apply=self.work_mode_controller.refresh_plugins,
-            quick_wheel=self.quick_wheel_controller,
+            quick_wheel=self.quick_wheel_controller, text_catalog=getattr(self, "text_catalog", None),
             show_detection=lambda: self.work_mode_controller.check(show=True, retry_deployment=True), parent=self,
         )
         self.work_mode_controller.observed.connect(self.plugins_page.refresh)
@@ -281,7 +280,7 @@ class MainWindowDataMixin:
         return self.plugins_page
 
     def _refresh_plugins(self):
-        self.plugins_page.refresh()
+        self.plugins_page.discover()
 
     def _refresh_ss(self):
         account = self.app_context.account
@@ -290,6 +289,38 @@ class MainWindowDataMixin:
             account.account_data_root,
         )
         self._ss_info.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.main_window.refresh_ss.ss_info', count=f'{usage.count}', size_mb=f'{usage.size_mb:.1f}'))
+
+    def _active_protected_screenshot_dirs(self, screenshot_dir):
+        protected = []
+        scanning = getattr(self, "scanning_controller", None)
+        if scanning is not None:
+            recovery = getattr(scanning, "_capture_recovery", None)
+            if recovery is not None and not recovery.token.is_set():
+                protected.append(recovery.stage.directory)
+            commit = getattr(scanning, "_vision_commit", None)
+            if commit is not None:
+                saved = getattr(commit, "last_result", None)
+                publication = getattr(saved, "publication", None)
+                plan = getattr(saved, "plan", None)
+                if plan is not None and (
+                    commit.is_running()
+                    or commit.can_retry_publication()
+                    or getattr(publication, "status", None) in {"pending", "restore_incomplete"}
+                ):
+                    protected.extend((plan.stage.directory, plan.backup))
+                request = getattr(commit, "_request", None)
+                stage = (getattr(request, "stats", None) or {}).get("capture_stage")
+                if commit.is_running() and stage is not None and hasattr(stage, "directory"):
+                    protected.append(stage.directory)
+            worker = getattr(scanning, "_gamepad_worker", None)
+            if worker is not None and callable(getattr(worker, "isRunning", None)) and worker.isRunning():
+                capture_dir = getattr(getattr(worker, "scanner", None), "capture_dir", None)
+                if capture_dir:
+                    protected.append(capture_dir)
+        assembly_worker = getattr(self, "_automatic_equipment_apply_worker", None)
+        if assembly_worker is not None and callable(getattr(assembly_worker, "isRunning", None)) and assembly_worker.isRunning():
+            protected.append(screenshot_dir / "record")
+        return tuple(dict.fromkeys(protected))
 
     def _clear_ss(self):
         context = self.app_context
@@ -300,9 +331,11 @@ class MainWindowDataMixin:
             return (self.app_context is context and context.account == account
                     and context.generation == generation)
 
+        protected = MainWindowDataMixin._active_protected_screenshot_dirs(self, account.screenshot_dir)
         plan = build_screenshot_cleanup_plan(
             account.screenshot_dir,
             account.account_data_root,
+            protected_dirs=protected,
         )
         if plan.total_count == 0:
             QMessageBox.information(self, resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.main_window.clear_ss.qmessagebox'), plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.main_window.clear_ss.qmessagebox_2')))

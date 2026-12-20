@@ -93,8 +93,9 @@ def warehouse_scoring(inputs, static_database, config_dir, cancel_check):
     """前置评分借用冻结角色与匹配，不通过鉴定入口重新打开账号。"""
     orchestrator = warehouse_orchestrator(inputs, static_database, config_dir, cancel_check)
     settings = inputs.values()['matching']
-    context = build_equipment_match_context(orchestrator, settings,
-                                           cancel_check=cancel_check)
+    context = build_equipment_match_context(
+        orchestrator, settings, cancel_check=cancel_check, reuse_connection=False,
+    )
     context = replace(context, settings_identity=matching_settings_identity(settings, scope=MatchingScope.WAREHOUSE))
     scoring = ScoringEngine(config_dir, roles_db=orchestrator.roles_db,
         static_database_path=static_database, stat_catalog=StatCatalog.from_config_dir(config_dir))

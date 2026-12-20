@@ -29,6 +29,10 @@ class UpdateDownloadCancelled(RuntimeError):
     """本次授权已撤销；不是可自动重试的网络错误。"""
 
 
+class UpdateDownloadBusy(RuntimeError):
+    """下载端并发限流（HTTP 429）；原票据未扣次数，可稍后重试。"""
+
+
 def is_newer_version(remote, current) -> bool:
     return version_order_key(remote) > version_order_key(current)
 
@@ -196,7 +200,8 @@ def launch_installer(receipt: InstallerReceipt, *, cancel_check=None):
 
 
 def download_update_installer(url, *, destination_dir=None, timeout=UPDATE_DOWNLOAD_TIMEOUT_SECONDS,
-                              progress_callback=None, cancel_check=None, expected_sha256=None) -> InstallerReceipt:
+                              progress_callback=None, cancel_check=None, expected_sha256=None,
+                              expected_size=None) -> InstallerReceipt:
     _require_https(url)
     deadline = monotonic() + 15 * 60
     _checkpoint(cancel_check, deadline)
@@ -212,9 +217,24 @@ def download_update_installer(url, *, destination_dir=None, timeout=UPDATE_DOWNL
     try:
         request = urllib.request.Request(str(url).strip(),
             headers={"User-Agent": "NTE-Drive-Calc updater", "Accept": "application/octet-stream"})
-        with _open(request, timeout) as response:
+        try:
+            response_cm = _open(request, timeout)
+        except urllib.error.HTTPError as exc:
+            status = int(exc.code)
+            try:
+                exc.close()
+            except Exception:
+                pass
+            if status == 429:
+                raise UpdateDownloadBusy("当前下载繁忙，未扣下载次数，请稍后重试。") from None
+            raise
+        with response_cm as response:
             length = response.headers.get("Content-Length")
             expected = int(length) if length is not None else None
+            if expected_size is not None:
+                if expected is not None and expected != int(expected_size):
+                    raise ValueError("安装程序声明长度与清单不一致。")
+                expected = int(expected_size)
             if expected is not None and not 2 <= expected <= _MAX_INSTALLER_BYTES:
                 raise ValueError("安装程序声明长度无效或超过限制。")
             downloaded, prefix = 0, b""

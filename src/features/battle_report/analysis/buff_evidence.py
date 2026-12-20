@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
+from src.ui.common.live_language import LiveCatalog, Rendered
+from src.features.battle_report.display_text import actor, scene
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import display_cell, joined, role_title
 from src.domain.localization.catalog import localized_text
-from src.ui.common.text_catalog import plain_label, resolve_text_catalog
+from src.ui.common.text_catalog import plain_label, resolve_text_catalog, set_button_text
 from src.ui.common.enum_text import ui_enum_text
 from collections import defaultdict
 
@@ -90,7 +94,7 @@ def _modifier_cells(intervals: list, *, text_catalog=None) -> tuple[str, str]:
     values: list[str] = []
     for modifier in getattr(first, "modifiers", ()):
         property_id = normalize_battle_buff_property_id(modifier.property_id)
-        labels.append(battle_buff_property_label(property_id))
+        labels.append(gear_text(text_catalog, battle_buff_property_label(property_id)))
         if modifier.magnitude_value is not None:
             per_stack = float(modifier.magnitude_value)
             if max_stacks > 1 or int(getattr(first, "stack_limit_count", 1)) > 1:
@@ -115,7 +119,7 @@ def _modifier_cells(intervals: list, *, text_catalog=None) -> tuple[str, str]:
             "battle_report.buff_evidence.modifier.property_unresolved",
             "属性尚未解析",
         ), "—")
-    return "\n".join(labels), "\n".join(values)
+    return joined("\n", labels), joined("\n", values)
 
 
 def _gain_percent(counterfactual) -> str:
@@ -155,7 +159,12 @@ def _counterfactual_detail(counterfactual, *, text_catalog=None) -> str:
         )
         if counterfactual.quantification.status == "partial" else ""
     )
-    lines = [
+    observations = getattr(counterfactual, "observed_recipients", ())
+    lines = []
+    if observations:
+        carriers = "、".join(localized_text(text_catalog, "battle.observed.person", "{name}（{hits} 击）", name=actor(text_catalog, o), hits=o.hits) for o in observations)
+        lines.append(localized_text(text_catalog, "battle.observed.list", "结算时携带该效果的角色有{carriers}。携带击数不代表实际增伤或持续时间。", carriers=carriers))
+    lines += [
         localized_text(
             text_catalog, "battle_report.buff_evidence.counterfactual.baseline_damage",
             "当前时段有效伤害：{damage}", damage=f"{counterfactual.baseline_damage:,.2f}"),
@@ -232,7 +241,7 @@ def _interval_detail(rows: list, counterfactual, *, text_catalog=None) -> str:
     return "\n".join((
         localized_text(
             text_catalog, "battle_report.buff_evidence.interval.buff_package",
-            "Buff 包：{name}", name=first.buff_name),
+            "Buff 包：{name}", name=scene(text_catalog, first.buff_name, "mechanics")),
         localized_text(
             text_catalog, "battle_report.buff_evidence.interval.source_definition",
             "来源定义：{value}", value=getattr(first, 'source_effect_definition_id', unknown_label)),
@@ -266,21 +275,41 @@ def _interval_detail(rows: list, counterfactual, *, text_catalog=None) -> str:
     ))
 
 
+class _EvidenceText(Rendered):
+    # 同一行共用一个只读来源；语言变化只重排已冻结的证据，不触发分析。
+    def translated(self, catalog):
+        if self.catalog is not catalog:
+            self.value = _interval_detail(self.rows, self.result, text_catalog=catalog)
+            self.catalog = catalog
+        return self.value
+
+
+class _EvidenceView(QPlainTextEdit):
+    def setText(self, text):
+        position = self.verticalScrollBar().value()
+        self.setPlainText(text)
+        self.verticalScrollBar().setValue(position)
+
+
 class _BuffDetailDialog(QDialog):
     def __init__(self, parent: QWidget, *, text_catalog=None) -> None:
         super().__init__(parent)
         self.text_catalog = resolve_text_catalog(text_catalog)
         self.setWindowTitle(resolve_text_catalog(text_catalog).render('ui.battle_report.init.self'))
         root = QVBoxLayout(self)
-        self.detail = QPlainTextEdit()
+        self.detail = _EvidenceView()
         self.detail.setReadOnly(True)
         root.addWidget(self.detail)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        set_button_text(buttons.button(QDialogButtonBox.Close), self.text_catalog.render("common.close"))
         buttons.rejected.connect(self.hide)
         root.addWidget(buttons)
         fit_dialog_to_available_screen(self, QSize(920, 720))
 
     def show_detail(self, text: str) -> None:
+        self.detail._caption_source = text if isinstance(text, _EvidenceText) else None
+        if isinstance(text, _EvidenceText):
+            text = text.translated(self.text_catalog.current)
         self.detail.setPlainText(text)
         self.detail.moveCursor(QTextCursor.MoveOperation.Start)
         self.show()
@@ -353,8 +382,12 @@ class BattleBuffEvidencePanel(QWidget):
             property_text, value_text = _modifier_cells(rows, text_catalog=text_catalog)
             coverage_percent = duration / total_duration * 100.0 if total_duration else 0.0
             detail = _interval_detail(rows, counterfactual, text_catalog=text_catalog)
+            if isinstance(text_catalog, LiveCatalog):
+                detail = _EvidenceText(detail)
+                detail.rows, detail.result = tuple(rows), counterfactual
+                detail.catalog, detail.value = text_catalog.current, str(detail)
             values = (
-                first.source_character_name,
+                role_title(text_catalog, first.source_character_name, getattr(first, "source_character_id", None)),
                 ui_enum_text(text_catalog, _SCOPE_LABELS).get(first.target_scope, first.target_scope),
                 property_text,
                 value_text,
@@ -371,12 +404,15 @@ class BattleBuffEvidencePanel(QWidget):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setToolTip(detail)
+                if isinstance(detail, _EvidenceText):
+                    item._game_tooltip = detail
                 if column == 9:
                     item.setData(Qt.ItemDataRole.UserRole, detail)
                     font = item.font()
                     font.setUnderline(True)
                     item.setFont(font)
                 self.table.setItem(row_index, column, item)
+                display_cell(self.table, row_index, column, value)
         self.table.resizeRowsToContents()
 
     def _cell_clicked(self, row: int, column: int) -> None:
@@ -384,6 +420,7 @@ class BattleBuffEvidencePanel(QWidget):
             return
         item = self.table.item(row, column)
         detail = "" if item is None else str(item.data(Qt.ItemDataRole.UserRole) or "")
+        detail = getattr(item, "_game_tooltip", detail)
         if not detail:
             return
         if self._detail_dialog is None:

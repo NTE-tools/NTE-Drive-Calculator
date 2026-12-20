@@ -1,6 +1,8 @@
 # 用紧凑配置卡、五列材料图片卡和体力摘要展示冻结历史，次要信息按需展开。
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 import json
@@ -138,7 +140,9 @@ class CultivationHistoryDetail(QScrollArea):
 
     def _target_card(self, target: dict, content: QWidget, *, expanded: bool) -> _Section:
         fork = target["fork"]
-        title = target["name"] + (f"（{fork['name']}）" if fork else "")
+        title = game_text(self.text_catalog, "character", target.get("character_id"), target["name"])
+        if fork:
+            title = joined("", (title, "（", game_text(self.text_catalog, "fork_item", fork.get("fork_id"), fork["name"]), "）"))
         section = _Section(title, content, expanded=expanded)
         parts = [self._config_text("人物", self._progress(target, getattr(self, 'text_catalog', None)), target["character_enabled"])]
         skills = target["skills"]

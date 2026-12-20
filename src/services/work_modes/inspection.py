@@ -658,12 +658,12 @@ def build_work_mode_report(
 
 
 def project_component_probe(
-    local_probe: WorkModeProbe, *, files: bool, capabilities: Collection[str],
+    local_probe: WorkModeProbe, *, files: bool | None, capabilities: Collection[str],
     package_ready: bool, package_issues: Collection[str], auto_error: str,
     settings: WorkModeSettings, cleanup_state: CheckState | None, cleanup_detail: str,
     path_valid: bool, running: bool | None, launcher_running: bool | None, launcher_error: str,
     signed_game_deployment: NativePluginDeploymentInspection | None = None,
-    text_catalog: TextCatalog | None = None, shared_reuse: bool = False, live_loader: bool = False,
+    text_catalog: TextCatalog | None = None, shared_reuse: bool = False, live_loader: bool = False, loader_unverified: bool = False,
 ) -> WorkModeProbe:
     """解释 owner 已探测的文件和包事实，不探测、连接或部署组件。"""
     domains = {"native_" + name: NativeFeatureProbe(
@@ -678,7 +678,7 @@ def project_component_probe(
         state, detail = CheckState.MISSING, "；".join(package_issues) or _text(
             text_catalog, "detail.package_unverified", "配套组件包尚未通过核对。")
     # 已核验的补齐或升级不是来源冲突。此处只展示，写入仍由部署入口重新核验。
-    elif (not files and signed_game_deployment is not None
+    elif loader_unverified or (files is False and signed_game_deployment is not None
           and not signed_game_deployment.verified_repair_available
           and not automatic_deployment_files_ok(signed_game_deployment, layout=signed_game_deployment.layout)):
         state, detail = CheckState.WARNING, _text(
@@ -687,6 +687,9 @@ def project_component_probe(
     elif settings.pending_cleanup:
         state, detail = CheckState.CLEANUP_PENDING, cleanup_detail or _text(
             text_catalog, "detail.cleanup_pending", "旧组件清理尚未完成，请先完成清理。")
+    elif files is None:
+        state, detail = CheckState.WAITING, _text(
+            text_catalog, "native_check.files_unchecked", "尚未完成游戏内组件文件核对。")
     elif live_loader:
         state, detail = CheckState.AVAILABLE, _text(
             text_catalog, "detail.live_loader", "已核对当前游戏加载的共用组件；仅本次复用，不接管组件文件。")

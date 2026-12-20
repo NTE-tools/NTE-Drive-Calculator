@@ -330,7 +330,7 @@ class ForkItemDisplayNameService:
     ) -> None:
         self._terminology = terminology_service
 
-    def quality_name(self, quality_id: str) -> str:
+    def quality_name(self, quality_id: str, *, text_catalog=None) -> str:
         if self._terminology is None:
             return "品质名称暂未提供"
         term = self._terminology.resolve("item_quality", str(quality_id))
@@ -339,7 +339,7 @@ class ForkItemDisplayNameService:
         return (
             term.display_name
             if term.display_name.endswith("级")
-            else localized_text(None, 'auto.services.static_catalog.forks.release_metadata.quality_name.f833789ed', '{display_name}级', display_name=f'{term.display_name}')
+            else localized_text(text_catalog, 'auto.services.static_catalog.forks.release_metadata.quality_name.f833789ed', '{display_name}级', display_name=f'{term.display_name}')
         )
 
     def present_costs(

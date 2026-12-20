@@ -8,7 +8,7 @@ from src.services.battle_report.inputs.scopes import select_scope_builds, team_c
 from src.storage.sqlite.user_data_dao import UserDataError
 
 
-_SCOPE_LABELS = {"combat": "本场", "upper": "上半场", "lower": "下半场"}
+_SCOPE_LABELS = {"combat": "本场", "upper": "上半场", "middle": "中场", "lower": "下半场"}
 
 
 def complete_native_build(service, dao, original, record, observed_ids, operation_id):

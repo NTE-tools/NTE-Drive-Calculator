@@ -1,4 +1,4 @@
-# 验证缺项好感仍保留账号选择，面板明确显示未知，用户关闭后才恢复已知数值。
+# 验证缺项好感仍保留账号选择，面板按其余已证实输入正常展示，并在提示中说明暂不参与计算。
 from types import SimpleNamespace
 
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox
@@ -13,7 +13,7 @@ NTE_TEST_TIER = "core"
 
 
 @pytest.mark.parametrize("theme", ["black"])
-def test_unknown_likeability_choice_is_not_silently_cleared(monkeypatch, theme):
+def test_unknown_likeability_choice_is_preserved_and_excluded_from_panel_stats(monkeypatch, theme):
     from src.app.theme import apply_app_theme, current_theme_name
     from src.domain.official_role.models import WorldBonusSettings
     from src.features.official_role.editing import growth_fields
@@ -35,15 +35,15 @@ def test_unknown_likeability_choice_is_not_silently_cleared(monkeypatch, theme):
         stats = group.findChildren(QDoubleSpinBox)
         assert checkbox.isChecked() and checkbox.isEnabled()
         assert "缺失" in checkbox.text()
-        assert "关闭后不计此项" in checkbox.toolTip()
-        assert len(stats) == 5 and all("未知" in field.text() for field in stats)
+        assert "暂不参与面板与计算" in checkbox.toolTip()
+        assert len(stats) == 5 and all("未知" not in field.text() for field in stats)
+        assert {1000, 100, 5, 50} <= {field.value() for field in stats}
         assert window._official_role_dirty_ids == set()
         checkbox.setChecked(False)
-        assert all("未知" not in field.text() for field in stats)
         assert {1000, 100, 5, 50} <= {field.value() for field in stats}
         assert window._official_role_dirty_ids == {1090}
         checkbox.setChecked(True)
-        assert all("未知" in field.text() for field in stats)
+        assert {1000, 100, 5, 50} <= {field.value() for field in stats}
         assert profile["likeability_level_10_enabled"] is True
     finally:
         dispose(group)

@@ -8,6 +8,8 @@ from src.integrations.native_core.nte_core_protocol import NteCoreRpcError, NteC
 from src.services.equipment.assembly.bulk_apply import BulkEquipmentApplyService
 from src.services.equipment.assembly.apply import EquipmentApplyService
 from src.services.native_session.session import NativeGameSession
+from src.services.inventory.sync.service import InventorySyncService
+from src.services.equipment.assembly.apply_recovery import EquipmentApplyRecovery, RecoveryStopped
 from tests.native_session.test_native_equipment_session import EquipmentCore
 
 
@@ -15,7 +17,9 @@ def rpc(code, message="fixture"):
     return NteCoreRpcError({"code": -32001, "message": message, "data": {"domain_code": code}})
 
 
-@pytest.mark.parametrize("error", [rpc("EQUIPMENT_PLUGIN_BUSY"), rpc("MODS_PLUGIN_BUSY")])
+@pytest.mark.parametrize("error", [
+    rpc("EQUIPMENT_PLUGIN_BUSY"), rpc("MODS_PLUGIN_BUSY"), rpc(None, "equipment_not_dispatched"),
+])
 def test_not_dispatched_busy_retries_through_existing_service(error):
     service = EquipmentApplyService(Mock(), Mock(), operation_guard=lambda _caps: None)
     dispatch = Mock(side_effect=[error, {"status": "rpc_dispatched"}])
@@ -26,6 +30,7 @@ def test_not_dispatched_busy_retries_through_existing_service(error):
 
 @pytest.mark.parametrize("error", [rpc("EQUIPMENT_OUTCOME_UNKNOWN"),
                                    rpc(None, "control_timeout"),
+                                   rpc(None, "equipment_outcome_unknown_no_replay"),
                                    NteCoreTimeoutError("equipment.equip_one_key", 1)])
 def test_unknown_result_never_retries_or_tries_protagonist_fallback(error):
     service = EquipmentApplyService(Mock(), Mock(), operation_guard=lambda _caps: None)
@@ -171,6 +176,53 @@ def test_batch_aborts_when_equipment_session_changes_after_first_command(changed
         assert error.domain_code == "EQUIPMENT_REQUEST_REJECTED"
         assert lease._equipment_context is None
         assert not lease.maintenance_blocked  # 已知未派发，不遗留未知写占用。
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_fast_apply_no_status_even_on_retry_postcheck_and_reopen(tmp_path):
+    core = EquipmentCore()
+    core.unequip_all = Mock(return_value={"status": "rpc_dispatched"})
+    core.equip_one_key = Mock(return_value={"status": "rpc_dispatched"})
+    core.equip_module = Mock(return_value={"status": "rpc_dispatched"})
+    session = NativeGameSession(lambda: core, lambda _cap: None)
+    lease = session.inventory_client()
+    lease.start_capture(profile="inventory")
+    sync = InventorySyncService(tmp_path / "unused.sqlite3", capture_source="native", client_factory=lambda: lease,
+                                operation_guard=lambda _caps: None)
+    runtime = EquipmentApplyRecovery(sync, Mock(), snapshot_id=1, inventory_uids=frozenset(),
+                                     operation_guard=lambda _caps: None)
+    worker = Mock()
+    worker.is_alive.return_value = True
+    try:
+        with patch.object(sync, "_client", lease), patch.object(sync, "_thread", worker):
+            core.calls.clear()
+            core.unequip_all.side_effect = [
+                {"status": "rpc_dispatched"}, rpc(None, "equipment_not_dispatched"), {"status": "rpc_dispatched"},
+            ]
+            with runtime.batch():
+                assert lease.maintenance_blocked
+                for i in (1, 2):
+                    target = {"slot": 700, "serial": i}
+                    runtime.begin_role(i, 1000 + i, target)
+                    runtime.dispatch(lambda: sync.unequip_all(character=target), step="reset")
+                    runtime.dispatch(lambda: sync.equip_one_key(
+                        character=target, placements=[], core={"slot": 8, "serial": i}), step="one_key")
+                runtime.dispatch(lambda: sync.equip_module(
+                    character=target, equipment={"slot": 9, "serial": 3}, row=1, column=1), step="module")
+            assert core.unequip_all.call_count == 3 and core.equip_one_key.call_count == 2
+            core.equip_module.assert_called_once()
+            runtime.check_source()
+            with runtime.batch():
+                assert lease.maintenance_blocked
+            assert not lease.maintenance_blocked
+            assert sum(m == "equipment.status" for m, _ in core.calls) == 0
+            assert not any(m.startswith("native.snapshot") for m, _ in core.calls)
+            with patch.object(core, "executable_sha256", "changed"):
+                with pytest.raises(RecoveryStopped, match="source_identity_changed"), runtime.batch():
+                    pytest.fail("changed core identity accepted")
+            assert not lease.maintenance_blocked
     finally:
         lease.close()
         session.close()

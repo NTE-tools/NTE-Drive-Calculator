@@ -30,6 +30,7 @@
     "1074": "characters/1074.png",
     "1075": "characters/1075.png",
     "1076": "characters/1076.png",
+    "1078": "characters/1078.png",
     "1090": "characters/1090.png",
     "1091": "characters/1091.png"
   },
@@ -60,7 +61,8 @@
     "1042": "character_arts/1042.png",
     "1057": "character_arts/1057.png",
     "1090": "character_arts/1090.png",
-    "1074": "character_arts/1074.png"
+    "1074": "character_arts/1074.png",
+    "1078": "character_arts/1078.png"
   },
   "attributes": {
     "attack": "attributes/attack.png",
@@ -188,6 +190,7 @@
     "fork_mamen": "forks/fork_mamen.png",
     "fork_mofeikesi": "forks/fork_mofeikesi.png",
     "fork_moon": "forks/fork_moon.png",
+    "fork_nitsa": "forks/fork_nitsa.png",
     "fork_nonos": "forks/fork_nonos.png",
     "fork_oulaquantao": "forks/fork_oulaquantao.png",
     "fork_prism": "forks/fork_prism.png",
@@ -204,9 +207,18 @@
     "fork_yuren": "forks/fork_yuren.png"
   },
   "progression_items": {
+    "Attack_blue": "equipment/core/Attack_blue.png",
+    "Attack_orange": "equipment/core/Attack_orange.png",
+    "Attack_purple": "equipment/core/Attack_purple.png",
+    "Chaos_blue": "equipment/core/Chaos_blue.png",
+    "Chaos_orange": "equipment/core/Chaos_orange.png",
+    "Chaos_purple": "equipment/core/Chaos_purple.png",
     "CharacterUpMaterial_lv1": "materials/CharacterUpMaterial_lv1.png",
     "CharacterUpMaterial_lv2": "materials/CharacterUpMaterial_lv2.png",
     "CharacterUpMaterial_lv3": "materials/CharacterUpMaterial_lv3.png",
+    "Cosmos_blue": "equipment/core/Cosmos_blue.png",
+    "Cosmos_orange": "equipment/core/Cosmos_orange.png",
+    "Cosmos_purple": "equipment/core/Cosmos_purple.png",
     "EquipmentUpMaterial_lv1": "materials/EquipmentUpMaterial_lv1.png",
     "EquipmentUpMaterial_lv2": "materials/EquipmentUpMaterial_lv2.png",
     "EquipmentUpMaterial_lv3": "materials/EquipmentUpMaterial_lv3.png",
@@ -214,8 +226,26 @@
     "Equipment_OrangeTicket": "materials/Equipment_OrangeTicket.png",
     "Equipment_PurpleTicket": "materials/Equipment_PurpleTicket.png",
     "Fons": "materials/Fons.png",
+    "GetEfficiency_blue": "equipment/core/GetEfficiency_blue.png",
+    "GetEfficiency_orange": "equipment/core/GetEfficiency_orange.png",
+    "GetEfficiency_purple": "equipment/core/GetEfficiency_purple.png",
     "Gold": "materials/Gold.png",
+    "Heal_blue": "equipment/core/Heal_blue.png",
+    "Heal_orange": "equipment/core/Heal_orange.png",
+    "Heal_purple": "equipment/core/Heal_purple.png",
     "HunterLvExp": "materials/HunterLvExp.png",
+    "Incantation_blue": "equipment/core/Incantation_blue.png",
+    "Incantation_orange": "equipment/core/Incantation_orange.png",
+    "Incantation_purple": "equipment/core/Incantation_purple.png",
+    "Lakshana_blue": "equipment/core/Lakshana_blue.png",
+    "Lakshana_orange": "equipment/core/Lakshana_orange.png",
+    "Lakshana_purple": "equipment/core/Lakshana_purple.png",
+    "Mag_blue": "equipment/core/Mag_blue.png",
+    "Mag_orange": "equipment/core/Mag_orange.png",
+    "Mag_purple": "equipment/core/Mag_purple.png",
+    "Nature_blue": "equipment/core/Nature_blue.png",
+    "Nature_orange": "equipment/core/Nature_orange.png",
+    "Nature_purple": "equipment/core/Nature_purple.png",
     "OrdinaryMonMaterial_01_lv1": "materials/OrdinaryMonMaterial_01_lv1.png",
     "OrdinaryMonMaterial_01_lv2": "materials/OrdinaryMonMaterial_01_lv2.png",
     "OrdinaryMonMaterial_01_lv3": "materials/OrdinaryMonMaterial_01_lv3.png",
@@ -228,6 +258,15 @@
     "OrdinaryMonMaterial_04_lv1": "materials/OrdinaryMonMaterial_04_lv1.png",
     "OrdinaryMonMaterial_04_lv2": "materials/OrdinaryMonMaterial_04_lv2.png",
     "OrdinaryMonMaterial_04_lv3": "materials/OrdinaryMonMaterial_04_lv3.png",
+    "Psyche_blue": "equipment/core/Psyche_blue.png",
+    "Psyche_orange": "equipment/core/Psyche_orange.png",
+    "Psyche_purple": "equipment/core/Psyche_purple.png",
+    "Psychically_blue": "equipment/core/Psychically_blue.png",
+    "Psychically_orange": "equipment/core/Psychically_orange.png",
+    "Psychically_purple": "equipment/core/Psychically_purple.png",
+    "Shield_blue": "equipment/core/Shield_blue.png",
+    "Shield_orange": "equipment/core/Shield_orange.png",
+    "Shield_purple": "equipment/core/Shield_purple.png",
     "SkillUpMaterial_01_lv1": "materials/SkillUpMaterial_01_lv1.png",
     "SkillUpMaterial_01_lv2": "materials/SkillUpMaterial_01_lv2.png",
     "SkillUpMaterial_01_lv3": "materials/SkillUpMaterial_01_lv3.png",
@@ -273,7 +312,8 @@
     "weeklycloneboss_a01_01": "materials/weeklycloneboss_a01_01.png",
     "weeklycloneboss_a02_01": "materials/weeklycloneboss_a02_01.png",
     "weeklycloneboss_a03_01": "materials/weeklycloneboss_a03_01.png",
-    "weeklycloneboss_a04_01": "materials/weeklycloneboss_a04_01.png"
+    "weeklycloneboss_a04_01": "materials/weeklycloneboss_a04_01.png",
+    "weeklycloneboss_a05_01": "materials/weeklycloneboss_a05_01.png"
   },
   "monster_icons": {
     "monster_static_big_world:mon_016_BP_Clone": "monsters/monster_static_big_world/mon_16.png",
@@ -303,6 +343,20 @@
     "monster_static_big_world:mon_14_BP_Clone": "monsters/monster_static_big_world/mon_14.png",
     "monster_static_big_world:mon_35_BP_Blue_Clone": "monsters/monster_static_big_world/mon_35.png",
     "monster_static_big_world:mon_35_BP_Red_Clone": "monsters/monster_static_big_world/mon_35_red.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv1": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv2": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv3": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv4": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv5": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv6": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_2_BP_Weekly_Lv7": "monsters/monster_static_clone/Boss_039_2.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv1": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv2": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv3": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv4": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv5": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv6": "monsters/monster_static_clone/Boss_039.png",
+    "monster_static_clone:Boss_039_BP_Weekly_Lv7": "monsters/monster_static_clone/Boss_039.png",
     "monster_static_clone:boss_05_BP_Weekly_Lv1": "monsters/monster_static_clone/Boss_05.png",
     "monster_static_clone:boss_05_BP_Weekly_Lv2": "monsters/monster_static_clone/Boss_05.png",
     "monster_static_clone:boss_05_BP_Weekly_Lv3": "monsters/monster_static_clone/Boss_05.png",
@@ -345,7 +399,6 @@
     "/Game/UI/UI/DiyBoss/Boss_26_icon.Boss_26_icon": "monsters/resources/Boss_26_icon_a1cb6a63.png",
     "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon01.YH_UI_zfsw_BOSS100_icon01": "monsters/resources/YH_UI_zfsw_BOSS100_icon01_3e4da49f.png",
     "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon02.YH_UI_zfsw_BOSS100_icon02": "monsters/resources/YH_UI_zfsw_BOSS100_icon02_0dc40339.png",
-    "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon03.YH_UI_zfsw_BOSS100_icon03": "monsters/resources/YH_UI_zfsw_BOSS100_icon03_336c1933.png",
     "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon04.YH_UI_zfsw_BOSS100_icon04": "monsters/resources/YH_UI_zfsw_BOSS100_icon04_efacf790.png",
     "/Game/UI/UI/DiyBoss/boss_04_icon.boss_04_icon": "monsters/resources/boss_04_icon_ce74691b.png",
     "/Game/UI/UI/MonsterManual/MonsterHeadIcon/200x200/Boss_05.Boss_05": "monsters/resources/Boss_05_15c4f400.png",
@@ -433,6 +486,8 @@
     "mon_04_var_green": "monsters/monster_static_big_world/mon_04.png",
     "mon_05": "monsters/monster_static_big_world/mon_05.png",
     "mon_14": "monsters/monster_static_big_world/mon_14.png",
+    "boss_039_2": "monsters/monster_static_clone/Boss_039_2.png",
+    "boss_039": "monsters/monster_static_clone/Boss_039.png",
     "boss_05": "monsters/monster_static_clone/Boss_05.png",
     "boss_10": "monsters/monster_static_clone/Boss_10.png",
     "boss_26": "monsters/monster_static_clone/Boss_26.png",
@@ -442,6 +497,8 @@
     "mon_2_green": "monsters/monster_static_big_world/mon_02.png",
     "mon_3": "monsters/monster_static_big_world/mon_03.png",
     "mon_4_var_green": "monsters/monster_static_big_world/mon_04.png",
+    "boss_39_2": "monsters/monster_static_clone/Boss_039_2.png",
+    "boss_39": "monsters/monster_static_clone/Boss_039.png",
     "boss_06": "monsters/families/Boss_06.png",
     "boss_016": "monsters/families/Boss_16.png",
     "boss_017": "monsters/families/Boss_17.png",
@@ -723,6 +780,14 @@
       "sha256": "7504970804C356C4246921A2FF88C4D8F392E6F6979F74A5B1AC30108CAFF40B",
       "source_sha256": "97FDF3FA5857668CDC0ACEA1CDC6AAC32AD172C8143BA64D2B55D7FC21967101"
     },
+    "characters/1078.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Appearance/1078/Fashion_1078_0/256_Fashion_1078_0.256_Fashion_1078_0",
+      "width": 256,
+      "height": 256,
+      "bytes": 117301,
+      "sha256": "F39310C65DFDFC33E94D81984F32E6D9CDA6A5768DE49E6D0630513CCAE273DF",
+      "source_sha256": "1B066B357CDF6326B0600ACE65C7BDA705773D16A07C23B823E8B16DF0A6C0CB"
+    },
     "characters/1090.png": {
       "source_asset_path": "/Game/UI/UI_Icon/Appearance/1090/Fashion_1090_0/256_Fashion_1090_0.256_Fashion_1090_0",
       "width": 256,
@@ -954,6 +1019,14 @@
       "bytes": 224443,
       "sha256": "21B16B4A7B79A291ABE3FA87D26DE05BB21D0DC2DF9E286843F89C5D2E77631B",
       "source_sha256": "7C08A2C19C078E8A2FB9FA6FC5D84D37A3183F480271E9D48D66C5FDC0F2457E"
+    },
+    "character_arts/1078.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Appearance/1078/Fashion_1078_0/2560_Fashion_1078_0.2560_Fashion_1078_0",
+      "width": 432,
+      "height": 512,
+      "bytes": 298052,
+      "sha256": "4834CFE864230185D678884BAB3B77254C59B4065D04C7B4DD539AD6C91594A6",
+      "source_sha256": "D37FE888CC4B70913D3B14BE93126298CD3F4AC4A4FB6F8BB1E25C2F4B9142CE"
     },
     "attributes/attack.png": {
       "source_asset_path": "/Game/UI/UI_Icon/Attribute/icon_attri_gongji.icon_attri_gongji",
@@ -1907,6 +1980,14 @@
       "sha256": "C11461B01DA2732A5C07ED5588F12560A25447FC3993831E11F968BA51FD9F4D",
       "source_sha256": "2986EC97439D4E9A6ACCEA00F5DD9F3BD46798B4715C02533687A368E1D8ABD6"
     },
+    "forks/fork_nitsa.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Fork/fork_nitsa_256.fork_nitsa_256",
+      "width": 128,
+      "height": 128,
+      "bytes": 32053,
+      "sha256": "7809D64F30F367C3ACFF1F52D43E7482ED5CC7ECB7F4501016E8103917F48390",
+      "source_sha256": "10030D0E27A40D054049D006C1C01E407019083D4A2F0DD248CB03B4658BF260"
+    },
     "forks/fork_nonos.png": {
       "source_asset_path": "/Game/UI/UI_Icon/Fork/fork_nonos_256.fork_nonos_256",
       "width": 128,
@@ -2579,6 +2660,14 @@
       "sha256": "9871133AB7A5A417A7709BD9BB417052A965AB8154529594FD6DDA054D646AB9",
       "source_sha256": "EDB0EC20E851F8A358AA4455F626C8AE96E8D741CD328A9041F4428968FD55E8"
     },
+    "materials/weeklycloneboss_a05_01.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Item/weeklycloneboss_a05_01.weeklycloneboss_a05_01",
+      "width": 128,
+      "height": 128,
+      "bytes": 11706,
+      "sha256": "FD7320235A1CDE8CC5D17D309FB3518928DE89A85FDD4834A387C2CC87F7CBAB",
+      "source_sha256": "F12C8C8F524B2D8A62927F01779892F7B2B78A459BCAB6565203CC5CC280249F"
+    },
     "monsters/monster_static_big_world/mon_16.png": {
       "source_asset_path": "/Game/UI/UI/MonsterManual/MonsterHeadIcon/200x200/mon_16.mon_16",
       "width": 128,
@@ -2667,6 +2756,22 @@
       "sha256": "80A98F6346529AFA55A849D8AFB571EE55ECAE63901261F49C084CCA1AE450EF",
       "source_sha256": "0D381F018908876C19ABD4F887BFEE76BF21F59BB108312008FF5FF1AE24988A"
     },
+    "monsters/monster_static_clone/Boss_039_2.png": {
+      "source_asset_path": "/Game/UI/UI/MonsterManual/MonsterHeadIcon/200x200/Boss_039_2.Boss_039_2",
+      "width": 128,
+      "height": 128,
+      "bytes": 33362,
+      "sha256": "57E7B537B7C6C6D9C42D2C7D89754AA95252D63FDBF79309F8228F1CCACC7D39",
+      "source_sha256": "3AC935D453D2C6D0E234DF31FC45A717D668572B1C841035F1F671F07A16E7FA"
+    },
+    "monsters/monster_static_clone/Boss_039.png": {
+      "source_asset_path": "/Game/UI/UI/MonsterManual/MonsterHeadIcon/200x200/Boss_039.Boss_039",
+      "width": 128,
+      "height": 128,
+      "bytes": 34963,
+      "sha256": "B7E701442132A6BA298FB49016B1209DC2770D95889AC267EC37BB864AA2A097",
+      "source_sha256": "24E099A0E905F56F9582094CD7BA9D70F29F6465A6105E896B08D47CB8453D86"
+    },
     "monsters/monster_static_clone/Boss_05.png": {
       "source_asset_path": "/Game/UI/UI/MonsterManual/MonsterHeadIcon/200x200/Boss_05.Boss_05",
       "width": 128,
@@ -2746,14 +2851,6 @@
       "bytes": 22369,
       "sha256": "2371BA93466BDD28619209564E63153ED7287832DEEAEEFC98F0151288F8153E",
       "source_sha256": "A0E7B39E324D9BE37ABC2B4E0BA79C3F3CC018A069CE3BE4069CF695C7411FE8"
-    },
-    "monsters/resources/YH_UI_zfsw_BOSS100_icon03_336c1933.png": {
-      "source_asset_path": "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon03.YH_UI_zfsw_BOSS100_icon03",
-      "width": 100,
-      "height": 100,
-      "bytes": 21232,
-      "sha256": "AAE3879F40550C95877C3328CA51153588F2915DA2D27A114F0D3815F93A559D",
-      "source_sha256": "EC92550046081B3B2B02C507B975FC758D2FEFD16CE9A7EEE2DE393A2532248B"
     },
     "monsters/resources/YH_UI_zfsw_BOSS100_icon04_efacf790.png": {
       "source_asset_path": "/Game/UI/UI/DiyBoss/YH_UI_zfsw_BOSS100_icon04.YH_UI_zfsw_BOSS100_icon04",
@@ -3723,7 +3820,7 @@
       "height": 256,
       "bytes": 8713
     },
-    "skills/EXE_UltraSkill.png": {
+    "skills/Exe_UltraSkill.png": {
       "source_asset_path": "/Game/UI/UI_Icon/Skill/Exe_UltraSkill.Exe_UltraSkill",
       "source_sha256": "D5415069C7656CB10A5748AB94589E0293BE8A62642209A6B1366A9E0A1D9EC6",
       "sha256": "D5415069C7656CB10A5748AB94589E0293BE8A62642209A6B1366A9E0A1D9EC6",
@@ -4051,6 +4148,38 @@
       "height": 256,
       "bytes": 33599
     },
+    "skills/Nitsa_Melee.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Skill/Nitsa_Melee.Nitsa_Melee",
+      "source_sha256": "E957771C54B04037502017EAD686B31CFFA3E45EC65AB32B0FC347D2F7D97D10",
+      "sha256": "E957771C54B04037502017EAD686B31CFFA3E45EC65AB32B0FC347D2F7D97D10",
+      "width": 256,
+      "height": 256,
+      "bytes": 12688
+    },
+    "skills/Nitsa_qte.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Skill/Nitsa_qte.Nitsa_qte",
+      "source_sha256": "6C030BFBBFB90BA21EAC25E828E3FA5714D94D56F7DFA8EC54AE51C2BBF7ED58",
+      "sha256": "6C030BFBBFB90BA21EAC25E828E3FA5714D94D56F7DFA8EC54AE51C2BBF7ED58",
+      "width": 256,
+      "height": 256,
+      "bytes": 12144
+    },
+    "skills/Nitsa_skill.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Skill/Nitsa_skill.Nitsa_skill",
+      "source_sha256": "D378E85F30F6512D7A3A0418C59D61F042C20F5AFB78A864A4891267BF406FD7",
+      "sha256": "D378E85F30F6512D7A3A0418C59D61F042C20F5AFB78A864A4891267BF406FD7",
+      "width": 256,
+      "height": 256,
+      "bytes": 12506
+    },
+    "skills/Nitsa_UltraSkill.png": {
+      "source_asset_path": "/Game/UI/UI_Icon/Skill/Nitsa_UltraSkill.Nitsa_UltraSkill",
+      "source_sha256": "6DA17493BDE60AC1EF288DD6012FEBAAAEBE405065C20E72AA3E144B98CEA1D8",
+      "sha256": "6DA17493BDE60AC1EF288DD6012FEBAAAEBE405065C20E72AA3E144B98CEA1D8",
+      "width": 256,
+      "height": 256,
+      "bytes": 11538
+    },
     "skills/Oneiroi_Melee.png": {
       "source_asset_path": "/Game/UI/UI_Icon/Skill/Oneiroi_Melee.Oneiroi_Melee",
       "source_sha256": "D9774CB984686C0B7243531F44C92DD77E38BE6452DEF00E593358C54B27ED8D",
@@ -4244,10 +4373,10 @@
       "bytes": 9113
     }
   },
-  "total_files": 467,
-  "total_bytes": 16657588,
-  "dataset_id": "cn_reference_20261105_7a8bf1f0",
-  "database_sha256": "763C57071CE73CA169640F5AEED2923CE5F9AF0E428701A017C8E313824BA484",
+  "total_files": 476,
+  "total_bytes": 17212669,
+  "dataset_id": "cn_reference_runtime_20261218_v46_defer1044_defer1094",
+  "database_sha256": "C8C334F899F0E1A2EC624A284EE149457388C96AEB6C3251A77E3469C347BEA1",
   "unresolved_assets": [],
   "unavailable_character_images": [],
   "skills": {
@@ -4290,7 +4419,7 @@
     "GA_Exe_Melee": "skills/Exe_Melee.png",
     "GA_Exe_QTE": "skills/Exe_QTE.png",
     "GA_Exe_Skill": "skills/Exe_Skill.png",
-    "GA_Exe_UltraSkill": "skills/EXE_UltraSkill.png",
+    "GA_Exe_UltraSkill": "skills/Exe_UltraSkill.png",
     "GA_Fadia_Melee": "skills/Fadia_Melee.png",
     "GA_Fadia_QTE": "skills/Fadia_QTE.png",
     "GA_Fadia_Skill": "skills/Fadia_Skill.png",
@@ -4335,6 +4464,10 @@
     "GA_Nanally_QTE": "skills/Nanally_QTE.png",
     "GA_Nanally_Skill": "skills/Nanally_Skill.png",
     "GA_Nanally_UltraSkill": "skills/Nanally_UltraSkill.png",
+    "GA_Nitsa_Melee": "skills/Nitsa_Melee.png",
+    "GA_Nitsa_QTE": "skills/Nitsa_qte.png",
+    "GA_Nitsa_Skill": "skills/Nitsa_skill.png",
+    "GA_Nitsa_UltraSkill": "skills/Nitsa_UltraSkill.png",
     "GA_Oneiroi_Melee": "skills/Oneiroi_Melee.png",
     "GA_Oneiroi_QTE": "skills/Oneiroi_QTE.png",
     "GA_Oneiroi_Skill": "skills/Oneiroi_Skill.png",

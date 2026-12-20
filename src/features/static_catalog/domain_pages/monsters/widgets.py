@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.features.static_catalog.display_text import catalog_caption
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from pathlib import Path
 
@@ -48,18 +50,18 @@ class ArchiveCard(QFrame):
         art.setFixedHeight(96)
         set_art(art, model.icon, 92, unavailable=model.unavailable, text_catalog=text_catalog)
         layout.addWidget(art)
-        badge = plain_label(model.badge, self)
+        badge = plain_label(catalog_caption(self.text_catalog, model.badge), self)
         badge.setTextFormat(Qt.PlainText)
         badge.setStyleSheet(themed_style(
             "color:#39d0d8;font-size:9px;font-weight:900;letter-spacing:1px"
         ))
         layout.addWidget(badge)
-        title = plain_label(model.title, self)
+        title = plain_label(catalog_caption(self.text_catalog, model.title, formal_id=model.formal_id), self)
         title.setTextFormat(Qt.PlainText)
         title.setWordWrap(True)
         title.setStyleSheet(themed_style("color:#f0f6fc;font-size:14px;font-weight:900"))
         layout.addWidget(title)
-        subtitle = plain_label(model.subtitle, self)
+        subtitle = plain_label(catalog_caption(self.text_catalog, model.subtitle), self)
         subtitle.setTextFormat(Qt.PlainText)
         subtitle.setWordWrap(True)
         subtitle.setStyleSheet(themed_style("color:#8b949e;font-size:10px"))
@@ -135,7 +137,7 @@ class BuffCard(QFrame):
         ))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
-        title = plain_label(f"✦ {label}", self)
+        title = plain_label(joined(" ", ("✦", label)), self)
         title.setStyleSheet(themed_style("color:#e3b341;font-size:10px;font-weight:900"))
         text = plain_label(value, self)
         text.setWordWrap(True)

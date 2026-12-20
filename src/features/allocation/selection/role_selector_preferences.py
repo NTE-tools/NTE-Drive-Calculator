@@ -30,7 +30,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.ui.common.widgets import SearchableComboBox, match_pinyin
+from src.ui.common.widgets import match_pinyin
+from .gear_choices import GearChoiceCombo, choice_value
 from src.domain.equipment.scoring.crit_threshold import persistable_stat_priority_config
 from src.domain.equipment.scoring.grade_limits import GRADE_LADDER
 from src.features.allocation.selection.priority_groups import (
@@ -93,7 +94,7 @@ class RoleSelectorPreferencesMixin:
 
     def _manage_role_preferences(self, name):
         dlg = QDialog(self)
-        dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.manage_role_preferences.dlg', name=f'{name}'))
+        dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.manage_role_preferences.dlg', name=self.role_caption(name)))
         dlg.setObjectName("rolePreferenceDialog")
         dlg.setMinimumSize(500, 320)
         # 只收紧本弹窗的组内留白；主题色和全局页面尺寸不变。
@@ -117,19 +118,19 @@ class RoleSelectorPreferencesMixin:
         set_row = QHBoxLayout()
         set_row.setSpacing(8)
         set_row.addWidget(plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.manage_role_preferences.caption')))
-        set_combo = SearchableComboBox()
-        self._fill_search_combo(set_combo, self.all_sets, current_set)
+        set_combo = GearChoiceCombo()
+        self._fill_search_combo(set_combo, self.all_sets, current_set, table="equipment_suit")
         set_row.addWidget(set_combo, 1)
         set_layout.addLayout(set_row)
         weapon_row = QHBoxLayout()
         weapon_row.setSpacing(8)
         weapon_row.addWidget(plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.manage_role_preferences.caption_2')))
-        weapon_combo = SearchableComboBox()
+        weapon_combo = GearChoiceCombo()
         weapon_names = sorted(self.weapons_db.keys())
         self._fill_search_combo(
             weapon_combo,
             weapon_names,
-            self.custom_weapons.get(name, "") or default_weapon,
+            self.custom_weapons.get(name, "") or default_weapon, table="fork_item",
         )
         if weapon_combo.lineEdit() is not None:
             weapon_combo.lineEdit().setClearButtonEnabled(True)
@@ -308,9 +309,9 @@ class RoleSelectorPreferencesMixin:
             nonlocal cap_text_edited, cap_context_changed
             cap_context_changed = True
             # 只投影当前弹窗草稿，不提前写选择器；套装切换不改账号实际弧盘来源。
-            resolved_set = resolve_priority_choice(self.all_sets, set_combo.currentText())
+            resolved_set = resolve_priority_choice(self.all_sets, choice_value(set_combo))
             cap = self._automatic_crit_rate_cap(
-                name, resolve_optional_priority_choice(weapon_names, weapon_combo.currentText()),
+                name, resolve_optional_priority_choice(weapon_names, choice_value(weapon_combo)),
                 set_name=resolved_set or role_data.get("default_set", ""),
                 set_effect_mode=effect_combo.currentData(), explicit_weapon=weapon_changed,
             )
@@ -334,7 +335,7 @@ class RoleSelectorPreferencesMixin:
 
         weapon_combo.currentTextChanged.connect(apply_weapon_cap)
         weapon_combo.activated.connect(
-            lambda _index: apply_weapon_cap(weapon_combo.currentText())
+            lambda _index: apply_weapon_cap(choice_value(weapon_combo))
         )
         weapon_combo.completer().activated[str].connect(apply_weapon_cap)
         set_combo.currentTextChanged.connect(apply_context_cap)
@@ -384,10 +385,10 @@ class RoleSelectorPreferencesMixin:
         fit_dialog_to_available_screen(dlg, QSize(width, max(dlg.minimumHeight(), height)))
 
         if dlg.exec() == QDialog.Accepted:
-            set_value = set_combo.currentText().strip()
+            set_value = choice_value(set_combo).strip()
             resolved_set = resolve_priority_choice(self.all_sets, set_value)
             self._set_custom_set(name, resolved_set)
-            weapon_value = weapon_combo.currentText().strip()
+            weapon_value = choice_value(weapon_combo).strip()
             resolved_weapon = resolve_optional_priority_choice(
                 weapon_names,
                 weapon_value,

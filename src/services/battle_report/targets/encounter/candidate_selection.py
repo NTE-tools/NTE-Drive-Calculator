@@ -57,7 +57,7 @@ class BattleEncounterCandidateSelectionService:
         states: dict[tuple[str, str], tuple[str, float, int]] = {}
         for row in outgoing:
             raw_half = str(row.get("abyss_half") or "").strip().casefold()
-            half = raw_half if is_outer_realm and raw_half in {"upper", "lower"} else ""
+            half = raw_half if is_outer_realm and raw_half in {"upper", "middle", "lower"} else ""
             raw_target_id = str(row.get("target_id") or "").strip()
             target_id = aliases.get((raw_half, raw_target_id), raw_target_id)
             max_hp = _number(row.get("target_max_hp"))

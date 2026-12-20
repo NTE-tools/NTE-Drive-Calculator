@@ -362,12 +362,20 @@ def build_assets(
 
     # 所有绑定先通过核对；冲突时既不生成图片，也不写半成品 manifest。
     _validate_output_bindings(content_root, output_root, groups)
+    # 装备组先于数据库物品组生成。只复用同一正式 ID、同源、同尺寸的图，不按像素合并不同身份。
+    equipment_outputs: dict[tuple[str, str, int], str] = {}
 
     for group_name, identity_field, entries, max_dimension in groups:
         result_map = result_maps.setdefault(group_name, {})
         for entry in entries:
             relative_output = str(entry["output"]).replace("\\", "/")
             identity = str(entry[identity_field])
+            if group_name in ("equipment_items", "progression_items"):
+                key = (identity, str(entry["source_asset_path"]), max_dimension)
+                if group_name == "equipment_items":
+                    equipment_outputs[key] = relative_output
+                else:
+                    relative_output = equipment_outputs.get(key, relative_output)
             result_map[identity] = relative_output
             if relative_output in built_by_output:
                 continue

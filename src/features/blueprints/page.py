@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from collections.abc import Callable
 
@@ -167,7 +168,7 @@ class BlueprintPage:
         matched_roles = [
             role_name
             for role_name in self._data
-            if not search_text or match_pinyin(role_name, search_text)
+            if not search_text or (match_pinyin(role_name, search_text) or match_pinyin(gear_text(self.text_catalog, role_name, "character"), search_text))
         ]
         show_all_for = (
             matched_roles[0]
@@ -176,7 +177,7 @@ class BlueprintPage:
         )
         shown = 0
         for role_name, role_data in sorted(self._data.items()):
-            if search_text and not match_pinyin(role_name, search_text):
+            if search_text and not (match_pinyin(role_name, search_text) or match_pinyin(gear_text(self.text_catalog, role_name, "character"), search_text)):
                 continue
             shown += 1
             content_layout.addWidget(
@@ -198,7 +199,7 @@ class BlueprintPage:
     ) -> QGroupBox:
         blueprints = role_data["blueprints"]
         group = QGroupBox(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.blueprints.build_role_group.group', role_name=f'{role_name}', value=f"{role_data['suit_name']}", value_2=f'{len(blueprints)}')
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.blueprints.build_role_group.group', role_name=gear_text(self.text_catalog, role_name, "character"), value=gear_text(self.text_catalog, role_data["suit_name"], "equipment_suit"), value_2=f'{len(blueprints)}')
         )
         group.setStyleSheet(
             themed_style(

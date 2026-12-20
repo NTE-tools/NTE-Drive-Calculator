@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from collections.abc import Callable
 from pathlib import Path
@@ -124,7 +125,7 @@ class ForkGalleryCard(QFrame):
             f"color:{color};background:#0d1117;border:1px solid {color};"
             "border-radius:9px;padding:2px 8px;font-size:10px;font-weight:900"
         ))
-        fork_type = plain_label(self.summary.fork_type_name_zh or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build.fork_type'), self)
+        fork_type = plain_label(game_text(self.text_catalog, "fork_type", self.summary.fork_type_id, self.summary.fork_type_name_zh) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build.fork_type'), self)
         fork_type.setStyleSheet(themed_style(
             "color:#c9d1d9;background:#21262d;border:1px solid #30363d;"
             "border-radius:9px;padding:2px 8px;font-size:10px;font-weight:800"
@@ -162,7 +163,7 @@ class ForkGalleryCard(QFrame):
                 Qt.TransformationMode.SmoothTransformation,
             ))
         root.addWidget(art)
-        name = plain_label(self.summary.name_zh, self)
+        name = plain_label(game_text(self.text_catalog, "fork_item", self.summary.fork_id, self.summary.name_zh), self)
         name.setWordWrap(True)
         name.setStyleSheet(themed_style(
             "color:#f0f6fc;font-size:16px;font-weight:900"
@@ -359,7 +360,7 @@ class ForkCatalogPage(QWidget):
         self._quality_group = QButtonGroup(self)
         self._quality_group.setExclusive(True)
         quality_options = (("全部", None),) + tuple(
-            (self._item_name_service.quality_name(quality), quality)
+            (self._item_name_service.quality_name(quality, text_catalog=self.text_catalog), quality)
             for quality in ("ORANGE", "PURPLE", "BLUE")
         )
         for column, (text, quality) in enumerate(quality_options, start=1):
@@ -375,7 +376,7 @@ class ForkCatalogPage(QWidget):
         self._type_group = QButtonGroup(self)
         self._type_group.setExclusive(True)
         type_options = (("全部", None), *(
-            (item.name_zh, item.fork_type_id) for item in self._types
+            (game_text(self.text_catalog, "fork_type", item.fork_type_id, item.name_zh), item.fork_type_id) for item in self._types
         ))
         for column, (text, fork_type_id) in enumerate(type_options, start=1):
             button = self._filter_button(text, panel)
@@ -418,7 +419,8 @@ class ForkCatalogPage(QWidget):
             item for item in self._summaries
             if self._type_filter is None or item.fork_type_id == self._type_filter
             if self._quality_filter is None or item.quality == self._quality_filter
-            if not query or query in item.name_zh.casefold() or query in item.fork_id.casefold()
+            if (not query or query in item.name_zh.casefold() or query in item.fork_id.casefold()
+                or query in game_text(self.text_catalog, "fork_item", item.fork_id, item.name_zh).casefold())
         )
         self._count_label.setText(f"{len(self._visible)} / {len(self._summaries)}")
         active_count = int(self._type_filter is not None) + int(
@@ -463,7 +465,7 @@ class ForkCatalogPage(QWidget):
             card = ForkGalleryCard(
                 summary,
                 art_path=self._asset_catalog.fork_icon(summary.fork_id),
-                quality_name=self._item_name_service.quality_name(summary.quality),
+                quality_name=self._item_name_service.quality_name(summary.quality, text_catalog=self.text_catalog),
                 campaign=self._display_campaign_by_fork.get(summary.fork_id),
                 parent=self._gallery_host,
                 text_catalog=getattr(self, 'text_catalog', None),

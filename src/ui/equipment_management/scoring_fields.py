@@ -17,7 +17,7 @@ from src.app.theme import themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.domain.inventory.post_actions import GRADE_ORDER
 from src.ui.common.widgets import NoWheelComboBox
-from src.ui.equipment_management.scope_dialogs import RoleScopeDialog, TypeRangeDialog, type_range_summary
+from src.ui.equipment_management.scope_dialogs import RoleScopeDialog, TypeRangeDialog, type_range_label, type_range_summary
 
 ROLE_SCOPE_OPTIONS = (("所有角色", "all"), ("所选角色", "selected"))
 
@@ -171,8 +171,7 @@ class ScoringFields:
         type_range_layout = QHBoxLayout(type_range_row)
         type_range_layout.setContentsMargins(0, 0, 0, 0)
         type_range_layout.setSpacing(8)
-        type_range_summary = plain_label()
-        type_range_summary.setWordWrap(False)
+        type_range_summary = type_range_label()
         type_range_summary.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         type_range_button = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.build.table_4'))
         type_range_button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
@@ -316,6 +315,7 @@ class ScoringFields:
             len(self._shape_options),
             len(values["set_names"]),
             len(self._set_options),
+            text_catalog=getattr(self, "text_catalog", None),
         )
 
     def _update_type_range_summary(self, key: str) -> None:

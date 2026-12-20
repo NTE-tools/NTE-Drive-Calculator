@@ -8,6 +8,8 @@ Requirements:
 
 Typical usage:
     .\.venv\Scripts\python.exe build_installer.py
+    .\.venv\Scripts\python.exe build_installer.py --release
+    .\.venv\Scripts\python.exe build_installer.py --test-build
     .\.venv\Scripts\python.exe build_installer.py --skip-app-build
     .\.venv\Scripts\python.exe build_installer.py --generate-only
     .\.venv\Scripts\python.exe build_installer.py --output-root build/release-candidate
@@ -28,6 +30,12 @@ from pathlib import Path
 
 from tools import build_cli
 from tools.release.app_bundle_validation import validate_app_bundle
+from tools.release.build_version import (
+    add_version_arguments,
+    noninteractive_child_build,
+    read_receipt_version,
+    resolve_build_version,
+)
 from tools.release.managed_paths import plain_member_stat
 from tools.release.installer_integrity import (
     ELEVATED_BUILD_ARGUMENT,
@@ -249,12 +257,19 @@ def _validate_app_bundle() -> None:
     validate_app_bundle(APP_EXE, APP_INTERNAL, source_manifest_path=source_component_manifest(ROOT))
 
 
-def _ensure_app_bundle(skip_app_build: bool) -> None:
+def _ensure_app_bundle(skip_app_build: bool, *, version: str | None = None) -> None:
     if skip_app_build:
         if not APP_EXE.exists() or not APP_INTERNAL.exists():
             raise RuntimeError(
                 "dist/NTE_Drive_Calc is missing. Run build_exe.py first or omit --skip-app-build."
             )
+        if version:
+            receipt_version = read_receipt_version(OUTPUT_ROOT / "build" / "NTE_Drive_Calc" / "onedir-files.json")
+            if receipt_version is not None and receipt_version != version:
+                raise RuntimeError(
+                    f"已有 onedir 构建版本为 {receipt_version}，与安装器目标版本 {version} 不一致；"
+                    "请去掉 --skip-app-build 重新构建，或使用相同版本号。"
+                )
     else:
         if _app_process_running():
             raise RuntimeError(
@@ -265,7 +280,10 @@ def _ensure_app_bundle(skip_app_build: bool) -> None:
         command = [sys.executable, str(ROOT / "build_exe.py")]
         if OUTPUT_ROOT != ROOT:
             command.extend(["--output-root", str(OUTPUT_ROOT)])
-        _run(command)
+        if version and version != _read_app_version():
+            command.extend(["--version", version])
+        with noninteractive_child_build():
+            _run(command)
 
     _validate_app_bundle()
 
@@ -526,7 +544,7 @@ def main() -> int:
         ),
         help=f"Path to a repository-external JSON config; may also use {LOCAL_CONFIG_ENV}.",
     )
-    parser.add_argument("--version", default=os.environ.get("APP_VERSION") or _read_app_version())
+    add_version_arguments(parser, allow_env_hint=True)
     parser.add_argument("--skip-app-build", action="store_true", help="Use existing dist/NTE_Drive_Calc.")
     parser.add_argument("--generate-only", action="store_true", help="Generate .iss but do not run Inno Setup.")
     parser.add_argument(
@@ -543,15 +561,43 @@ def main() -> int:
     parser.add_argument(ELEVATED_BUILD_ARGUMENT, action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
+    receipt_root = args.output_root.expanduser().absolute() if args.output_root is not None else ROOT
+    receipt_hint = (
+        receipt_root / "build" / "NTE_Drive_Calc" / "onedir-files.json"
+        if args.skip_app_build
+        else None
+    )
+    try:
+        resolved_version = resolve_build_version(
+            base_version=_read_app_version(),
+            release=args.release,
+            test_build=args.test_build,
+            explicit_version=args.version,
+            env_var="APP_VERSION",
+            receipt_path=receipt_hint,
+            reuse_existing=args.skip_app_build,
+        )
+    except (KeyboardInterrupt, EOFError):
+        build_cli.warn("已取消构建。")
+        return 1
+    except ValueError as exc:
+        build_cli.fail(str(exc))
+        return 1
+    target_version = resolved_version.version
+
     # 成品须由管理员构建；先于耗时的打包步骤请求一次 UAC 确认，在新的管理员窗口里重跑。
     if not args.generate_only and not args.elevated_build and not builder_is_admin():
-        if request_elevated_build(sys.argv):
+        elevated_argv = list(sys.argv)
+        if resolved_version.source == "interactive":
+            elevated_argv.extend(["--version", target_version] if resolved_version.is_override else ["--release"])
+        if request_elevated_build(elevated_argv):
             build_cli.info("构建需要管理员权限：已请求系统确认，构建会在新打开的管理员窗口中继续，请在那里查看结果。")
             return 0
         build_cli.fail("构建需要管理员权限，但系统确认已取消或未能启动；未创建目录，未修改任何文件。")
         return 1
 
     try:
+        build_cli.info(f"[BUILD] Version: {target_version}")
         _configure_output_root(args.output_root)
         if not args.generate_only:
             if prepare_installer_output(OUTPUT_DIR):
@@ -575,7 +621,7 @@ def main() -> int:
             build_cli.warn("Inno Setup compiler was not found.")
             build_cli.warn("Install Inno Setup 6 or newer, or set INNO_SETUP_ISCC to ISCC.exe.")
             return 2
-        _ensure_app_bundle(skip_app_build=args.skip_app_build)
+        _ensure_app_bundle(skip_app_build=args.skip_app_build, version=target_version)
         asset_copies = prepare_installer_asset_stage(
             APP_INTERNAL, INSTALL_STAGE_INTERNAL, OUTPUT_ROOT,
         )
@@ -589,7 +635,7 @@ def main() -> int:
         )
         vigem_installer, vigem_is_exe = _find_vigem_installer(args.vigem_installer)
         _write_iss(
-            version=args.version,
+            version=target_version,
             vigem_installer=vigem_installer,
             vigem_is_exe=vigem_is_exe,
             internal_source=INSTALL_STAGE_INTERNAL,
@@ -601,7 +647,7 @@ def main() -> int:
             return 0
 
         _run([str(iscc), str(ISS_PATH)])
-        setup = OUTPUT_DIR / f"NTE_Drive_Calc_Setup_{args.version}.exe"
+        setup = OUTPUT_DIR / f"NTE_Drive_Calc_Setup_{target_version}.exe"
         if not setup.exists():
             raise RuntimeError(f"Installer build finished, but output was not found: {setup}")
         if finalize_installer_artifact(setup):

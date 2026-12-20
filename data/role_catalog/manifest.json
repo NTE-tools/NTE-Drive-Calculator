@@ -3,23 +3,21 @@
   "catalog_scope": "reference",
   "database": {
     "filename": "game_static.sqlite3",
-    "dataset_id": "cn_reference_20261105_7a8bf1f0",
-    "schema_version": 42,
-    "size_bytes": 29487104,
-    "sha256": "763C57071CE73CA169640F5AEED2923CE5F9AF0E428701A017C8E313824BA484",
-    "generated_at_utc": "2026-11-05T05:23:58+00:00",
+    "dataset_id": "cn_reference_runtime_20261218_v46_defer1044_defer1094",
+    "schema_version": 46,
+    "size_bytes": 29761536,
+    "sha256": "C8C334F899F0E1A2EC624A284EE149457388C96AEB6C3251A77E3469C347BEA1",
+    "generated_at_utc": "2026-12-19T22:33:17+00:00",
     "source_payloads_omitted": true
   },
   "build_tool": {
     "path": "tools/game_data/build_reference_catalog.py",
-    "importer_version": 58
+    "importer_version": 71
   },
-  "metadata_revision": {
-    "operation": "character-release-v1",
-    "characters": {
-      "1042": "2026-09-24",
-      "1057": "2026-10-15",
-      "1090": "2026-11-05"
-    }
+  "export_quality": {
+    "report_sha256": "61c6ed0f9b8998e4379bdf9ff77d440fd4753d13c7f60bb32aeaa56d9e9d8947",
+    "failed_sources_outside_scope": 0,
+    "status": "complete_for_consumed_scope",
+    "known_gaps": []
   }
 }

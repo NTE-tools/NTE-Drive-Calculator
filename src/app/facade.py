@@ -227,6 +227,7 @@ class NTEAppFacade:
                     return explain_allocation_failures(plans, request, scorer.stat_catalog)
 
                 orchestrator = timed_call(timings, "allocation.catalog_prepare", NTEPipelineOrchestrator,
+                    selected_roles=frozenset(priority_list),
                     config_dir=self.config_dir,
                     user_database_path=self.user_database_path,
                     static_database_path=unit.release.database_path, static_read_unit=unit, timings=timings,

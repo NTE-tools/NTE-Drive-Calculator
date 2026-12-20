@@ -106,7 +106,8 @@ catalog_entry AS (
           FROM abyss_level_monster_spawn) AS sp
       USING (level_config_id, level_id)
     LEFT JOIN rotation_state AS rs USING (level_config_id)
-    WHERE l.level_config_id <> 'Abyss_Common'
+    WHERE l.level_config_id GLOB 'Abyss_[0-9]*'
+      AND substr(l.level_config_id, 7) NOT GLOB '*[^0-9]*'
     UNION ALL
     SELECT 'clone', cd.clone_id, CAST(cd.difficulty_ordinal AS TEXT), '', 'encounter',
            'clone', c.name_zh, CAST(cd.difficulty_ordinal AS TEXT), d.dataset_id, '',

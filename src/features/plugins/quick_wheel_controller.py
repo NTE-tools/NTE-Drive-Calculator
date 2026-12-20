@@ -55,13 +55,14 @@ class QuickWheelController(QObject):
 
     def __init__(self, *, session, context_key, policy, battle_state, start_battle,
                  stop_battle, hud_settings, change_hud, performance_state, change_performance, restore_window, parent,
-                 preferences=None, runtime_allowed=None):
+                 preferences=None, runtime_allowed=None, pause_reason=lambda: ""):
         super().__init__(parent)
         self.session, self.context_key, self.policy = session, context_key, policy
         self.battle_state, self.start_battle, self.stop_battle = battle_state, start_battle, stop_battle
         self.hud_settings, self.change_hud, self.restore_window = hud_settings, change_hud, restore_window
         self.performance_state, self.change_performance = performance_state, change_performance
         self.preferences = preferences
+        self.pause_reason = pause_reason
         self.runtime_allowed = runtime_allowed or (lambda: self.policy.allowed('native_load'))
         self._last_log_state = None
         self.enabled = False
@@ -137,7 +138,12 @@ class QuickWheelController(QObject):
         self._retry_at = 0.0
         self._retry_delay = 1.0
         self.enabled = bool(enabled)
-        self._needs_disable = not enabled
+        self._needs_disable = not enabled and (self._lease_active or not self.pause_reason())
+        if not enabled and not self._needs_disable:
+            self._timer.stop()
+            self.status = '已关闭'
+            self.changed.emit()
+            return
         self.status = '正在启用' if enabled else '关闭待确认'
         self.changed.emit()
         self._timer.start()
@@ -198,14 +204,20 @@ class QuickWheelController(QObject):
             self.status = '账号已切换，等待恢复菜单'
             self.changed.emit()
             return
-        active = self.enabled and self.runtime_allowed() and not self._closing
+        paused = self.pause_reason()
+        active = self.enabled and not paused and self.runtime_allowed() and not self._closing and not self._needs_disable
         if not active and self._lease_active:
             self._needs_disable = True
         if self.enabled and not active and not self._needs_disable:
-            self.status = '等待当前模式允许或组件维护结束'
+            self.status = paused or '等待当前模式允许或组件维护结束'
             self.changed.emit()
             return
-        self._settle_action()
+        if paused:
+            # 交接不再确认上一次菜单动作，停用仍沿用原 owner。
+            self._pending = ''
+            self._ack = 0
+        else:
+            self._settle_action()
         settings, _ = self.hud_settings()
         payload = {'owner': self._owner, 'ack': self._ack, 'enabled': active,
                    'recording': self.battle_state(), 'cooldown': settings['cooldown'],
@@ -254,28 +266,43 @@ class QuickWheelController(QObject):
             return
         self._retry_delay = 1.0
         self._retry_at = 0.0
-        if result is None or not payload['enabled'] and result.get('ready') is False:
+        wooden = (result or {}).get('wooden', {})
+        stopped = (not payload['enabled'] and (result is None or
+                   (result.get('enabled') is False and result.get('ready') is False
+                    and wooden.get('enabled') is not True)))
+        if stopped:
             self._needs_disable = self._lease_active = False
             if self.enabled:
                 self._renew_owner()
-            self.status = '等待当前模式允许' if self.enabled else '已关闭'
+            self.status = (self.pause_reason() or '等待当前模式允许') if self.enabled else '已关闭'
             self._log_state('stopped')
             if not self.enabled:
                 self._timer.stop()
-        elif not self.enabled or self._closing:
+        elif not payload['enabled']:
+            self.status = '关闭待确认'
+            self._needs_disable = True
+        elif not self.enabled or self._closing or self.pause_reason():
+            # 暂停前在途的菜单结果不能再触发操作。原 owner 完成停用后才可恢复。
             self._needs_disable = True
         elif result.get('controller') == 'dps':
             self.status = '由 DPS Toolkit 控制'
             self._log_state('dps_controlled')
         else:
-            wooden = result.get('wooden', {})
+            # ready 只表明控制台已开启，轮盘实际绑定由 Training 单独回报。
+            enabled = (result.get('enabled') is True and result.get('ready') is True
+                       and wooden.get('enabled') is True)
+            ready = enabled and wooden.get('wheelBound') is True
+            events = wooden.get('eventFunctionCount')
+            # 游戏首次按下 Tab 才可能创建轮盘，已订阅菜单事件时提示用户触发，仍须绑定后才派发动作。
+            waiting_tab = (enabled and wooden.get('wheelBound') is False
+                           and type(events) is int and events > 0)
             self.owned_count = wooden.get('ownedCount', 0)
-            self.status = wooden.get('error') or ('已启用' if result.get('ready') else '等待可操作场景')
-            phase = 'training_error' if wooden.get('error') else ('ready' if result.get('ready') else 'waiting')
+            self.status = wooden.get('error') or ('已启用' if ready else '请按住 Tab' if waiting_tab else '等待可操作场景')
+            phase = 'training_error' if wooden.get('error') else ('ready' if ready else 'waiting')
             self._log_state(phase, error=wooden.get('error') or None, ready=result.get('ready'),
                             bound=wooden.get('wheelBound'))
             action_id = result.get('action_id', 0)
-            if type(action_id) is int and action_id > self._seen and self.runtime_allowed():
+            if ready and not wooden.get('error') and type(action_id) is int and action_id > self._seen and self.runtime_allowed():
                 # 先登记已见编号；动作抛错、弹窗或异步完成都不能重放同一选择。
                 self._seen = action_id
                 self._dispatch(result.get('action', ''))

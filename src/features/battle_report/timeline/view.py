@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.features.battle_report.display_text import actor, scene
 from src.ui.common.text_catalog import resolve_text_catalog
 from collections.abc import Sequence
 import math
@@ -222,7 +223,7 @@ class BattleUnifiedTimelineWidget(BattleTimelineRangeMixin, QWidget):
             lanes,
             sticky_left=float(self._horizontal_view_offset),
             plot_bottom=plot_bottom,
-            draw_avatar=self._draw_avatar,
+            draw_avatar=self._draw_avatar, text_catalog=self.text_catalog,
         )
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -336,14 +337,14 @@ class BattleUnifiedTimelineWidget(BattleTimelineRangeMixin, QWidget):
             self._draw_avatar(
                 painter,
                 item.character_id,
-                item.character_name,
+                actor(self.text_catalog, item),
                 avatar_rect,
                 color,
             )
         else:
             text_rect = rect.adjusted(2, 0, -2, 0)
             text = painter.fontMetrics().elidedText(
-                item.display_text,
+                scene(self.text_catalog, item.display_text, "mechanics"),
                 Qt.ElideRight,
                 max(1, round(text_rect.width())),
             )
@@ -377,7 +378,7 @@ class BattleUnifiedTimelineWidget(BattleTimelineRangeMixin, QWidget):
         painter.setPen(pen)
         painter.setBrush(color)
         painter.drawRoundedRect(rect, 6, 6)
-        label = f"{action.input_sequence} · {action.action_name.split('：', 1)[-1]}"
+        label = f"{action.input_sequence} · {scene(self.text_catalog, action.action_name.split('：', 1)[-1], 'mechanics')}"
         text_rect = rect.adjusted(7, 0, -7, 0)
         painter.setPen(QColor(theme_color("#f0f6fc")))
         painter.drawText(
@@ -676,7 +677,7 @@ class BattleUnifiedTimelineWidget(BattleTimelineRangeMixin, QWidget):
         return build_timeline_tooltip(
             selected,
             projected_time=self._projected_time,
-            hit_heading=self._hit_heading,
+            hit_heading=self._hit_heading, text_catalog=self.text_catalog,
         )
 
     def _refresh_geometry(self) -> None:

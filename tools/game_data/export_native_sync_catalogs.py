@@ -17,7 +17,20 @@ def write(path: Path, value) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def export_catalogs(source: Path, resources: Path, output: Path) -> dict:
+def export_catalogs(
+    source: Path,
+    resources: Path,
+    output: Path,
+    *,
+    overrides: Path | None = None,
+) -> dict:
+    excluded: set[str] = set()
+    if overrides is not None:
+        raw_overrides = read(overrides).get("character_overrides") or {}
+        excluded = {
+            str(key) for key, cfg in raw_overrides.items()
+            if isinstance(cfg, dict) and cfg.get("calculation_exclusion_reason")
+        }
     sources = {}
 
     def table(name):
@@ -44,8 +57,9 @@ def export_catalogs(source: Path, resources: Path, output: Path) -> dict:
         return value.get("LocalizedString") or value.get("SourceString") if isinstance(value, dict) else None
 
     # 目录只扩展有正式图纸、姓名及技能配置的角色；NPC/新变身行不据表行数自动加入。
-    selected = set(old_characters) & set(characters)
-    for key in plans:
+    active_plans = {key: row for key, row in plans.items() if key not in excluded}
+    selected = (set(old_characters) & set(characters)) - excluded
+    for key in active_plans:
         if key not in characters or not text(characters[key].get("ItemName")) or not abilities.get(key, {}).get("CharacterAbilityList"):
             raise ValueError(f"正式角色图纸缺少身份或技能证据：{key}")
         selected.add(key)
@@ -105,7 +119,7 @@ def export_catalogs(source: Path, resources: Path, output: Path) -> dict:
     result["shapes"] = {key.removeprefix("EquipmentGeometry_"): {"cells": [
         {"row": int(cell["X"]), "column": int(cell["Y"])} for cell in row["Shape"]]} for key, row in shapes.items()}
     normalized = {}
-    for key, row in plans.items():
+    for key, row in active_plans.items():
         valid, recommended = [], []
         matrix = [line.split(",") for line in row["EquipmentSlots"]]
         if len(matrix) != 7 or any(len(line) != 7 for line in matrix):
@@ -145,7 +159,9 @@ def export_catalogs(source: Path, resources: Path, output: Path) -> dict:
               "added_attributes": sorted(set(attributes) - set(old_attributes)),
               # 只登记本次新增的兜底；旧译文与正式 ID 相同不自动视为缺翻译。
               "attribute_translation_fallbacks": sorted(set(attributes) - set(old_attributes)),
-              "added_characters": sorted(set(names) - set(old_characters)), "sources": sources,
+              "added_characters": sorted(set(names) - set(old_characters)),
+              "excluded_characters": sorted(excluded),
+              "sources": sources,
               "output_sha256": {name: hashlib.sha256((output / name).read_bytes()).hexdigest()
                                 for name in ("characters/characters.json", "equipment/equipment.json")}}
     write(output / "catalog-build.json", report)
@@ -157,10 +173,11 @@ def main() -> int:
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--resources", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--overrides", type=Path, help="可选角色覆盖清单；排除带 calculation_exclusion_reason 的未放行角色")
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(args.resources.resolve()):
         raise ValueError("先导出到隔离候选，不直接覆盖私库资源")
-    print(json.dumps(export_catalogs(args.source, args.resources, args.output), ensure_ascii=False))
+    print(json.dumps(export_catalogs(args.source, args.resources, args.output, overrides=args.overrides), ensure_ascii=False))
     return 0
 
 

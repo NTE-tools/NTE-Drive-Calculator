@@ -19,12 +19,12 @@ from src.services.progression.planner_service import (
     CultivationRole,
     CultivationSection,
     CultivationSkillTarget,
-    _canonical_fork_item_id,
     _breakthrough_requirements,
     _deduplicate_roles,
     _validate_state,
 )
 from src.services.progression.fork_requirements import (
+    _canonical_item_id,
     project_fork_level_requirements,
 )
 from src.services.static_catalog.forks.service import ForkCost
@@ -88,8 +88,8 @@ def test_breakthrough_state_rejects_invalid_level_stage_pair() -> None:
 
 
 def test_fork_gold_cost_keeps_distinct_currency_identity() -> None:
-    assert _canonical_fork_item_id("gold") == "Gold"
-    assert _canonical_fork_item_id("Fons") == "Fons"
+    assert _canonical_item_id("gold") == "Gold"
+    assert _canonical_item_id("Fons") == "Fons"
 
 
 def test_released_catalog_character_costs_and_paid_drops_show_gold() -> None:
@@ -132,7 +132,7 @@ def test_released_catalog_all_cultivation_sections_use_gold(catalog: str) -> Non
     assert all("Gold" in {material.item_id for material in section.materials}
                for section in plan.sections)
     assert all(material.item_id != "Fons" for material in plan.totals)
-    assert _canonical_fork_item_id("WeaponBreakMaterial_02_lv1") == "WeaponBreakMaterial_02_lv1"
+    assert _canonical_item_id("WeaponBreakMaterial_02_lv1") == "WeaponBreakMaterial_02_lv1"
 
 
 def test_fork_material_target_only_tracks_level_and_breakthrough() -> None:

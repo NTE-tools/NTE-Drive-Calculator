@@ -164,6 +164,7 @@ def test_automatic_confirmation_has_only_count_summary_and_inline_name(owner):
 
 
 def test_automatic_hides_owned_dialogs_until_worker_finished_then_reuses_confirmation(owner, app, monkeypatch):
+    owner._go = lambda key: (owner.calls.append(key), owner._refresh_equip())
     monkeypatch.setattr(automatic, "confirm_automatic_execution", accepted_surface)
     monkeypatch.setattr(automatic, "_assembly_report_dialog", lambda *_args: ("装配完成", "1名已确认", True))
     owner.show()
@@ -178,6 +179,8 @@ def test_automatic_hides_owned_dialogs_until_worker_finished_then_reuses_confirm
     worker.finished.emit()
     app.processEvents()
     assert owner.calls == ["minimized", "restored", "equipment"]
+    print("METRICS assembly refresh calls", owner._refresh_equip.call_count)
+    owner._refresh_equip.assert_called_once_with()
     assert surface.isVisible() and surface.status_label.text() == "1名已确认"
     fast.QMessageBox.information.assert_not_called()
     fast.QMessageBox.warning.assert_not_called()

@@ -33,8 +33,12 @@ def test_existing_v44_backup_and_history_migration(tmp_path, monkeypatch):
         with sqlite3.connect(backup) as old:
             versions.add(old.execute("SELECT MAX(version) FROM schema_migration").fetchone()[0])
             assert old.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
-    # 养成历史和队伍简报各自升级前备份，完整保留两个可恢复边界。
-    assert versions == {44, 46, 47, 48, 49, 50, 51, 52}
+    # 一个入口只保留升级前的完整原库，不把同次迁移的中间版本当成独立备份。
+    assert len(backups) == 1
+    assert versions == {44}
+    with sqlite3.connect(backups[0]) as original:
+        assert original.execute("SELECT account_id FROM database_profile").fetchone() == ("migration-account",)
+        assert original.execute("SELECT name FROM sqlite_master WHERE name = 'cultivation_history'").fetchone() is None
     with sqlite3.connect(database) as current:
         assert current.execute("SELECT MAX(version) FROM schema_migration").fetchone()[0] == SCHEMA_VERSION
 

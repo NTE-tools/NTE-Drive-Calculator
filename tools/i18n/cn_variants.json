@@ -1,0 +1,51 @@
+[
+  {
+    "identity": [
+      "catalog_outer_realm_season",
+      "Abyss_13",
+      "description_zh"
+    ],
+    "table": "/Game/DataAssets/DataAssetSet/Abyss/ST_AbyssBattle.ST_AbyssBattle",
+    "key": "abyss_13_buff_01_des",
+    "source": "全队无视敌人<lv>25%</>全属性抗性及心灵伤害抗性；触发异能环合时，参与触发的角色获得<lv>20%</>伤害增强，持续12秒，重复触发刷新持续时间。",
+    "international": "全队无视敌人<lv>25%</>全属性异能抗性；触发异能环合时，参与触发的角色获得<lv>20%</>伤害增强，持续12秒，重复触发刷新持续时间。",
+    "translations": {
+      "zh-Hant": "全隊無視敵人<lv>25%</>全屬性抗性及心靈傷害抗性；觸發異能環合時，參與觸發的角色獲得<lv>20%</>傷害增強，持續12秒，重複觸發刷新持續時間。",
+      "en-US": "Grants allies <lv>25%</> All Attribute and Mental Resistance Penetration. Grants the characters involved in triggering Esper Cycle a <lv>20%</> DMG Bonus for 12s. Resets the duration when triggered again.",
+      "ko-KR": "파티 전체가 적의 모든 속성 저항 및 정신 피해 저항을 <lv>25%</> 무시한다. 에스퍼 사이클 발동 시 발동에 참여한 캐릭터의 피해가 <lv>20%</> 증가한다. (12초 지속, 중복 발동 시 지속 시간 갱신)"
+    }
+  },
+  {
+    "identity": [
+      "catalog_outer_realm_season",
+      "Abyss_14",
+      "description_zh"
+    ],
+    "table": "/Game/DataAssets/DataAssetSet/Abyss/ST_AbyssBattle.ST_AbyssBattle",
+    "key": "abyss_14_buff_01_des",
+    "source": "全队获得<lv>20%</>无视防御；释放「极轨终结」时，当前角色无视敌人<lv>20%</>全属性抗性及心灵伤害抗性，持续<lv>20</>秒，重复触发刷新持续时间。",
+    "international": "全队获得<lv>20%</>无视防御；释放「极轨终结」时，当前角色无视敌人<lv>20%</>全属性异能抗性，持续<lv>20</>秒，重复触发刷新持续时间。",
+    "translations": {
+      "zh-Hant": "全隊獲得<lv>20%</>無視防禦；釋放「極軌終結」時，當前角色無視敵人<lv>20%</>全屬性抗性及心靈傷害抗性，持續<lv>20</>秒，重複觸發刷新持續時間。",
+      "en-US": "Grants allies <lv>20%</> DEF Ignore. Grants the active character <lv>20%</> All Attribute and Mental Resistance Penetration for <lv>20</>s when casting their Ultimate. Resets the duration when triggered again.",
+      "ko-KR": "파티 전체가 방어를 <lv>20%</> 무시한다. 「울티메이트」를 발동하면 현재 캐릭터가 적의 모든 속성 저항 및 정신 피해 저항을 <lv>20%</> 무시한다. (<lv>20초</> 지속, 중복 발동 시 지속 시간 갱신)"
+    }
+  },
+  {
+    "identity": [
+      "gameplay_ability_description",
+      "GA_Adler_Passive_1",
+      "0",
+      "description_zh"
+    ],
+    "table": "/Game/Text/PlayerSkillDes/Adler_SkillDes.Adler_SkillDes",
+    "key": "GA_Adler_Passive_1_des",
+    "source": "<TextHLT>「浊燃」强化</>：每次对目标施加「浊燃」时随机附带攻击力降低20%、全属性抗性及心灵伤害抗性降低10%、倾陷效率提高10%三种负面效果之一，持续15秒，同一效果不可叠加。",
+    "international": "<TextHLT>「浊燃」强化</>：每次对目标施加「浊燃」时随机附带攻击力降低20%、属性抗性降低10%、倾陷效率提高10%三种负面效果之一，持续15秒，同一效果不可叠加。",
+    "translations": {
+      "zh-Hant": "<TextHLT>「濁燃」強化</>：每次對目標施加「濁燃」時隨機附帶攻擊力降低20%、全屬性抗性及心靈傷害抗性降低10%、傾陷效率提高10%三種負面效果之一，持續15秒，同一效果不可疊加。",
+      "en-US": "<TextHLT>Scorch Enhancement</>: Applies one of three random debuffs whenever Scorch is inflicted on a target: -20% ATK, -10% All Attribute and Mental Resistance, or +10% Break Efficiency, lasting for 15s. The same effect cannot stack.",
+      "ko-KR": "<TextHLT>「스코치」 강화</>: 목표에게 「스코치」를 부여할 때마다 공격력 20% 감소, 모든 속성 저항 및 정신 피해 저항 10% 감소, 붕괴 효율 10% 상승의 3가지 디버프 효과 중 무작위로 하나가 부여된다. (15초간 지속, 동일 효과 중첩 불가)"
+    }
+  }
+]

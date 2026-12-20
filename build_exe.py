@@ -3,8 +3,11 @@
 NTE Drive Calc - PyInstaller 打包脚本
 
 用法:
-    python build_exe.py              # 单目录模式（推荐）
-    python build_exe.py --onefile    # 单文件模式
+    python build_exe.py                      # 单目录模式（交互终端可选正式版/测试版/自定义版本）
+    python build_exe.py --release            # 明确构建正式版，不交互提示
+    python build_exe.py --test-build         # 自动生成分钟级测试版本号（不修改 src/app/version.py）
+    python build_exe.py --version 2.5.0.202612170105T
+    python build_exe.py --onefile            # 单文件模式
     python build_exe.py --output-root build/release-candidate
 """
 
@@ -27,10 +30,16 @@ from PyInstaller.utils.hooks import (
     copy_metadata,
 )
 
+from src.app.version import __version__ as SOURCE_APP_VERSION
 from tools import build_cli
 from tools.release.app_bundle_validation import (
     CONFIG_RELEASE_FILES, CONFIG_RELEASE_DIRECTORIES, validate_app_bundle,
     validate_analysis_component as _validate_analysis_component,
+)
+from tools.release.build_version import (
+    add_version_arguments,
+    resolve_build_version,
+    write_version_runtime_hook,
 )
 from tools.release.onedir_inputs import write_onedir_receipt
 from tools.release.ocr_build_inputs import collect_ocr_build_inputs, write_ocr_support_manifest
@@ -257,8 +266,23 @@ def main() -> int:
     """显式准备发行输入后构建；普通导入不写暂存、清理产物或启动工具。"""
     parser = argparse.ArgumentParser(description="构建 NTE Drive Calc 可执行程序。")
     parser.add_argument("--output-root", type=Path, help="输出至仓库 build 下的独立子目录；默认仓库根。")
+    add_version_arguments(parser)
     # 既有 onefile/console 标志仍由原入口消费，不将参数透传给 PyInstaller。
     options, _ = parser.parse_known_args()
+    try:
+        resolved_version = resolve_build_version(
+            base_version=SOURCE_APP_VERSION,
+            release=options.release,
+            test_build=options.test_build,
+            explicit_version=options.version,
+        )
+    except (KeyboardInterrupt, EOFError):
+        build_cli.warn("已取消构建。")
+        return 1
+    except ValueError as exc:
+        build_cli.fail(str(exc))
+        return 1
+    build_version = resolved_version.version
     _configure_output_root(options.output_root)
     # 准备组件/OCR 输入也会写 build，因此须先拒绝父目录重定向。
     _preflight_package_cleanup()
@@ -511,7 +535,12 @@ def main() -> int:
     args.extend(["--upx-exclude=nte-core.exe", "--upx-exclude=nte-mod-loader.exe",
                  "--upx-exclude=NTE_Capture.dll", "--upx-exclude=d3d12.dll"])
 
+    if resolved_version.is_override:
+        version_hook = write_version_runtime_hook(ROOT, BUILD, build_version)
+        args.append(f"--runtime-hook={version_hook}")
+
     build_cli.info(f"[BUILD] Mode: {'Single File' if onefile else 'Single Dir'}")
+    build_cli.info(f"[BUILD] Version: {build_version}")
     for path in (PACKAGE_BUILD_DIR, PACKAGE_ONEDIR_DIR, PACKAGE_ONEFILE_EXE):
         _remove_package_artifact(path)
     try:
@@ -541,8 +570,7 @@ def main() -> int:
         _validate_no_ambient_icu_dlls(output)
         _validate_no_runtime_caches(output)
         if not onefile:
-            from src.app.version import __version__
-            write_onedir_receipt(output, PACKAGE_BUILD_DIR / "onedir-files.json", version=__version__)
+            write_onedir_receipt(output, PACKAGE_BUILD_DIR / "onedir-files.json", version=build_version)
         size_mib = build_cli.artifact_size_bytes(output) / (1024 * 1024)
         build_cli.ok(f"Build complete: {output}")
         build_cli.info(f"[SIZE] {size_mib:.1f} MiB")

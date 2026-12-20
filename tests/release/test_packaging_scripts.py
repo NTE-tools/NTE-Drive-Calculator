@@ -345,6 +345,8 @@ def test_executable_main_freezes_root_resources_and_rejects_invalid_analysis(exe
         *((f"assets/ocr/models/{name}.onnx", "assets/ocr/models") for name in ("det", "cls", "rec")),
     ):
         assert (str(root / relative), destination) in data
+    assert not any(dest == "assets/locales" for _, dest in data)  # 已随 assets 整目录打包。
+    assert not any("qps-ploc" in source or Path(source).name == "locales" for source, _ in data)
     schema_data = {(source, destination) for source, destination in data
                    if Path(source).is_relative_to(build.SQLITE_SCHEMA_DIR)}
     assert schema_data == {

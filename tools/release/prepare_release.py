@@ -34,6 +34,8 @@ from src.integrations.native_core.nte_core import NteCoreClient
 from src.integrations.vision.recognition.ocr.model_resources import validate_packaged_ocr_models
 from tools.release.game_component_bundle_build import source_component_manifest, validate_packaged_component_bundle
 from tools.release.native_component_bundle_build import native_component_build_inputs
+from tools.release.component_history import check_history
+from src.integrations.components.native_plugin_bundle import TOOLKIT_ROLE
 
 build_cli.configure_utf8_console()
 
@@ -289,7 +291,10 @@ def validate_components() -> None:
         raise RuntimeError("源码组件整包清单未通过校验：" + "；".join(bundle.issues))
     if not (ROOT / "NOTICE").is_file():
         raise RuntimeError("缺少应用第三方声明 NOTICE。")
-    native_component_build_inputs(ROOT)
+    if TOOLKIT_ROLE in bundle.roles:
+        check_history(ROOT)
+    else:
+        native_component_build_inputs(ROOT)
     core = ROOT / bundle.roles["core"]
     standalone = ROOT / "third_party" / "nte-core" / "bin" / "nte-core.exe"
     if not standalone.is_file() or sha256(standalone) != sha256(core):
@@ -383,8 +388,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--allow-size-warning",
         action="store_true",
         help=(
-            "显式放行已审计的 95–96 MiB 仓库内静态库；"
-            "不覆盖 96 MiB 项目仓库预算或 GitHub 100 MiB 单文件硬上限"
+            "仅放行仓库外数据库的体积警告；仓库内不超过 99 MiB 默认通过，超出不可放行"
         ),
     )
     return parser.parse_args(argv)

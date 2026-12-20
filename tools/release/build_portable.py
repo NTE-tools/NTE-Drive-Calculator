@@ -13,6 +13,7 @@ if str(ROOT) not in sys.path:
 
 from src.app.version import __version__
 from tools import build_cli
+from tools.release.build_version import add_version_arguments, resolve_build_version
 from tools.release.managed_paths import plain_directory_root, plain_member_stat
 from tools.release.portable_archive import build_portable_archive
 
@@ -29,20 +30,31 @@ def main(argv: list[str] | None = None) -> int:
                         help="平台候选必须明确选择；KoKodayo 只接受 external，程序目录会被重建。")
     parser.add_argument("--data-root-key", default="", help="external策略的跨版本稳定定位键，不接受本机绝对路径。")
     parser.add_argument("--previous-platform-version", help="平台更新时显式提供已发布版本，要求严格递增。")
+    add_version_arguments(parser)
     args = parser.parse_args(argv)
     try:
         output_root = build_cli.select_output_root(ROOT, args.output_root)
         app_dir = args.app_dir or output_root / "dist/NTE_Drive_Calc"
         receipt = args.input_receipt or output_root / "build/NTE_Drive_Calc/onedir-files.json"
+        resolved_version = resolve_build_version(
+            base_version=__version__,
+            release=args.release,
+            test_build=args.test_build,
+            explicit_version=args.version,
+            receipt_path=receipt,
+            reuse_existing=True,
+            require_receipt_for_test_reuse=True,
+        )
+        target_version = resolved_version.version
         destination = output_root / "dist/portable"
         try:
             plain_member_stat(ROOT, destination)
         except FileNotFoundError:
             destination.mkdir(parents=True, exist_ok=True)
         plain_directory_root(destination)
-        output = destination / f"NTE_Drive_Calc_Portable_{__version__}_{uuid4().hex[:12]}.zip"
+        output = destination / f"NTE_Drive_Calc_Portable_{target_version}_{uuid4().hex[:12]}.zip"
         result = build_portable_archive(app_dir=app_dir, receipt_path=receipt, output=output,
-            source_root=ROOT, version=__version__, profile=args.profile, previous_version=args.previous_platform_version,
+            source_root=ROOT, version=target_version, profile=args.profile, previous_version=args.previous_platform_version,
             update_channel=args.update_channel, data_policy=args.data_policy, data_root_key=args.data_root_key)
         # 外部报告不进入 ZIP；包含当前构建来源和精确压缩/展开大小，供维护者发布核对。
         report = output.with_suffix(".zip.json")
@@ -56,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.previous_platform_version is None:
                 print("[提示] 未提供平台旧版本，尚未验证平台侧版本递增条件。")
         return 0
+    except (KeyboardInterrupt, EOFError):
+        build_cli.warn("已取消构建。")
+        return 1
     except (OSError, ValueError, RuntimeError) as error:
         print(f"[失败] {error}", file=sys.stderr)
         return 1

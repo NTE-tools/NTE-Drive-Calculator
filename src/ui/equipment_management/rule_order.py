@@ -141,7 +141,7 @@ class RuleOrderHandle(QPushButton):
         self.text_catalog = resolve_text_catalog(text_catalog)
         self.order, self.rule = order, rule
         self._pressed = self._armed = False
-        self.setAccessibleName(resolve_text_catalog(text_catalog).render('ui.equipment_management.init.self_2', value=f"{rule.get('name') or '未命名规则'}"))
+        self.setAccessibleName(resolve_text_catalog(text_catalog).render('ui.equipment_management.init.self_2', value=str(rule.get('name') or resolve_text_catalog(text_catalog).render('warehouse.rule_order.unnamed_rule'))))
         self.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.equipment_management.init.self_3')))
         self.setCursor(Qt.OpenHandCursor)
         self.setAutoDefault(False)

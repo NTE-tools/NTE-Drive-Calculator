@@ -582,16 +582,6 @@ def cleanup_native_plugin(
         with native_directory_lease(directory):
             if has_pending_native_update(directory):
                 return NativePluginCleanupResult('conflict', native_update_pending_detail(directory))
-            # 旧的 Calc 记录不能授权后台删除 DPS 仍在管理的宿主或插件。
-            if managed_files:
-                try:
-                    (directory / '.nte-proxy.json').lstat()
-                except FileNotFoundError:
-                    pass
-                except OSError as error:
-                    raise EquipmentPluginDeploymentError(_unknown_component_detail('.nte-proxy.json')) from error
-                else:
-                    return NativePluginCleanupResult('conflict', _unknown_component_detail('.nte-proxy.json'))
             if managed_files and set(managed_files) <= set(TOOLKIT_PATHS.values()) and (
                 any(name.startswith("plugins/") for name in managed_files)
                 or any((directory / name).exists() for name in TOOLKIT_PATHS.values() if name.startswith("plugins/"))
@@ -644,18 +634,13 @@ def _cleanup_manual_native_directory(
         ))
 
     try:
+        # 仅按固定路径清理共用组件及已登记旧件，不删除 DPS 回执、锁文件及其他插件/配置。
         for relative in managed_files:
             _manual_cleanup_target(directory, relative)
         bundle = inspect_native_plugin_bundle(application_root) if application_root is not None else None
         if bundle is None:
             cleanup_paths = set(TOOLKIT_PATHS.values())
         if bundle is None or TOOLKIT_ROLE in bundle.roles:
-            try:
-                (directory / ".nte-proxy.json").lstat()
-            except FileNotFoundError:
-                pass
-            else:
-                return changed(".nte-proxy.json")
             # 新模式不拥有遗留的市场声明，不能依据文件名删除外部文件。
             cleanup_paths = cleanup_paths - {SHARED_CATALOG_NAME}
         signed_history = any(relative.startswith('plugins/') for relative in managed_files)

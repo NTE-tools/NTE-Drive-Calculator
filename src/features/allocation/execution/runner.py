@@ -260,7 +260,9 @@ def _run_allocation(
                 )
             else:
                 fp = {}
-            timed_call(timings, "input.worker_revalidate", reader.ensure_unchanged, release)
+            # 初始 SHA 校验的只读句柄仍在，复核路径绑定、旁文件和清单即可。
+            # GUI 接收时句柄已释放，仍须重新核验完整发行身份。
+            timed_call(timings, "input.worker_revalidate", unit.ensure_unchanged)
             if cancel_check is not None and cancel_check():
                 raise CancelledError("分配计算已取消")
             if _allocation_context_identity(self) != context_identity:

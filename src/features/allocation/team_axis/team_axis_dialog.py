@@ -5,9 +5,10 @@ from dataclasses import replace
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QGridLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
+from src.ui.common.game_display import role_title
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.features.teams.dialog_support import ExplicitActionDialog
-from src.domain.teams.report_matching import MatchStatus, ReportCandidate, ReportRange, TeamReportMatch
+from src.domain.teams.report_matching import member_key, member_keys, member_names, MatchStatus, ReportCandidate, ReportRange, TeamReportMatch
 from src.domain.names.name_search import match_pinyin
 from src.features.allocation.team_axis.team_axis_cards import build_team_axis_card
 from src.features.teams.report_matching.report_match_controller import ReportMatchController
@@ -180,7 +181,9 @@ class TeamAxisDialog(ExplicitActionDialog):
         for row in self._rows:
             team = row['team']
             visible = match_pinyin(team.name, query) or any(
-                match_pinyin(self._names.get(key, str(key)), query) for key in team.character_ids)
+                match_pinyin(self._names.get(key, str(key)), query)
+                or match_pinyin(role_title(self._catalog, self._names.get(key, str(key)), key), query)
+                for key in team.character_ids)
             row['card'].setVisible(visible)
             matches += visible
         self._filtered_empty.setVisible(bool(self._rows) and not matches)
@@ -216,7 +219,7 @@ class TeamAxisDialog(ExplicitActionDialog):
             # 单独计算不携带旧双队草稿；修订变化时也不默默选择新阵容。
             teams = tuple(team for team in teams if team == self._required_team)
         self._choices = choices
-        self._names = {key: name for name, key in choices.role_character_ids}
+        self._names = member_names({key: name for name, key in choices.role_character_ids})
         for team in teams:
             row = build_team_axis_card(team, self._names, catalog=self._catalog)
             self._rows.append(row)
@@ -301,11 +304,11 @@ class TeamAxisDialog(ExplicitActionDialog):
     def _update_selection(self):
         chosen = [row for row in self._rows if row["check"].isChecked()]
         self.selection_count.setText(self._text('teams.selection.selected_count', count=len(chosen), limit=2))
-        used = {key for row in chosen for key in row["team"].character_ids}
+        used = {member_key(key) for row in chosen for key in row["team"].character_ids}
         for row in self._rows:
             selected, team = row["check"].isChecked(), row["team"]
-            conflicts = used.intersection(team.character_ids) if not selected else set()
-            reason = (self._text("teams.selection.incomplete") if len(team.character_ids) != 4 else
+            conflicts = {key for key in team.character_ids if member_key(key) in used} if not selected else set()
+            reason = (self._text("teams.selection.incomplete") if len(member_keys(team.character_ids)) != 4 else
                       self._text("teams.selection.conflict", members="、".join(self._names.get(key, str(key)) for key in sorted(conflicts))) if conflicts else
                       self._text("teams.selection.limit") if not selected and len(chosen) >= 2 else "")
             row["check"].setEnabled(selected or not reason)

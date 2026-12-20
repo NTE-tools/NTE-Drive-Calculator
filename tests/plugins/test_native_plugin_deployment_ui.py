@@ -45,7 +45,7 @@ def test_deployment_worker_keeps_gui_event_loop_responsive():
 
 @pytest.mark.parametrize('signed_set', [False, True])
 @pytest.mark.parametrize('action, accepted', [
-    ('取消', False), ('已退出游戏，继续部署', True),
+    ('取消', False), ('继续部署', True),
 ])
 def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatch, action, accepted, signed_set):
     from src.ui.controllers.native_plugin_deployment_ui import _confirm_d3d_deployment
@@ -56,15 +56,12 @@ def test_d3d_confirmation_leads_with_game_exit_and_defaults_to_cancel(monkeypatc
     def inspect(dialog):
         assert dialog.objectName() == 'd3dDeploymentConfirmation'
         assert '完全退出游戏' in dialog.findChild(QLabel, 'd3dDeploymentExitWarning').text()
-        detail = dialog.findChild(QLabel, 'd3dDeploymentChanges').text()
-        assert 'd3d12.dll' in detail
-        assert ('未核验的组件保持不动' in detail) is signed_set
-        assert ('不保留备份' in detail) is not signed_set
+        assert dialog.findChild(QLabel, 'd3dDeploymentChanges') is None
         # 按真实弹出时的布局核对：完整文字保存在可访问名称，布局后显示文字不得被省略。
         dialog.show()
         app.processEvents()
         buttons = {button.accessibleName() or button.text(): button for button in dialog.findChildren(QPushButton)}
-        assert set(buttons) == {'取消', '已退出游戏，继续部署'}
+        assert set(buttons) == {'取消', '继续部署'}
         assert all(button.text() == name for name, button in buttons.items())
         assert buttons['取消'].isDefault()
         buttons[action].click()
@@ -146,6 +143,7 @@ def loader_window(tmp_path, monkeypatch):
     window.app_context = SimpleNamespace(paths=SimpleNamespace(root=tmp_path), generation=1)
     window.work_mode_service = policy
     window.work_mode_runtime = SimpleNamespace(start_native_loader=Mock())
+    window._mod_plugin_loading_service = SimpleNamespace(native_workspace_path=tmp_path / "loader")
     window._inventory_sync_service = None
     window.invalidate_inventory_sync_notifications = Mock()
     window._stop_inventory_sync = Mock(side_effect=lambda: _stop_inventory_sync(window))
@@ -348,3 +346,33 @@ def test_loader_button_ignores_nested_start_and_recovers_after_failure():
     finally:
         button.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize("choice", ["cancel", "accept", "changed", "current"])
+def test_loader_upgrade_prompt_precedes_session_stop(loader_window, monkeypatch, choice):
+    from src.ui.controllers import mod_loader_controller as control
+
+    window = loader_window
+    ui_thread = get_ident()
+    checks = []
+
+    def inspect(root, workspace):
+        checks.append(get_ident())
+        return choice != "current"
+
+    def answer(*args):
+        window.character_profile_sync_controller.request_stop.assert_not_called()
+        if choice == "changed":
+            window.app_context.generation += 1
+        buttons = control.QMessageBox.StandardButton
+        return buttons.No if choice == "cancel" else buttons.Yes
+
+    question = Mock(side_effect=answer)
+    monkeypatch.setattr(control, "loader_upgrade_pending", inspect)
+    monkeypatch.setattr(control.QMessageBox, "question", question)
+    control.start_equipment_mod_loader(window)
+    assert len(checks) == 1 and checks[0] != ui_thread
+    assert question.call_count == int(choice != "current")
+    expected = int(choice in {"accept", "current"})
+    assert window.work_mode_runtime.start_native_loader.call_count == expected
+    assert window.character_profile_sync_controller.request_stop.call_count == expected

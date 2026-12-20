@@ -3,6 +3,8 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QDialog, QFrame, QHBoxLayout, QScrollArea, QStyle, QVBoxLayout, QWidget
 
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined
 from src.app.theme import current_style_sheet, themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.ui.equipment_management.rule_text import _preserve_rule_summary
@@ -81,8 +83,8 @@ class WarehouseConflictDialog(QDialog):
         stats = plain_label(
             self.text(
                 "warehouse.management.conflict.stats",
-                main=conflict.get("main") or "—",
-                subs="、".join(f"{key} {value:g}" for key, value in conflict.get("sub_stats", {}).items()) or "—",
+                main=gear_text(self.text_catalog, conflict.get("main")) or "—",
+                subs=joined("、", (gear_text(self.text_catalog, key, suffix=f" {value:g}") for key, value in conflict.get("sub_stats", {}).items())) or "—",
             )
         )
         stats.setWordWrap(True)

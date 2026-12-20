@@ -259,7 +259,10 @@ def test_sendinput_rejection_is_terminal_without_another_delivery_route(flags):
 def test_valid_simulated_execution_preserves_draws_and_order():
     windows, target, _grab = target_fixture()
     backend, driver = guarded_backend(target)
+    from tests.rewind.test_rewind_guard import main_frame
     backend.pause = Mock()
+    transition = _grab.return_value
+    _grab.side_effect = [transition, transition, transition, transition, main_frame(), transition, transition, main_frame()]
     report = execute_rewind_request(RewindExecutionRequest(), backend=backend,
         capture=target.capture, ocr_engine=SimpleNamespace(extract_text=lambda _image: ["1250"]),
         should_stop=lambda: (target.check(), False)[1])
@@ -332,7 +335,8 @@ def test_win32_adapter_queries_exact_handle_width_identity_and_closes_query_hand
 
 def test_execution_errors_have_used_locale_keys_and_old_patch_fallback():
     root = Path(__file__).resolve().parents[2]
-    base = make_catalog(json.loads((root / "assets/locales/zh-CN.json").read_text(encoding="utf-8")))
+    from src.integrations.preferences.locale_files import bundled_text_catalog
+    base = bundled_text_catalog()
     patch_payload = json.loads((root / "docs/examples/locales/qps-ploc.json").read_text(encoding="utf-8"))
     extended = make_catalog(patch_payload, base=base)
     keys = [key for key in base.messages if key.startswith("rewind.execution.error.")]

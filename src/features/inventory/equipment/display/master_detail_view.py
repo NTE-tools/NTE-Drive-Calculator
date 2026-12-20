@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import loadout_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
@@ -244,7 +245,7 @@ def _apply_role_button_status(
         badge.deleteLater()
     badges = _role_badges(state, text_catalog=text_catalog)
     status_text = "、".join(badge[1] for badge in badges) or ui_enum_text(text_catalog, "暂无特殊状态")
-    button.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.inventory.apply_role_button_status.button', role_name=f'{role_name}', status_text=ui_enum_text(text_catalog, f'{status_text}'))))
+    button.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.inventory.apply_role_button_status.button', role_name=loadout_caption(text_catalog, state, role_name), status_text=ui_enum_text(text_catalog, f'{status_text}'))))
     for index, badge_data in enumerate(badges):
         badge_text, badge_tip, badge_color, badge_kind = badge_data
         badge = plain_label(badge_text, button)
@@ -482,8 +483,8 @@ def show_equipment_master_detail(
         button.setIconSize(QSize(42, 42))
         button.setFixedSize(148, 60)
         button.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        display_name = str(state.get("_display_name") or role_name)
-        button.setText(f"{display_name}\n{_role_status(state, text_catalog=resolve_text_catalog(getattr(window, 'text_catalog', None)))}")
+        text_catalog = resolve_text_catalog(getattr(window, "text_catalog", None))
+        button.setText(loadout_caption(text_catalog, state, role_name, _role_status(state, text_catalog=text_catalog)))
         button.setIcon(_equipment_role_icon(state, catalog, button.devicePixelRatioF()))
         slot_id = state.get("_loadout_slot_id")
         if slot_id is not None:
@@ -526,7 +527,7 @@ def show_equipment_master_detail(
         window.equip_role_layout.addWidget(button)
         window._equip_role_buttons[role_name] = button
         window.equip_role_scroll.enable_drag_scroll(button)
-        _apply_role_button_status(button, display_name, state, text_catalog=getattr(window, 'text_catalog', None))
+        _apply_role_button_status(button, role_name, state, text_catalog=getattr(window, 'text_catalog', None))
     window.equip_role_layout.addStretch(1)
     window.equip_role_content.adjustSize()
 

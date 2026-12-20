@@ -5,12 +5,30 @@ from collections.abc import Callable, Mapping
 import threading
 import time
 from typing import Any
+from pathlib import Path
+
+from src.domain.battle_report.capture.state import BattleCaptureState
+from src.services.battle_report.capture.contracts import BattleStateHandler
+from src.integrations.capture.raw_retention import prune_raw_capture_files
+from src.observability.operation import log_event
+from src.observability.redaction import safe_exception
 
 from src.domain.localization.catalog import localized_text
 from src.integrations.native_core.nte_core_protocol import (
-    NATIVE_CAPTURE_TRANSIENT_REASONS, NteCoreProcessError,
-    is_native_capture_not_ready, native_capture_readiness_message,
+    NATIVE_CAPTURE_TRANSIENT_REASONS, NteCoreProcessError, NteCoreRpcError,
+    is_native_capture_not_ready, is_raw_capture_unavailable, native_capture_readiness_message,
 )
+
+
+def capture_start_costs(client: Any, source: str | None, timings: dict[str, float]) -> dict[str, float]:
+    """总耗时含等待就绪，末次 RPC 与共享会话等待分开记录。"""
+    result = timings.copy()
+    if source == "native":
+        for key in ("start_wait_ms", "start_rpc_ms"):
+            value = getattr(client, key, None)
+            if isinstance(value, (int, float)):
+                result[key] = value
+    return result
 
 
 def start_capture_when_ready(
@@ -133,30 +151,49 @@ def _wait_packet_running(
     return False
 
 
+class _RawCaptureRejected(Exception):
+    """仅标记本次启动请求的明确拒绝，不拦截权限检查或等待回调的异常。"""
+
+
 def start_battle_capture(
     client: Any, *, source: str, require_start: Callable[[], None],
     stop_event: threading.Event, on_wait: Callable[[str], None],
     stop_timeout_seconds: float, device_name: str | None = None,
-    raw_capture_enabled: bool = False,
+    raw_capture_enabled: bool = False, on_raw_unavailable: Callable[[], None] | None = None,
 ) -> bool:
     """仅本次采集实际就绪才返回真；取消等待时停止采集，不读取历史结果。"""
     supports_wait = supports_packet_wait(client, source)
 
     def start_capture():
         require_start()
-        result = client.start_capture(
-            profile="combat", device_name=device_name, include_incoming=True,
-            server_damage_calibration=True,
-            raw_capture="enabled" if raw_capture_enabled else "disabled",
-            **({"wait_for_game": True} if supports_wait else {}),
-        )
-        return result
+        try:
+            return client.start_capture(
+                profile="combat", device_name=device_name, include_incoming=True,
+                server_damage_calibration=True,
+                raw_capture="enabled" if raw_capture_enabled else "disabled",
+                **({"wait_for_game": True} if supports_wait else {}),
+            )
+        except NteCoreRpcError as error:
+            if source == "native" and raw_capture_enabled and is_raw_capture_unavailable(error):
+                raise _RawCaptureRejected from error
+            raise
 
     if not supports_wait:
-        return start_capture_when_ready(
-            start_capture, stop_event=stop_event,
-            wait_for_native_ready=source == "native", on_wait=on_wait,
-        )
+        def start_when_ready():
+            return start_capture_when_ready(
+                start_capture, stop_event=stop_event,
+                wait_for_native_ready=source == "native", on_wait=on_wait,
+            )
+
+        try:
+            return start_when_ready()
+        except _RawCaptureRejected:
+            # 仅改变本次启动；再次经过取消及权限检查，不允许二次降级。
+            raw_capture_enabled = False
+            if on_raw_unavailable is not None:
+                on_raw_unavailable()
+        return start_when_ready()
+
     if stop_event.is_set():
         return False
     ready = False
@@ -172,3 +209,32 @@ def start_battle_capture(
     finally:
         if not ready:
             stop_capture_with_timeout(client, stop_timeout_seconds)
+
+
+def prune_capture_history(directory: Path | None, context) -> None:
+    """战报 owner 保留事件投影；文件清理失败不改变本次采集结算。"""
+    if directory is None:
+        return
+    try:
+        result = prune_raw_capture_files(directory)
+    except Exception as error:
+        log_event(
+            "WARNING", "battle_report.raw_capture_prune_failed",
+            "清理战报原始抓包失败，将在下次采集时重试", context,
+            error=safe_exception(error),
+        )
+        return
+    if result.deleted_count:
+        log_event(
+            "INFO", "battle_report.raw_capture_pruned", "已清理旧战报原始抓包", context,
+            deleted_count=result.deleted_count, deleted_bytes=result.deleted_bytes,
+            retained_count=result.retained_count,
+        )
+
+def notify_state(state: BattleCaptureState, handlers: tuple[BattleStateHandler, ...]) -> None:
+    for handler in handlers:
+        try:
+            handler(state)
+        except Exception:
+            # 单个界面观察者异常不终止采集生命周期。
+            continue

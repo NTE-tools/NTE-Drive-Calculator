@@ -96,6 +96,55 @@ def test_short_rejection_retries_only_current_command():
     assert sync.depth == 0
 
 
+@pytest.mark.parametrize("rejected", ["reset", "one_key", "module"])
+def test_not_dispatched_on_second_role_only_retries_that_step(rejected):
+    runtime, sync, clock = recovery()
+    trace = []
+
+    def send(step):
+        trace.append(step)
+        if step == rejected and trace.count(step) == 1:
+            raise NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched"})
+        return {"status": "rpc_dispatched"}
+
+    with runtime.batch():
+        runtime.dispatch(lambda: send("first_reset"), step="reset")
+        runtime.dispatch(lambda: send("first_one_key"), step="one_key")
+        runtime.begin_role(11, 1002, {"slot": 5, "serial": 6})
+        runtime.dispatch(lambda: send("reset"), step="reset")
+        last = "module" if rejected == "module" else "one_key"
+        runtime.dispatch(lambda: send(last), step=last)
+    expected = ["first_reset", "first_one_key", "reset", last]
+    expected.insert(expected.index(rejected), rejected)
+    assert trace == expected
+    assert sum(clock.delays) == pytest.approx(0.1)
+    assert not sync.waits and not sync.depth
+
+
+def test_identity_probe_not_dispatched_retries_read_before_resuming_write():
+    runtime, sync, clock = recovery()
+    refused = NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched"})
+    command = Mock(side_effect=[refused, {"status": "rpc_dispatched"}])
+    with runtime.batch():
+        sync.equipment_identity = Mock(side_effect=[refused, sync.identity])
+        runtime.dispatch(command, step="one_key")
+    assert sync.equipment_identity.call_count == 2
+    assert command.call_count == 2 and sum(clock.delays) == pytest.approx(0.2)
+
+
+def test_postcheck_probe_exhaustion_does_not_replay_accepted_command():
+    runtime, sync, clock = recovery()
+    accepted = Mock(return_value={"status": "rpc_dispatched"})
+    with runtime.batch():
+        runtime.dispatch(accepted, step="one_key")
+    sync.equipment_identity = Mock(side_effect=NteCoreRpcError(
+        {"code": -32001, "message": "equipment_not_dispatched"}))
+    with pytest.raises(NteCoreRpcError):
+        runtime.check_source()
+    assert accepted.call_count == 1 and 1 < sync.equipment_identity.call_count <= 6
+    assert sum(clock.delays) <= 2.0
+
+
 def test_long_rejection_releases_batch_then_continues_current_command():
     runtime, sync, _clock = recovery()
     command = Mock(side_effect=[*[changed() for _ in range(6)], {"status": "accepted"}])
@@ -125,6 +174,12 @@ def test_snapshot_already_satisfies_pending_step_does_not_resend():
         NteCoreRpcError(
             {"code": -32001, "message": "source_changed", "data": {"domain_code": "EQUIPMENT_REQUEST_REJECTED"}}
         ),
+        NteCoreRpcError({"code": -32001, "message": "equipment_outcome_unknown_no_replay"}),
+        NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched",
+                         "data": {"domain_code": "EQUIPMENT_OUTCOME_UNKNOWN"}}),
+        NteCoreRpcError({"code": -32002, "message": "equipment_not_dispatched"}),
+        NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched_extra"}),
+        NteCoreRpcError({"code": -32001, "message": "equipment_not_ready"}),
         OSError("transport disconnected"),
     ],
 )

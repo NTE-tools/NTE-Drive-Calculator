@@ -1,6 +1,8 @@
 # 编排倒带角色槽位草稿、账号偏好与可失效的只读任务。
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from concurrent.futures import CancelledError
@@ -112,6 +114,7 @@ class RewindSelectionUiMixin:
         self._catalog_loading = False
         self._generate_button.setEnabled(True)
         self._role_names = {role.character_id: role.name for role in self._roles}
+        self._custom_display_ids = {role.character_id for role in self._roles if role.is_custom}
         self._selected_slots_by_strategy = {
             key: references_for_roles(self._roles, saved)
             for key, saved in self._saved_slot_ids_by_strategy.items()
@@ -239,12 +242,13 @@ class RewindSelectionUiMixin:
     def _role_summary(self, character_ids, empty_text, *, full=False):
         names = []
         for identifier in sorted(character_ids):
-            names.append(self._role_names.get(identifier, str(identifier)))
+            name = self._role_names.get(identifier, str(identifier))
+            names.append(name if identifier in getattr(self, "_custom_display_ids", ()) else game_text(self.text_catalog, "character", identifier, name))
         if not names:
             return empty_text
         if full or len(names) <= 3:
-            return "、".join(names)
-        return resolve_text_catalog(self.text_catalog).render("rewind.roles.more", names="、".join(names[:3]), count=len(names))
+            return joined("、", names)
+        return resolve_text_catalog(self.text_catalog).render("rewind.roles.more", names=joined("、", names[:3]), count=len(names))
 
     def _refresh_analysis(self):
         _ui_text = resolve_text_catalog(getattr(self, 'text_catalog', None)).render

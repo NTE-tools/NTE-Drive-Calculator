@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from src.integrations.preferences.game_text import game_source, game_value
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 import re
 from copy import deepcopy
@@ -20,7 +22,7 @@ from PySide6.QtWidgets import (
 from src.app.theme import theme_color, themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.integrations.sharing.loadout_share_image import render_loadout_share_png, save_share_png, share_text_translation
-from src.ui.common.display_projection import project
+from src.ui.common.enum_text import ui_enum_text
 from src.services.equipment.sharing.loadout_share_service import (
     LoadoutShareRequest,
     build_loadout_share_panel,
@@ -68,16 +70,23 @@ class _ShareWorker(QThread):
         self.request = request
         self.cancelled = cancelled
         self.generate = generate
+        # 同一张图片从布局到编码使用同一语言快照，切换语言不影响在途任务。
+        catalog = getattr(parent, "text_catalog", None)
+        self.text_catalog = getattr(catalog, "current", catalog)
 
     def run(self) -> None:
         # 图片文字不经过 Qt 控件，渲染期间显式套用显示边界投影；中文界面下为原样输出。
-        with share_text_translation(project):
+        with share_text_translation(lambda text: ui_enum_text(self.text_catalog, text), catalog=self.text_catalog):
             self._run()
 
     def _run(self) -> None:
         try:
             if self.generate is None:
                 panel = build_loadout_share_panel(self.request, cancelled=self.cancelled.is_set)
+                if self.request.character_id is not None:
+                    name = game_value(game_source(self.text_catalog), "character",
+                                      (self.request.character_id,), "name_zh", panel.role_name)
+                    panel = replace(panel, role_name=name)
                 data = render_loadout_share_png(panel, cancelled=self.cancelled.is_set)
                 notes = '\n'.join(panel.notes)
             else:

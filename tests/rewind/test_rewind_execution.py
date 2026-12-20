@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from src.domain.equipment.geometry.drive_layout import SHAPE_FOOTPRINTS
+from tests.rewind.test_rewind_guard import main_frame
 from src.features.drive_assembly.rewind import execution
 from src.features.drive_assembly.input_backends import PyAutoGuiMouseBackend
 from src.features.drive_assembly.randomization import RandomizationContext
@@ -30,6 +31,11 @@ class _Backend:
         self.keys: list[str] = []
         self.pauses: list[float] = []
         self.events: list[tuple[str, object]] = []
+
+    def capture(self):
+        if self.keys and self.clicks.count((1865, 1071)) * 2 == len(self.keys):
+            return main_frame(), WindowRect(100, 40, 2660, 1480)
+        return _capture()
 
     def click(self, position):
         self.clicks.append(position)
@@ -117,7 +123,7 @@ def test_random_rewind_spends_only_complete_tens_and_double_escapes_each_result(
     report = execute_rewind_request(
         RewindExecutionRequest(("blue",), "none"),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_Ocr(("1,850",)),
     )
 
@@ -141,7 +147,7 @@ def test_random_rewind_spends_only_complete_tens_and_double_escapes_each_result(
             for _ in range(3)
             for event in (
                 ("click", (1865, 1071)),
-                ("pause", 1.0),
+                ("pause", 1.3),
                 ("key", "esc"),
                 ("pause", 1.0),
                 ("key", "esc"),
@@ -156,7 +162,7 @@ def test_random_rewind_does_not_click_when_currency_is_below_one_ten() -> None:
     report = execute_rewind_request(
         RewindExecutionRequest(("gold",), "none"),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_Ocr(("599",)),
     )
 
@@ -178,7 +184,7 @@ def test_blue_quality_always_uses_random_mode_even_when_customization_is_request
             ("EquipmentGeometry_Hen2",) * 8,
         ),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_Ocr(("1,200",)),
     )
 
@@ -209,7 +215,7 @@ def test_apply_plan_rebuilds_eight_slots_and_confirm_returns_to_draw_page() -> N
     report = execute_rewind_request(
         RewindExecutionRequest(("gold",), "apply_plan", shapes),
         backend=backend,
-        capture=lambda: next(captures),
+        capture=lambda: next(captures, None) or backend.capture(),
         ocr_engine=_SequenceOcr(("2,400",), ("1,200",)),
     )
 
@@ -218,7 +224,7 @@ def test_apply_plan_rebuilds_eight_slots_and_confirm_returns_to_draw_page() -> N
     assert report.ten_draws == 2
     assert report.single_draws == 0
     assert report.quality_ten_costs == (("gold", 1200),)
-    assert backend.keys == ["esc"] * 4
+    assert backend.keys == ["esc", "esc"] * 2
     h2_x, h2_y = expected["H_2"]
     assert backend.clicks.count((100 + h2_x, 40 + h2_y)) == 8
     assert (2190, 1186) in backend.clicks
@@ -252,7 +258,7 @@ def test_enabled_customization_keeps_existing_pool_without_rebuilding() -> None:
     report = execute_rewind_request(
         RewindExecutionRequest(("purple",), "enabled"),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=ExistingCustomPoolOcr(),
     )
 
@@ -264,7 +270,7 @@ def test_enabled_customization_keeps_existing_pool_without_rebuilding() -> None:
     assert report.remaining_currency == 100
     assert backend.clicks == [(1363, 1346), (1734, 648), (1865, 1071), (1865, 1071)]
     assert backend.keys == ["esc", "esc"] * 2
-    assert backend.pauses == [1.0, 1.0] + [1.0, 1.0, 0.5] * 2
+    assert backend.pauses == [1.0, 1.0] + [1.3, 1.0, 0.5] * 2
 
 
 def test_apply_plan_requires_exactly_eight_shapes() -> None:
@@ -295,7 +301,7 @@ def test_multi_quality_selects_each_difficulty_before_reading_its_own_balance() 
     report = execute_rewind_request(
         RewindExecutionRequest(("blue", "gold"), "none"),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=DifficultyBalances(),
     )
 
@@ -316,7 +322,7 @@ def test_custom_pool_reads_a_separate_ten_cost_for_each_quality() -> None:
     report = execute_rewind_request(
         RewindExecutionRequest(("purple", "gold"), "enabled"),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_SequenceOcr(
             ("2,500",),
             ("1,200",),
@@ -622,7 +628,7 @@ def test_ten_limit_caps_balance_count_and_never_exceeds_it(limit, expected) -> N
     report = execute_rewind_request(
         RewindExecutionRequest(("blue",), "none", ten_limits=limits),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_Ocr(("1,850",)),
     )
 
@@ -636,7 +642,7 @@ def test_ten_limit_applies_only_to_its_own_quality() -> None:
     report = execute_rewind_request(
         RewindExecutionRequest(("blue", "gold"), "none", ten_limits=(("gold", 1),)),
         backend=backend,
-        capture=_capture,
+        capture=backend.capture,
         ocr_engine=_SequenceOcr(("1,800",), ("1,200",)),
     )
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import add_choices
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from src.features.input_operation_entry import request_input_entry
 
@@ -254,8 +255,7 @@ class IdentificationController(IdentificationManualParsingMixin, QObject):
         current_set = self.ident_set_combo.currentData()
         self.ident_set_combo.blockSignals(True)
         self.ident_set_combo.clear()
-        for set_name in self.all_set_names:
-            self.ident_set_combo.addItem(set_name, set_name)
+        add_choices(self.ident_set_combo, self.text_catalog, self.all_set_names, "equipment_suit")
         idx = self.ident_set_combo.findData(current_set)
         if idx >= 0:
             self.ident_set_combo.setCurrentIndex(idx)
@@ -265,8 +265,7 @@ class IdentificationController(IdentificationManualParsingMixin, QObject):
         current_main = self.ident_main_combo.currentData()
         self.ident_main_combo.blockSignals(True)
         self.ident_main_combo.clear()
-        for stat_name in self._get_tape_main_stats_pool():
-            self.ident_main_combo.addItem(stat_name, stat_name)
+        add_choices(self.ident_main_combo, self.text_catalog, self._get_tape_main_stats_pool(), "equipment_attribute")
         idx = self.ident_main_combo.findData(current_main)
         if idx >= 0:
             self.ident_main_combo.setCurrentIndex(idx)
@@ -316,9 +315,9 @@ class IdentificationController(IdentificationManualParsingMixin, QObject):
 
     def _combo_data_or_resolved_text(self, combo, choices=None):
         data = combo.currentData()
-        if data:
-            return data
         text = combo.currentText().strip()
+        if data and (not hasattr(combo, "_game_choices") or text == combo.itemText(combo.currentIndex())):
+            return data
         for i in range(combo.count()):
             if text == combo.itemText(i):
                 return combo.itemData(i) or combo.itemText(i)

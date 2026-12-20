@@ -115,29 +115,35 @@ class FrozenComparisonScorer:
 
     def verify_result_score(self, snapshot):
         """评分口径不一致时保留未知，不混入当前比较结果。"""
-        if snapshot.get("virtual"):
-            expected = 0.0
-        elif snapshot.get("type") == "tape":
-            expected = self.engine.calculate_cartridge_score(
-                SimpleNamespace(main_stats=snapshot.get("main_stats", ""),
-                                main_value=snapshot.get("main_value"),
-                                sub_stats=snapshot.get("sub_stats", {}), quality=snapshot.get("quality", "Gold")),
-                dict(self.weights), self.max_weight,
-                dict(self.main_weights) if self.main_weights is not None else None,
-                zero_weight_stats=self.zero_weight_stats,
-            )
-        else:
-            expected = self.engine.calculate_drive_score(
-                SimpleNamespace(sub_stats=snapshot.get("sub_stats", {}), area=snapshot.get("area", 0),
-                                quality=snapshot.get("quality", "Gold")),
-                dict(self.weights), self.max_weight, zero_weight_stats=self.zero_weight_stats,
-            )
-        score = snapshot.get("score")
-        if score is None or not isfinite(float(score)) or abs(float(score) - expected) > .011:
-            snapshot.pop("score", None)
-            snapshot.pop("grade", None)
-            snapshot["comparison_score_unavailable"] = "评分口径与本次计算不一致"
+        verify_result_batches([(self, [snapshot])])
         return snapshot
+
+
+def _result_score_input(snapshot):
+    common = dict(sub_stats=snapshot.get("sub_stats", {}), quality=snapshot.get("quality", "Gold"))
+    if snapshot.get("type") == "tape":
+        return SimpleNamespace(item_type="tape", main_stats=snapshot.get("main_stats", ""),
+                               main_value=snapshot.get("main_value"), **common)
+    return SimpleNamespace(item_type="drive", area=snapshot.get("area", 0), **common)
+
+
+def verify_result_batches(batches):
+    """只复核变动快照，不用复算值替换求解结果；不同冻结引擎不能共用规则。"""
+    groups = {}
+    for scorer, snapshots in batches:
+        if snapshots:
+            profiles = groups.setdefault(id(scorer.engine), {})
+            profiles.setdefault(id(scorer), (scorer, []))[1].extend(snapshots)
+    for profiles in groups.values():
+        rows = list(profiles.values())
+        scores = _score_batches(rows, result_items=True)
+        for (_, snapshots), expected_scores in zip(rows, scores, strict=True):
+            for snapshot, expected in zip(snapshots, expected_scores, strict=True):
+                score = snapshot.get("score")
+                if score is None or not isfinite(float(score)) or abs(float(score) - expected) > .011:
+                    snapshot.pop("score", None)
+                    snapshot.pop("grade", None)
+                    snapshot["comparison_score_unavailable"] = "评分口径与本次计算不一致"
 
 
 def freeze_comparison_scorers(engine, specifications, *, attributes, dataset_id,
@@ -168,7 +174,10 @@ def freeze_comparison_scorers(engine, specifications, *, attributes, dataset_id,
 
 def score_comparison_batches(batches, *, checkpoint=lambda: None):
     """有界跨角色矩阵只散回所属 profile 的结果；未知、虚拟件和失败语义不变。"""
-    batches = list(batches)
+    return _score_batches(list(batches), result_items=False, checkpoint=checkpoint)
+
+
+def _score_batches(batches, *, result_items, checkpoint=lambda: None):
     if not batches:
         return []
     engine = batches[0][0].engine
@@ -195,11 +204,15 @@ def score_comparison_batches(batches, *, checkpoint=lambda: None):
         if scorer.engine is not engine:
             raise ValueError("比较批次必须属于同一冻结评分器")
         prepared, row_scores = [], []
-        for index, (item, main_value) in enumerate(entries):
+        for index, entry in enumerate(entries):
+            item, main_value = (entry, None) if result_items else entry
             checkpoint()
             row_scores.append(None)
             if item.get("virtual"):
                 row_scores[index] = 0.0
+                continue
+            if result_items:
+                prepared.append((index, _result_score_input(item)))
                 continue
             try:
                 value = scorer._inventory_score_input(item, main_value=main_value)

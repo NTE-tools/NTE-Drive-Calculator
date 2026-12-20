@@ -9,10 +9,12 @@ from typing import Callable, Protocol
 
 from src.integrations.components._calc_private_manifest import CALC_PRIVATE_MANIFEST_NAME
 from src.integrations.components.mod_loader import (
+    LOADER_REASON_MISSING,
     MOD_LOADER_STOP_TIMEOUT_MS,
     ModLoaderRuntime,
     ModLoaderRuntimeError,
     ModLoaderRuntimeSnapshot,
+    expected_mod_loader_path,
     game_launcher_candidates,
     game_launcher_executable,
 )
@@ -39,6 +41,10 @@ from src.integrations.components.environment import (
 
 class ModPluginLoadingError(RuntimeError):
     """The requested loading-method transition is unsafe or unavailable."""
+
+    def __init__(self, message: str, *, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class ModPluginLoadingWaiting(ModPluginLoadingError):
@@ -164,16 +170,21 @@ class ModPluginLoadingService:
     def require_native_loader_supported(self) -> NativePluginBundleInspection:
         """先核对能力再移除归属旧入口；此预检不暂存文件或启动进程。"""
         self._require_load_allowed()
-        bundle = inspect_game_component_bundle(self._application_root)
+        bundle = inspect_game_component_bundle(self._application_root, include_loader=True)
         if bundle.layout not in NATIVE_PLUGIN_LAYOUTS or not bundle.ready:
             raise ModPluginLoadingError('原生整包不可用：' + '；'.join(bundle.issues))
+        if not bundle.loader_ready:
+            raise ModPluginLoadingError(
+                '；'.join(bundle.loader_issues),
+                reason=LOADER_REASON_MISSING,
+            )
         self._require_msvc_runtime()
         try:
             self._runtime.require_payload_load_mode('loadlibrary')
             if bundle.layout in HOT_PLUGIN_LAYOUTS:
                 self._runtime.require_payload_kind('nte_calc_host_v1')
         except ModLoaderRuntimeError as error:
-            raise ModPluginLoadingError(str(error)) from error
+            raise ModPluginLoadingError(str(error), reason=error.reason) from error
         return bundle
 
     def _retain_native_workspace(self, record: NativeComponentFilesDeployment) -> None:
@@ -202,9 +213,16 @@ class ModPluginLoadingService:
             if not bundle.ready:
                 raise ModPluginLoadingError('；'.join(bundle.issues))
             payload = self._native_workspace_root / native_loader_payload_relative(bundle)
+            if getattr(bundle, "loader_checked", False) and not bundle.loader_ready:
+                return ModLoaderRuntimeSnapshot(
+                    "missing_loader",
+                    expected_mod_loader_path(self._application_root),
+                    payload,
+                    detail='；'.join(bundle.loader_issues),
+                )
             return self._runtime.snapshot(payload_path=payload)
         except (EquipmentPluginDeploymentError, ModLoaderRuntimeError) as exc:
-            raise ModPluginLoadingError(str(exc)) from exc
+            raise ModPluginLoadingError(str(exc), reason=getattr(exc, 'reason', '')) from exc
 
 
 
@@ -226,7 +244,8 @@ class ModPluginLoadingService:
         payload = self._native_workspace_root / relative
         current = self._runtime.snapshot(payload_path=payload)
         if current.phase not in {'running', 'stopped', 'missing_payload'}:
-            raise ModPluginLoadingError(current.detail or 'Loader 当前状态不可启动。')
+            reason = LOADER_REASON_MISSING if current.phase == 'missing_loader' else ''
+            raise ModPluginLoadingError(current.detail or 'Loader 当前状态不可启动。', reason=reason)
 
         def guard(capability):
             require_operation(self._operation_guard, capability)
@@ -260,7 +279,7 @@ class ModPluginLoadingService:
             raise ModPluginLoadingPendingCleanup('Loader 准备未完成；已保留实际写入记录，等待清理。',
                                                  native_workspace=self._native_workspace) from error
         except (EquipmentPluginDeploymentError, ModLoaderRuntimeError, OSError) as error:
-            raise ModPluginLoadingError(str(error)) from error
+            raise ModPluginLoadingError(str(error), reason=getattr(error, 'reason', '')) from error
         self._active_payload_sha256 = self._native_workspace.managed_files[relative]
         return ModPluginLoaderStartResult(runtime, self._native_workspace_root, native_workspace=self._native_workspace)
 

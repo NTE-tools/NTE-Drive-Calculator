@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from src.domain.preferences.plugin_controls import is_dynamic_key
 from src.domain.preferences.plugin_settings import PluginSettings
 
 
@@ -19,8 +20,14 @@ class PluginSettingsStore:
         if not isinstance(data, dict):
             raise ValueError("插件设置格式无效")
         defaults = asdict(PluginSettings())  # 旧 ready_cue 字段不再参与有效配置。
-        return PluginSettings(**{key: data[key] if isinstance(data.get(key), bool) else value
-                                 for key, value in defaults.items()})
+        defaults.pop("dynamic_switches")
+        switches = data.get("dynamic_switches", {})
+        if not isinstance(switches, dict):
+            raise ValueError("插件设置格式无效")
+        settings = PluginSettings(**{key: data[key] if isinstance(data.get(key), bool) else value
+                                     for key, value in defaults.items()})
+        return settings.with_switches({key: value for key, value in switches.items()
+                                       if is_dynamic_key(key) and type(value) is bool})
 
     def save(self, settings: PluginSettings) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +36,11 @@ class PluginSettingsStore:
             with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
                                     suffix=".tmp", delete=False) as stream:
                 temporary = Path(stream.name)
-                json.dump(asdict(settings), stream, ensure_ascii=False, indent=2)
+                payload = asdict(settings)
+                payload["dynamic_switches"] = {
+                    key: value for key, value in settings.dynamic_switches if is_dynamic_key(key)
+                }
+                json.dump(payload, stream, ensure_ascii=False, indent=2)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)

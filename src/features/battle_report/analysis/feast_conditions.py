@@ -1,4 +1,7 @@
 # 赏宴条件只消费冻结正式目标目录，多目标显式选择主目标并分别保存完整画像。
+from src.ui.common.game_display import joined
+from src.features.battle_report.display_text import scene
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFormLayout, QGridLayout, QVBoxLayout, QWidget
@@ -54,7 +57,7 @@ class FeastConditionMixin:
             if len(targets) > 1:
                 self.feast_target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.feast_stage_changed.feast_target_combo'), None)
             for index, target in enumerate(targets, 1):
-                self.feast_target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.feast_stage_changed.feast_target_combo_2', index=f'{index}', value=f"{target.get('name_zh') or '名称暂未提供'}"), target)
+                self.feast_target_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.feast_stage_changed.feast_target_combo_2', index=f'{index}', value=scene(self.text_catalog, target.get('name_zh') or ui_enum_text(getattr(self, 'text_catalog', None), '名称暂未提供'))), target)
             self.feast_target_combo.setEnabled(len(targets) > 1)
             self.feast_difficulty_combo.clear()
             while self.feast_options_layout.rowCount():
@@ -69,7 +72,7 @@ class FeastConditionMixin:
                     combo.setItemData(combo.count() - 1, self._option_label(option, text_catalog=getattr(self, 'text_catalog', None)), Qt.ItemDataRole.ToolTipRole)
                 combo.currentIndexChanged.connect(self._emit_preset)
                 self._feast_option_combos[str(category["category_ordinal"])] = combo
-                self.feast_options_layout.addRow(category["name_zh"], combo)
+                self.feast_options_layout.addRow(plain_label(scene(self.text_catalog, category["name_zh"])), combo)
             self._feast_target_changed()
         finally:
             self._loading = previous
@@ -83,7 +86,7 @@ class FeastConditionMixin:
             target = self.feast_target_combo.currentData() or {}
             self.feast_difficulty_combo.clear()
             for row in target.get("difficulties") or ():
-                self.feast_difficulty_combo.addItem(f"{row['name_zh']}（Lv.{row['monster_level']}）", row)
+                self.feast_difficulty_combo.addItem(joined("", (scene(self.text_catalog, row["name_zh"]), f"（Lv.{row['monster_level']}）")), row)
             if wanted is not None:
                 self._set_combo_data(self.feast_difficulty_combo, wanted, "difficulty_id")
         finally:

@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.features.static_catalog.display_text import catalog_caption
+from src.ui.common.game_text import game_text
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from pathlib import Path
 
@@ -68,7 +72,7 @@ class CharacterGalleryCard(QFrame):
         root.setSpacing(4)
 
         top = QHBoxLayout()
-        element = plain_label(self.summary.element_label, self)
+        element = plain_label(catalog_caption(self.text_catalog, self.summary.element_label, "term"), self)
         element.setObjectName("characterElementBadge")
         element.setStyleSheet(themed_style(
             "background:#1f6feb33;color:#58a6ff;border:1px solid #58a6ff;"
@@ -90,11 +94,11 @@ class CharacterGalleryCard(QFrame):
             else "品质未提供"
         )
         availability = (
-            " · 待上线"
+            ui_enum_text(self.text_catalog, " · 待上线")
             if self.summary.classification == "scheduled_character"
             else ""
         )
-        state = plain_label(f"{quality} · {acquisition}{availability}", self)
+        state = plain_label(joined("", (str(quality), " · ", catalog_caption(self.text_catalog, acquisition, "term"), availability)), self)
         state.setStyleSheet(themed_style(
             "color:#8b949e;font-size:10px;font-weight:700"
         ))
@@ -152,7 +156,7 @@ class CharacterGalleryCard(QFrame):
         visual_layout.addWidget(avatar_caption)
         root.addWidget(visual)
 
-        name = plain_label(self.summary.name_zh, self)
+        name = plain_label(game_text(self.text_catalog, "character", self.summary.character_id, self.summary.name_zh), self)
         name.setStyleSheet(themed_style(
             "color:#f0f6fc;font-size:17px;font-weight:900"
         ))
@@ -163,19 +167,13 @@ class CharacterGalleryCard(QFrame):
         ))
         root.addWidget(name)
         root.addWidget(identity)
-        release_prefix = (
-            "预计上线 "
-            if self.summary.classification == "scheduled_character"
-            else "上线 "
+        release_key = (
+            "catalog.release.expected" if self.summary.classification == "scheduled_character"
+            else "catalog.release.actual"
         )
-        release = plain_label(
-            release_prefix + (
-                metadata.release_date
-                if metadata is not None and metadata.release_date
-                else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build.release')
-            ),
-            self,
-        )
+        date = (metadata.release_date if metadata is not None and metadata.release_date
+                else self.text_catalog.render("ui.static_catalog.build.release"))
+        release = plain_label(self.text_catalog.render(release_key, date=str(date)), self)
         release.setStyleSheet(themed_style(
             "color:#6e7681;font-size:9px;font-weight:700"
         ))

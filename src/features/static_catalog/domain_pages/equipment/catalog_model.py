@@ -365,7 +365,7 @@ class EquipmentCatalogPageController:
         shape = self.shape(shape_id)
         return shape.name if shape is not None else "名称暂未提供"
 
-    def quality_name(self, quality_id: str) -> str:
+    def quality_name(self, quality_id: str, *, text_catalog=None) -> str:
         if self._terminology is None:
             return "品质名称暂未提供"
         term = self._terminology.resolve("item_quality", str(quality_id))
@@ -374,7 +374,7 @@ class EquipmentCatalogPageController:
         return (
             term.display_name
             if term.display_name.endswith("级")
-            else localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.catalog_model.quality_name.f833789ed', '{display_name}级', display_name=f'{term.display_name}')
+            else localized_text(text_catalog, 'auto.features.static_catalog.domain_pages.equipment.catalog_model.quality_name.f833789ed', '{display_name}级', display_name=f'{term.display_name}')
         )
 
     def graduations(self, suit_id: str) -> tuple[GraduationLink, ...]:

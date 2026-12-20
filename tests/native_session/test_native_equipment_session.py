@@ -124,21 +124,44 @@ def test_equipment_rechecks_provider_capabilities_and_ready_before_dispatch(miss
         session.close()
 
 
-@pytest.mark.parametrize("reason", ["not_ready", "source_changed"])
+def test_raw_equipment_unknown_keeps_maintenance_blocked_after_batch():
+    core = EquipmentCore()
+    session = NativeGameSession(lambda: core, lambda _cap: None)
+    lease = session.inventory_client()
+    lease.start_capture(profile="inventory")
+    core.equip_core.side_effect = NteCoreRpcError(
+        {"code": -32001, "message": "equipment_outcome_unknown_no_replay"}
+    )
+    try:
+        with pytest.raises(NteCoreRpcError):
+            lease.equip_core(character={"slot": 700, "serial": 701}, equipment={"slot": 8, "serial": 1})
+        assert lease.maintenance_blocked
+        core.equip_core.assert_called_once()
+    finally:
+        lease.close()
+        session.close()
+
+
+@pytest.mark.parametrize("reason", [
+    "not_ready", "source_changed", "equipment_not_dispatched", "equipment_not_ready",
+    "equipment_provider_unavailable", "user_plugin_unavailable", "equipment_control_busy",
+])
 @pytest.mark.parametrize("active_battle", [False, True])
 def test_waiting_equipment_inspection_keeps_shared_owner_and_battle(reason, active_battle):
     core = EquipmentCore()
     original = core.call
     def call(method, params=None, **kwargs):
         if method == "equipment.status":
-            raise NteCoreRpcError({"code": -32001, "message": reason})
+            data = {"domain_code": "EQUIPMENT_PLUGIN_BUSY"} if reason == "equipment_control_busy" else {}
+            raise NteCoreRpcError({"code": -32001, "message": reason, "data": data})
         return original(method, params, **kwargs)
     core.call = call
     session = NativeGameSession(lambda: core, lambda _cap: None)
     battle = session.battle_client() if active_battle else None
     try:
         result = session.inspect()
-        assert result["equipment"] == {"ready": False, "reason": reason}
+        expected = "control_busy" if reason == "equipment_control_busy" else reason
+        assert result["equipment"] == {"ready": False, "reason": expected}
         assert not session._failed and session._client is core
         assert not core.closed and not core.aborted
         if battle is not None:
@@ -222,23 +245,87 @@ def test_startup_budget_does_not_invent_capabilities_or_drop_a_lease(monkeypatch
     clock = [0.0]
     monkeypatch.setattr("src.services.native_session.inspection.monotonic", lambda: clock[0])
     monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", lambda pid: False)
-    cores = [cold_core(user=False, training=False) for _ in range(3)]
+    cores = [cold_core(user=False, training=False) for _ in range(5)]
     factory = Mock(side_effect=cores)
     session = NativeGameSession(factory, lambda _: None, game_pid=lambda: 51)
-    for t in (0.0, 0.5):
+    for t in (0.0, 0.5, 1.5, 3.0):
         clock[0] = t
         with pytest.raises(NativePluginsStarting):
             session.inventory_client()
-    clock[0] = 1.5
+    clock[0] = 5.0
     lease = session.inventory_client()
     try:
         assert "equipment" not in lease.hello_result["capabilities"]
         assert session.inspect()["equipment"] is None
         with pytest.raises(NotImplementedError):
             session.exchange_quick_wheel({"enabled": True}, None)
-        assert factory.call_count == 3 and not cores[-1].closed
+        assert factory.call_count == 5 and not cores[-1].closed
         assert all(c.closed and not c.calls for c in cores[:-1])
         assert not cores[-1].equip_core.called
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_explicit_inspect_and_cooldown_recover_missing_capabilities_without_dropping_lease(monkeypatch):
+    from src.services.native_session.inspection import NativePluginsStarting, REHANDSHAKE_COOLDOWN_SECONDS
+    clock = [0.0]
+    monkeypatch.setattr("src.services.native_session.inspection.monotonic", lambda: clock[0])
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", lambda pid: False)
+    degraded = [cold_core(user=False, training=True) for _ in range(5)]
+    recovered = cold_core(user=True, training=True)
+    factory = Mock(side_effect=[*degraded, recovered])
+    session = NativeGameSession(factory, lambda _: None, game_pid=lambda: 51)
+    for t in (0.0, 0.5, 1.5, 3.0):
+        clock[0] = t
+        with pytest.raises(NativePluginsStarting):
+            session.inventory_client()
+    clock[0] = 5.0
+    lease = session.inventory_client()
+    try:
+        assert "equipment" not in lease.hello_result["capabilities"]
+        # 冷却期内被动 inspect 不重复重连。
+        clock[0] = 5.0 + REHANDSHAKE_COOLDOWN_SECONDS - 1.0
+        assert session.inspect(refresh=False)["equipment"] is None
+        assert factory.call_count == 5
+        # 显式“重新检测”立即原地重握手并升级租约底层连接，不丢弃库存租约。
+        result = session.inspect(refresh=True)
+        assert result["equipment"]["ready"] is True
+        assert factory.call_count == 6
+        assert degraded[-1].closed and not recovered.closed
+        assert "equipment" in lease.hello_result["capabilities"]
+        assert lease.fast_apply_identity()[1] == id(recovered)
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_background_status_recovers_after_cooldown_and_skips_when_write_unknown(monkeypatch):
+    from src.services.native_session.inspection import NativePluginsStarting, REHANDSHAKE_COOLDOWN_SECONDS
+    clock = [0.0]
+    monkeypatch.setattr("src.services.native_session.inspection.monotonic", lambda: clock[0])
+    monkeypatch.setattr("src.services.native_session.handoff.dps_battle_requested", lambda pid: False)
+    degraded = [cold_core(user=False, training=True) for _ in range(5)]
+    recovered = cold_core(user=True, training=True)
+    factory = Mock(side_effect=[*degraded, recovered])
+    session = NativeGameSession(factory, lambda _: None, game_pid=lambda: 51)
+    for t in (0.0, 0.5, 1.5, 3.0):
+        clock[0] = t
+        with pytest.raises(NativePluginsStarting):
+            session.inventory_client()
+    clock[0] = 5.0
+    lease = session.inventory_client()
+    try:
+        # 写结果未知时绝不重连换底层连接。
+        lease._write_outcome_unknown = True
+        clock[0] = 5.0 + REHANDSHAKE_COOLDOWN_SECONDS + 1.0
+        lease.status()
+        assert factory.call_count == 5
+        # 恢复正常后，冷却到期时后台 status 自动重握手恢复能力。
+        lease._write_outcome_unknown = False
+        lease.status()
+        assert factory.call_count == 6
+        assert "equipment" in lease.hello_result["capabilities"]
     finally:
         lease.close()
         session.close()

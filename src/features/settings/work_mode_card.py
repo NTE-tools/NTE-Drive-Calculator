@@ -1,6 +1,7 @@
 # 构建统一工作模式入口、逐功能检查结果与必要处理操作。
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog, set_button_text
+from src.ui.common.game_display import joined
 from src.ui.common.enum_text import ui_enum_text
 from datetime import datetime
 
@@ -511,71 +512,6 @@ class ModeReportDialog(QDialog):
             QApplication.clipboard().setText(self._copy_text)
 
 
-class CleanupResultDialog(QDialog):
-    """清理结果独立展示，不把环境连接状态当清理成功。"""
-
-    def __init__(self, parent, *, continue_upgrade: bool = False, text_catalog=None):
-        super().__init__(parent)
-        self.text_catalog = resolve_text_catalog(text_catalog)
-        self._continue_upgrade = continue_upgrade
-        self.setObjectName("gameDirectoryCleanupDialog")
-        self.setWindowTitle(resolve_text_catalog(text_catalog).render('settings.page.build_environment_card.equipment_plugin_stop_button'))
-        self.setWindowModality(Qt.WindowModal)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 20, 20, 16)
-        layout.setSpacing(14)
-        self.message = plain_label(self)
-        self.message.setObjectName("gameDirectoryCleanupMessage")
-        self.message.setTextFormat(Qt.PlainText)
-        self.message.setWordWrap(True)
-        self.message.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
-        layout.addWidget(self.message)
-        self.progress = QProgressBar(self)
-        self.progress.setRange(0, 0)
-        self.progress.setTextVisible(False)
-        layout.addWidget(self.progress)
-        actions = QHBoxLayout()
-        actions.addStretch()
-        self.continue_button = TextActionButton(resolve_text_catalog(text_catalog).render('ui.settings.init.continue_button'), self)
-        self.continue_button.setObjectName("btnNew")
-        self.continue_button.setAutoDefault(False)
-        self.continue_button.clicked.connect(self.accept)
-        self.continue_button.hide()
-        actions.addWidget(self.continue_button)
-        close_button = TextActionButton(resolve_text_catalog(text_catalog).render('common.close'), self)
-        close_button.setDefault(True)
-        close_button.clicked.connect(self.reject)
-        actions.addWidget(close_button)
-        layout.addLayout(actions)
-        fit_dialog_to_available_screen(self, QSize(560, 230))
-
-    def begin(self):
-        self.message.setText(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.settings.begin.message')
-        )
-        self.progress.show()
-        self.show()
-        self.raise_()
-
-    def set_result(self, *, pending: bool, state: str, detail: str):
-        self.progress.hide()
-        if state == "fault":
-            status = "清理未完成"
-            next_step = "按原因处理后，再点击“清理游戏目录”。"
-        elif not pending:
-            status = "已清理"
-            next_step = (
-                "点击“继续升级引导”返回引导窗口；关闭后也可从工作台继续。"
-                if self._continue_upgrade else
-                "如需重新同步，请确认工作模式后再开启自动同步。"
-            )
-        else:
-            status = "等待继续清理"
-            next_step = "按原因处理后重试；游戏运行时请先退出游戏。"
-        self.message.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.settings.set_result.message', status=ui_enum_text(getattr(self, 'text_catalog', None), f'{status}'), detail=f'{detail}', next_step=ui_enum_text(getattr(self, 'text_catalog', None), f'{next_step}')))
-        self.continue_button.setVisible(self._continue_upgrade and not pending and state != "fault")
-
-
 def build_work_mode_card(window):
     controller = window.work_mode_controller
     service = window.work_mode_service
@@ -603,15 +539,14 @@ def build_work_mode_card(window):
     for key, title in ui_enum_text(getattr(window, 'text_catalog', None), MODE_LABELS).items():
         row = QHBoxLayout()
         row.setSpacing(8)
-        mode_label = plain_label(f"{title}：")
+        mode_label = plain_label(joined("", (title, "：")))
         mode_label.setObjectName(f"workModeDescription_{key}")
-        mode_label.setFixedWidth(58)
+        mode_label.setMinimumWidth(58)
         detail = plain_label(ui_enum_text(getattr(window, 'text_catalog', None), MODE_DESCRIPTIONS)[key])
-        detail.setWordWrap(False)
+        detail.setWordWrap(True)
         detail.setStyleSheet(f"color:{theme_color('#c9d1d9')}")
         row.addWidget(mode_label)
-        row.addWidget(detail)
-        row.addStretch()
+        row.addWidget(detail, 1)
         descriptions.addLayout(row)
         mode_labels[key] = mode_label
     card.layout().addLayout(descriptions)

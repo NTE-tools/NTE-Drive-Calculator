@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import field_caption, joined, list_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
@@ -491,10 +492,13 @@ class StaticCatalogPage:
         results.blockSignals(True)
         results.clear()
         for catalog_item in page.items:
-            item = QListWidgetItem(catalog_item.title)
+            caption = self._catalog_field(catalog_item.title)
+            item = QListWidgetItem(caption)
             item.setData(Qt.UserRole, catalog_item)
-            item.setToolTip(catalog_item.subtitle)
             results.addItem(item)
+            list_caption(item, caption)
+            item._game_detail = self._catalog_field(catalog_item.subtitle)
+            item.setToolTip(joined("\n", tuple(filter(None, (caption, item._game_detail)))))
         results.blockSignals(False)
         if results.count():
             results.setCurrentRow(0)
@@ -532,12 +536,12 @@ class StaticCatalogPage:
 
     def _render_detail(self, detail: CatalogDetail) -> None:
         layout = self._clear_detail()
-        title = plain_label(detail.item.title)
+        title = plain_label(self._catalog_field(detail.item.title))
         title.setWordWrap(True)
         title.setStyleSheet(themed_style("font-size:18px;font-weight:800;color:#f0f6fc"))
         layout.addWidget(title)
         if detail.item.subtitle:
-            subtitle = plain_label(detail.item.subtitle)
+            subtitle = plain_label(self._catalog_field(detail.item.subtitle))
             subtitle.setWordWrap(True)
             subtitle.setStyleSheet(themed_style("color:#8b949e"))
             layout.addWidget(subtitle)
@@ -589,7 +593,7 @@ class StaticCatalogPage:
         layout = QVBoxLayout(host)
         layout.setContentsMargins(8, 6, 8, 8)
         layout.setSpacing(7)
-        heading = plain_label(f"{group.label}（{group.total}）", host)
+        heading = plain_label(joined("", (self._catalog_field(group.label), f"（{group.total}）")), host)
         heading.setStyleSheet(themed_style("font-weight:800;color:#58a6ff"))
         layout.addWidget(heading)
         rows_layout = QVBoxLayout()
@@ -654,6 +658,10 @@ class StaticCatalogPage:
             layout.addLayout(links)
         return host
 
+    def _catalog_field(self, value):
+        return field_caption(self.text_catalog, value, "character", "equipment_item", "equipment_suit",
+                             "fork_item", "equipment_attribute", scope="scene")
+
     def _field_widget(self, field: CatalogField) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
@@ -662,7 +670,7 @@ class StaticCatalogPage:
         name = plain_label(field.label)
         name.setMinimumWidth(96)
         name.setStyleSheet(themed_style("color:#8b949e;font-size:11px"))
-        value = plain_label(field.value or "—")
+        value = plain_label(self._catalog_field(field.value) or "—")
         value.setWordWrap(True)
         value.setTextInteractionFlags(Qt.TextSelectableByMouse)
         value.setStyleSheet(themed_style("color:#c9d1d9"))

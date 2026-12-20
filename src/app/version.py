@@ -2,8 +2,18 @@
 """应用版本信息。"""
 
 import re
+import sys
 
-__version__ = "2.4.0"
+# 源码态始终以本文件为唯一事实源；打包测试版由 PyInstaller runtime hook 在冻结态注入覆盖。
+_BASE_VERSION = "2.5.0"
+_FROZEN_BUILD_VERSION = (
+    getattr(sys, "_nte_build_version", None) if getattr(sys, "frozen", False) else None
+)
+__version__ = (
+    _FROZEN_BUILD_VERSION.strip()
+    if isinstance(_FROZEN_BUILD_VERSION, str) and _FROZEN_BUILD_VERSION.strip()
+    else _BASE_VERSION
+)
 # Python 包元数据遵守 PEP 440；应用与安装器仍显示用户约定的日期测试版。
 __package_version__ = re.sub(r"\.((?:\d{8}|\d{12}))T$", r".dev\1", __version__).replace(".T", ".dev")
 
@@ -14,7 +24,9 @@ def version_order_key(value: str) -> tuple[int, int, int, int, int]:
     parts = [int(item) for item in re.findall(r"\d+", text)]
     major, minor, patch = (parts + [0, 0, 0])[:3]
     test = re.fullmatch(r"v?\d+\.\d+\.\d+\.(?:T(\d{6})|((?:\d{8}|\d{12}))T)", text, re.IGNORECASE)
-    return major, minor, patch, 0 if test else 1, int(test[1] or test[2]) if test else 0
+    # 旧 YYMMDD、日期版和精确到分钟的构建统一到同一时间尺度。
+    stamp = (("20" + test[1]) if test[1] else test[2]) if test else ""
+    return major, minor, patch, 0 if test else 1, int(stamp.ljust(12, "0"))
 
 
 def windows_numeric_version(value: str) -> str:

@@ -18,7 +18,7 @@ def poll_battle_until_stopped(
         try:
             poll()
         except NteCoreTimeoutError as error:
-            if error.method not in {"battle.get_record", "battle.get_axis"}:
+            if error.method not in {"battle.get_record", "battle.get_live_record", "battle.get_axis"}:
                 raise
             if stop_event.is_set():
                 break

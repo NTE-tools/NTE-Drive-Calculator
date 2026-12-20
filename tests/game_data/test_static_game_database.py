@@ -611,7 +611,16 @@ class StaticGameDatabaseTests(unittest.TestCase):
         self.assertEqual(78, counts["feast_option"])
         self.assertEqual(7, counts["divination_buff"])
         self.assertEqual(7, counts["clone_activity_category"])
-        self.assertEqual(68, counts["clone_activity"])
+        self.assertGreater(counts["clone_activity"], 0)
+        source = sqlite3.connect(PROJECT_DATABASE_PATH.resolve().as_uri() + "?mode=ro", uri=True)
+        try:
+            keys = {r[0] for r in source.execute(
+                "SELECT r.row_key FROM source_row r JOIN source_file f USING(source_file_id) "
+                "WHERE f.relative_path='DataTable/CloneSystem/CloneSystemDataTable.json'"
+            )}
+            self.assertEqual(keys, {r[0] for r in source.execute("SELECT clone_id FROM clone_activity")})
+        finally:
+            source.close()
         self.assertGreater(counts["clone_activity_difficulty"], 0)
         self.assertGreater(counts["clone_spawn_member"], 0)
         self.assertGreater(counts["monster_template_binding"], 0)

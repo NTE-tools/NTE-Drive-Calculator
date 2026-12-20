@@ -18,7 +18,7 @@ from src.integrations.components.native_plugin_bundle import NATIVE_PLUGIN_LAYOU
 from src.integrations.components.native_update_intent import has_pending_native_update, native_update_pending_detail
 from src.integrations.components.legacy_game_proxy import legacy_game_proxy_present
 from src.integrations.game_runtime.game_path_discovery import running_game_executables
-from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
+from src.integrations.game_runtime.native_capture_process import native_capture_game_pid, native_game_pid
 from src.services.native_session.handoff import DpsBattlePending
 from src.services.native_session.inspection import NativePluginsStarting
 from src.integrations.game_runtime.launcher_process import LauncherProcessProbeError, selected_launcher_running
@@ -337,6 +337,7 @@ class WorkModeRuntime:
                 result.detail, notify=result.status != "cleaned",
             )
             if result.status == "cleaned":
+                self.cleanup_detail = result.detail
                 self.policy.update_deployment({"loading_method": self.policy.deployment_record.get("loading_method", "native-capture")})
                 self.policy.set_cleanup_pending(False)
                 self.invalidate()
@@ -577,7 +578,7 @@ class WorkModeRuntime:
             return result
 
     def _automatic_native_loader(self, running: bool | None) -> None:
-        if running is not False:
+        if running is not False or self._loader_files is None:
             return
         if monotonic() - self._last_auto_attempt < 15:
             return
@@ -594,29 +595,30 @@ class WorkModeRuntime:
         except (EquipmentPluginDeploymentError, ModPluginLoadingError, PermissionError) as error:
             self._block_automatic_deployment("自动 Loader 启动失败：" + str(error))
 
-    def _inspect_component_files(self, *, game_path: str, running: bool | None) -> bool:
-        settings = self.policy.settings
+    def _inspect_component_files(self, *, game_path: str, running: bool | None, preview: bool = False) -> bool:
         record = self.policy.deployment_record
-        loader_hash = self.loader.active_payload_sha256
-        key = (game_path, settings.deployment_json, loader_hash, running)
-        if (key == self._file_key and monotonic() - self._last_files <= 15
-                and (record.get("loading_method") == "loader"
-                     or shared_runtime_snapshot_current(self._native_deployed, self._shared_proxy))):
+        loader = record.get("loading_method") == "loader"
+        key = (game_path, self.policy.settings.deployment_json, self.loader.active_payload_sha256, running)
+        if (key == self._file_key and monotonic() - self._last_files <= 15 and not (preview and loader)
+                and (loader or shared_runtime_snapshot_current(self._native_deployed, self._shared_proxy))):
             return False
         self._bundle = inspect_game_component_bundle(self.root)
         self._native_deployed = inspect_deployed_native_plugin(
             application_root=self.root, game_executable_path=game_path,
             deployment_record=record, bundle_inspection=self._bundle,
         ) if game_path else None
-        self._shared_proxy = (None if record.get("loading_method") == "loader"
+        self._shared_proxy = (None if loader
                               else observe_runtime_shared_catalog(self._native_deployed, self._bundle))
-        self._loader_files = False
-        if (record.get("loading_method") == "loader" and record.get("native_workspace_root")
-                and self.policy.machine_revalidation_required is not True):
-            self._restore_native_workspace(record, bundle_inspection=self._bundle)
-            workspace = self.loader.inspect_native_workspace(bundle_inspection=self._bundle)
-            state = self.loader.snapshot(bundle_inspection=self._bundle)
-            self._loader_files = workspace.files_compatible and (state.phase == "running" or running)
+        self._loader_files = None if running is None else False
+        if loader and self.policy.machine_revalidation_required is not True:
+            # 未启动时只读环境设置使用的本机目录，不恢复旧目录归属，也不把就绪当成实载。
+            workspace_root = record.get("native_workspace_root") or getattr(self.loader, "native_workspace_path", None)
+            if running is False and workspace_root:
+                self._loader_files = self.loader.inspect_native_workspace(bundle_inspection=self._bundle).readiness
+            elif running is True and record.get("native_workspace_root"):
+                if TOOLKIT_ROLE not in self._bundle.roles or self.loader.snapshot(bundle_inspection=self._bundle).phase == "running":
+                    self._restore_native_workspace(record, bundle_inspection=self._bundle)
+                    self._loader_files = self.loader.inspect_native_workspace(bundle_inspection=self._bundle).files_compatible
         self._last_files, self._file_key = monotonic(), key
         return True
 
@@ -709,7 +711,7 @@ class WorkModeRuntime:
             method = self.policy.deployment_record.get("loading_method")
             directory = Path(game_path).parent
             pending = method != "loader" and has_pending_native_update(directory)
-            refreshed = not pending and self._inspect_component_files(game_path=game_path, running=running)
+            refreshed = not pending and self._inspect_component_files(game_path=game_path, running=running, preview=preview)
             if pending or (refreshed and method != "loader" and has_pending_native_update(directory)):
                 self._file_key = None  # 整套字节相同也不跨未决切换复用上一次就绪结论。
                 if not preview and running is False:
@@ -723,20 +725,24 @@ class WorkModeRuntime:
             shared_reuse = bool(method != "loader" and self._shared_proxy and self._shared_proxy.calc_files_ready)
             files = (self._loader_files if method == "loader" else
                      shared_reuse or bool(self._native_deployed and self._native_deployed.files_compatible))
-            # 独立于本机 Loader 的缓存和清理回执；每次观察按当前游戏重新核对。
-            live_pid = None
-            if (method == "loader" and not files and running is True and self._bundle.ready
-                    and TOOLKIT_ROLE in self._bundle.roles and not settings.pending_cleanup
-                    and self.policy.allowed("native_sync") and not self._auto_error):
+            # 读取中断不是版本不符；下一轮重新核对，不以握手代替文件证明。
+            if (method != "loader" and running is True and self._bundle.ready and not files
+                    and getattr(self._native_deployed, "read_interrupted", False)):
+                files = self._file_key = None
+            reuse = method == "loader" and not files and running is True and TOOLKIT_ROLE in self._bundle.roles
+            live_pid = pipe_pid = None
+            if reuse and self._bundle.ready and not settings.pending_cleanup and self.policy.allowed("native_sync"):
                 try:
-                    pid = native_capture_game_pid()
+                    pipe_pid = native_capture_game_pid()
+                    pid = pipe_pid if pipe_pid is not None else native_game_pid()
+                    files = live_loader_files(game_path, pid, self._bundle) if pid is not None else None
+                    if files is True:
+                        live_pid = pipe_pid
+                        files = True if live_pid is not None else None
                 except (OSError, RuntimeError):
-                    pid = None
-                if pid is not None and live_loader_files(game_path, pid):
-                    files, live_pid = True, pid
-            launcher_running = None
-            launcher_error = ""
-            if method == "loader" and (settings.pending_cleanup or not files):
+                    files = None
+            launcher_running, launcher_error = None, ""
+            if method == "loader" and (settings.pending_cleanup or files is False):
                 try:
                     launcher_running = any(
                         selected_launcher_running(candidate)
@@ -754,12 +760,11 @@ class WorkModeRuntime:
                 signed_game_deployment=(self._native_deployed
                     if method != "loader" and self._bundle.layout == SPLIT_PLUGIN_LAYOUT else None),
                 text_catalog=text_catalog, shared_reuse=shared_reuse, live_loader=live_pid is not None,
+                loader_unverified=reuse and pipe_pid is not None and files is False,
             )
-            # 文件预检到此结束；inspect 即使不刷新也可能创建 Core 连接，留给显式激活。
-            if preview:
-                return probe
-            if running is False:
+            if running is False and not preview:
                 self.native_session.close()
+            if preview or running is False or files is None or (reuse and live_pid is None):
                 return probe
             if (not self.policy.allowed("native_sync") or settings.pending_cleanup or settings.paused
                     or not (allow_connect or self.policy.allowed("native_sync", automatic=True)
@@ -773,7 +778,6 @@ class WorkModeRuntime:
             if not pipe:
                 return project_transport_probe(probe, pipe=False)
             try:
-                # 后台只观察；显式检测才刷新/检测装备。派发仍归当前 runtime owner。
                 response = self.native_session.inspect(refresh=allow_connect, check_equipment=allow_connect)
                 return project_inspection_response(
                     project_transport_probe(probe, pipe=True), response, mode=settings.mode,

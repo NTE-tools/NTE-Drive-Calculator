@@ -104,8 +104,9 @@ class AutoSyncController(QObject):
     @staticmethod
     def _native_connected(probe):
         inventory = probe.native_inventory
-        return (probe.core_available and inventory.handshake
-                and (not probe.live_loader or (inventory.pipe is True and inventory.supported is True)))
+        return bool(probe.core_available and probe.native_load.files is True
+                    and inventory.pipe is True and inventory.handshake is True
+                    and inventory.supported is True)
 
     def start(self):
         if self._closed:
@@ -306,7 +307,6 @@ class AutoSyncController(QObject):
             probe = self._probe
             ready = bool(self._probe_context == key and probe and probe.game_running is not False
                          and not self.policy.settings.pending_cleanup
-                         and probe.native_load.files is not False
                          and self._native_connected(probe))
             identity = "native"
             if not ready:

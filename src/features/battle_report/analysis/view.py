@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import display_cell, joined
+from src.features.battle_report.display_text import actor, scene, skill
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from pathlib import Path
@@ -18,7 +20,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QStyle,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -179,7 +180,7 @@ class BattleLongAnalysisView(
         self.scope_button_group = QButtonGroup(self)
         self.scope_button_group.setExclusive(True)
         self.scope_buttons: dict[str, QPushButton] = {}
-        for mode, label in (("current", "跟随"), ("first", "上半"), ("second", "下半")):
+        for mode, label in (("current", "跟随"), ("first", "上半"), ("middle", "中场"), ("second", "下半")):
             button = TextActionButton(ui_enum_text(getattr(self, 'text_catalog', None), label))
             button.setCheckable(True)
             button.clicked.connect(
@@ -190,6 +191,8 @@ class BattleLongAnalysisView(
             context_row.addWidget(button)
         self.scope_buttons["current"].setChecked(True)
         self.scope_buttons["first"].setEnabled(False)
+        self.scope_buttons["middle"].hide()
+        self.scope_buttons["middle"].setEnabled(False)
         self.scope_buttons["second"].setEnabled(False)
         context_row.addStretch()
         context_row.addWidget(self.build_edit_control)
@@ -478,14 +481,14 @@ class BattleLongAnalysisView(
                 ) + outer_tip)
             )
         elif condition is not None:
-            environment_name = display_battle_environment_name(condition)
+            environment_name = scene(self.text_catalog, display_battle_environment_name(condition))
             summary = environment_name
             if condition.feast_options:
-                summary += "；" + resolve_text_catalog(getattr(self, 'text_catalog', None)).render(
-                    "battle_report.environment.feast_count", count=f"{len(condition.feast_options)}")
+                summary = joined("；", (summary, self.text_catalog.render(
+                    "battle_report.environment.feast_count", count=f"{len(condition.feast_options)}")))
             if condition.witch_buff_name_zh:
-                summary += f"；{condition.witch_buff_name_zh}"
-            summary += outer_tip
+                summary = joined("；", (summary, scene(self.text_catalog, condition.witch_buff_name_zh)))
+            summary = joined("", (summary, outer_tip))
             self.current_scope_label.setText(environment_name)
             self.environment_button.setToolTip(summary)
         elif getattr(analysis, "detected_environment_kind", ""):
@@ -569,8 +572,11 @@ class BattleLongAnalysisView(
         *,
         first_available: bool,
         second_available: bool,
+        middle_available: bool = False,
     ) -> None:
         self.scope_buttons["first"].setEnabled(first_available)
+        self.scope_buttons["middle"].setVisible(middle_available)
+        self.scope_buttons["middle"].setEnabled(middle_available)
         self.scope_buttons["second"].setEnabled(second_available)
         button = self.scope_buttons.get(mode)
         if button is None or not button.isEnabled():
@@ -604,20 +610,20 @@ class BattleLongAnalysisView(
         self.skills_table.setRowCount(len(rows))
         for row, item in enumerate(rows):
             values = (
-                item.character_name,
-                preferred_battle_damage_name(
+                actor(self.text_catalog, item),
+                scene(self.text_catalog, preferred_battle_damage_name(
                     item.damage_name,
                     item.skill_name,
                     item.ability_id,
-                ),
-                item.skill_name,
+                ), "mechanics"),
+                skill(self.text_catalog, item.skill_name, item.ability_id),
                 render_battle_classification(item.classification),
                 f"{item.hits:,}",
                 _number(item.damage),
                 f"{item.share_percent:.2f}%",
             )
             for column, value in enumerate(values):
-                self.skills_table.setItem(row, column, QTableWidgetItem(value))
+                display_cell(self.skills_table, row, column, value)
     def _render_targets(self) -> None:
         analysis = self._analysis
         if analysis is None or not hasattr(analysis, "target_condition"):
@@ -674,7 +680,7 @@ class BattleLongAnalysisView(
         start_display = self._display_time_us(analysis.range_start_us)
         end_display = self._display_time_us(analysis.range_end_us)
         mode_name = "扣除时停" if self._time_mode == ACTIVE_TIME_MODE else "包含时停"
-        capability_name = format_analysis_evidence(analysis)
+        capability_name = format_analysis_evidence(analysis, text_catalog=getattr(self, "text_catalog", None))
         hit_replays = getattr(analysis, "hit_replays", ())
         selected_hits, selected_actions, selected_inputs = (
             self._selected_axis_evidence()

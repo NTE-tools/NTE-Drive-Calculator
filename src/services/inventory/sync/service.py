@@ -153,6 +153,13 @@ class InventorySyncService:
         if client is None or client.hello_result is None:
             return None
         return dict(client.hello_result)
+
+    def refresh_native_equipment_capabilities(self) -> dict[str, Any] | None:
+        client = self._client
+        recover = getattr(client, "recover_missing_equipment", None)
+        if callable(recover):
+            recover()
+        return self.core_hello_result
     def begin_full_inventory_guard(
         self,
         item_uids: frozenset[tuple[int, int]],
@@ -290,13 +297,13 @@ class InventorySyncService:
         client = self._equipment_client()
         return client.equipment_batch() if self.capture_source == "native" else nullcontext()
     def equipment_identity(self, *, timeout: float = 2.0):
-        """Expose the native command source, independent of inventory revisions."""
+        """极速装配只复核本地租约和 Core 连接，不发起状态请求。"""
         client = self._equipment_client()
-        return client.equipment_identity(timeout=timeout) if self.capture_source == "native" else None
+        return client.fast_apply_identity() if self.capture_source == "native" else None
 
     def equipment_recovery_batch(self, *, check_cancelled, timeout: float):
         client = self._equipment_client()
-        return (client.equipment_batch(check_cancelled=check_cancelled, timeout=timeout)
+        return (client.equipment_batch(check_cancelled=check_cancelled, timeout=timeout, fast_apply=True)
                 if self.capture_source == "native" else self.equipment_batch())
 
     def equip_one_key(

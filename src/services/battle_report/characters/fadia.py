@@ -238,7 +238,7 @@ class BattleFadiaHpStackService:
         half_starts: dict[str, int] = {}
         for hit in hits:
             half = hit.scope_half.casefold()
-            if half in {"upper", "lower"}:
+            if half in {"upper", "middle", "lower"}:
                 half_starts[half] = min(
                     half_starts.get(half, hit.relative_time_us),
                     hit.relative_time_us,

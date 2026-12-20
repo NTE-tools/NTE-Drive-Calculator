@@ -199,8 +199,10 @@ def test_selecting_loader_after_d3d_deployment_does_not_change_cleanup_ownership
         _equipment_plugin_loading_method_combo=SimpleNamespace(currentData=lambda: "loader"),
         _mod_plugin_loading_service=runtime.loader, work_mode_service=policy,
         work_mode_runtime=runtime, _refresh_equipment_plugin_status=Mock(),
+        work_mode_controller=SimpleNamespace(request_upgrade_assessment=Mock()),
     )
     equipment_plugin_loading_method_changed(window, 1)
+    window.work_mode_controller.request_upgrade_assessment.assert_called_once_with()
     assert policy.deployment_record["loading_method"] == "loader"
     assert policy.deployment_record["deployment_layout"] == "native-capture-v1"
     policy.select_mode("offline")
@@ -222,8 +224,10 @@ def test_offline_cleans_upgraded_native_files_despite_old_deployment_hash(tmp_pa
         _equipment_plugin_loading_method_combo=SimpleNamespace(currentData=lambda: "loader"),
         _mod_plugin_loading_service=runtime.loader, work_mode_service=policy,
         work_mode_runtime=runtime, _refresh_equipment_plugin_status=Mock(),
+        work_mode_controller=SimpleNamespace(request_upgrade_assessment=Mock()),
     )
     equipment_plugin_loading_method_changed(window, 1)
+    window.work_mode_controller.request_upgrade_assessment.assert_called_once_with()
     policy.select_mode("offline")
     (game.parent / "NTE_Capture.dll").write_bytes(b"changed outside application")
     runtime.cleanup(running=False)

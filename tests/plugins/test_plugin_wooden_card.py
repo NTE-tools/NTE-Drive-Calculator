@@ -55,6 +55,9 @@ def test_wooden_card_keeps_independent_controls_and_confirmed_states(tmp_path, t
         QTest.keyClick(page.wheel_toggle, Qt.Key_Space)
         assert wheel.calls == [True] and page.wheel_toggle.isChecked()
         assert page.wheel_badge.text() == '正在启用'
+        wheel.status = '请按住 Tab'
+        wheel.changed.emit()
+        assert page.wheel_badge.text() == '请按住 Tab'
         wheel.status, wheel.owned_count = '已启用', 3
         wheel.changed.emit()
         assert page.wheel_badge.text() == '已启用' and page.wheel_status.text() == '自有木桩：3'

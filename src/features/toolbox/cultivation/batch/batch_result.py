@@ -1,6 +1,9 @@
 # 渲染多角色养成合计及惰性创建的角色明细。
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
+from src.ui.common.gear_text import gear_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import Qt
@@ -60,6 +63,7 @@ class CultivationBatchResultMixin:
         if remaining_totals:
             grid = build_material_grid(
                 remaining_totals,
+                text_catalog=getattr(self, "text_catalog", None),
                 icon_lookup=self._asset_catalog.progression_item_icon,
                 parent=panel,
             )
@@ -93,7 +97,7 @@ class CultivationBatchResultMixin:
         root.setSpacing(0)
         toggle = QToolButton(panel)
         toggle.setObjectName("cultivationBatchTargetResultToggle")
-        toggle.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.target_result.toggle', character_name=f'{target.plan.character_name}', value=f'{len(target.plan.sections)}'))
+        toggle.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.target_result.toggle', character_name=gear_text(self.text_catalog, target.plan.character_name, "character"), value=f'{len(target.plan.sections)}'))
         toggle.setCheckable(True)
         toggle.setChecked(target.line_id in self._expanded_results)
         toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -137,6 +141,7 @@ class CultivationBatchResultMixin:
         if remaining_totals:
             grid = build_material_grid(
                 remaining_totals,
+                text_catalog=getattr(self, "text_catalog", None),
                 icon_lookup=self._asset_catalog.progression_item_icon,
                 parent=content,
             )
@@ -189,6 +194,7 @@ class CultivationBatchResultMixin:
         if remaining:
             grid = build_material_grid(
                 remaining,
+                text_catalog=getattr(self, "text_catalog", None),
                 icon_lookup=self._asset_catalog.progression_item_icon,
                 parent=card,
                 minimum_card_width=118,
@@ -203,13 +209,14 @@ class CultivationBatchResultMixin:
             )
             layout.addWidget(_muted_label(message, card))
         allocated = [
-            f"{material.name} × {row.allocated_owned:,}"
+            game_text(self.text_catalog, "progression_item", material.item_id, material.name,
+                      transform=lambda name, amount=row.allocated_owned: f"{name} × {amount:,}")
             for material in materials
             for row in rows
             if material.item_id == row.item_id and row.allocated_owned
         ]
         if allocated:
-            layout.addWidget(_muted_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.section_result.caption') + "；".join(allocated), card))
+            layout.addWidget(_muted_label(joined("", (self.text_catalog.render("ui.toolbox.section_result.caption"), joined("；", allocated))), card))
         runs = stamina_runs_text(stamina)
         if runs:
             layout.addWidget(_muted_label(runs, card))

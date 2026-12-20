@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from time import perf_counter, sleep
 from typing import Any, Protocol
 
-from src.integrations.native_core.nte_core_protocol import NteCoreRpcError, is_mods_plugin_busy_error
+from src.integrations.native_core.nte_core_protocol import is_equipment_pre_dispatch_rejection
 from src.integrations.native_core.nte_core_equipment import MAX_STATE_OPERATIONS, STATE_BATCH_CAPABILITY
 
 
@@ -197,15 +197,6 @@ class WarehouseStateWriter:
         if pending:
             yield {"method": "set_item_states", "kwargs": {"operations": pending}}, pending, completed
 
-    @staticmethod
-    def _is_pre_dispatch_transient(error: BaseException) -> bool:
-        return is_mods_plugin_busy_error(error) or (
-            isinstance(error, NteCoreRpcError)
-            and error.code == -32001
-            and error.message == "source_changed"
-            and error.domain_code is None
-        )
-
     def _dispatch_operation(self, operation: Mapping[str, Any], check_current=None, *, timings=None) -> tuple[float, int, int]:
         started = perf_counter()
         attempts = 0
@@ -221,7 +212,7 @@ class WarehouseStateWriter:
                 timed_call(timings, "dispatch.call", getattr(self.sync_service, operation["method"]), **operation["kwargs"])
                 return perf_counter() - started, attempts, retries
             except Exception as error:
-                if not self._is_pre_dispatch_transient(error):
+                if not is_equipment_pre_dispatch_rejection(error):
                     raise
                 if retries >= len(_TRANSIENT_RETRY_DELAYS):
                     raise WarehouseStateWriteError(
@@ -243,6 +234,10 @@ class WarehouseStateWriter:
             "capabilities",
             [],
         )
+        if not isinstance(capabilities, list) or "equipment" not in capabilities:
+            refresh = getattr(self.sync_service, "refresh_native_equipment_capabilities", None)
+            if callable(refresh):
+                capabilities = (refresh() or {}).get("capabilities", [])
         if not isinstance(capabilities, list) or "equipment" not in capabilities:
             raise WarehouseStateWriteError(
                 "当前 nte-core 不支持 equipment 状态管理能力"

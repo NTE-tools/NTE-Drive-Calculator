@@ -46,7 +46,7 @@ BATTLE_REPORT_TRANSFER_FORMAT = "nte-drive-calculator.battle-report-package"
 BATTLE_REPORT_TRANSFER_VERSION = 2
 # 46–50只增改队伍及轴伤表，51调整队伍来源，52分离管理配置，53仅在设置副本中初始化倒带三策略（无 DDL）；
 # 均不改战报白名单行图。接受版本逐项审计，不随当前库版本自动放行未来包。
-SUPPORTED_SOURCE_USER_DATABASE_SCHEMAS = frozenset({36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53})
+SUPPORTED_SOURCE_USER_DATABASE_SCHEMAS = frozenset({36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54})
 
 
 @dataclass(frozen=True, slots=True)
@@ -704,6 +704,8 @@ class BattleReportTransferService:
     def _scope_label(record: Mapping[str, Any]) -> str:
         first = bool(record.get("has_first_half"))
         second = bool(record.get("has_second_half"))
+        if record.get("has_middle_half"):
+            return " + ".join(label for label, present in (("上半场", first), ("中场", True), ("下半场", second)) if present)
         if first and second:
             return "上半场 + 下半场"
         if first:

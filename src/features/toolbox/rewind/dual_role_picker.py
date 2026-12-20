@@ -59,15 +59,6 @@ class DualRoleSelectionDialog(_RoleSelectionDialog):
         self._apply_other_group_exclusion()
         self._update_count()
 
-    def _set_visible_checked(self, checked):
-        for card, identifier, _ in self._cards:
-            if card.isEnabled() and not self._wrappers[identifier].isHidden():
-                card.blockSignals(True)
-                card.setChecked(checked)
-                card.blockSignals(False)
-                self._wrappers[identifier].sync_checked()
-        self._update_count()
-
     def selected_groups(self):
         self._store_active()
         return {key: dict(value) for key, value in self._groups.items()}

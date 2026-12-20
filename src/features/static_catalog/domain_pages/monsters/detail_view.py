@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.features.static_catalog.display_text import catalog_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from dataclasses import dataclass
@@ -196,12 +198,12 @@ class MonsterDetailView(QWidget):
         heading = {
             "魔女赐福": "战前赐福选择",
             "轨外赛季 Buff": "本期赛季规则",
-        }.get(options.title, "场景增益 / 限制")
+        }.get(options.title, self.text_catalog.render("catalog.scene.default_heading"))
         self.body.addWidget(section_title(
             heading, localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.detail_view.add_scene_options.f01ae3a1c', '{count} 项规则，效果说明直接在当前页面展开', count=f'{len(values)}') if values else "正式效果说明",
         ))
         if options.note:
-            description = plain_label(options.note, self.host)
+            description = plain_label(catalog_caption(self.text_catalog, options.note), self.host)
             description.setWordWrap(True)
             description.setStyleSheet(themed_style(
                 "background:#161b22;color:#c9d1d9;border:0;"
@@ -215,8 +217,8 @@ class MonsterDetailView(QWidget):
         preview_grid.setContentsMargins(0, 0, 0, 0)
         for index, value in enumerate(values[:4]):
             card = BuffCard(
-                value.display_label or "规则名称暂未提供",
-                value.display_value or "规则说明暂未提供",
+                catalog_caption(self.text_catalog, value.display_label) or "规则名称暂未提供",
+                catalog_caption(self.text_catalog, value.display_value) or "规则说明暂未提供",
                 preview,
             )
             self.buff_cards.append(card)
@@ -228,8 +230,8 @@ class MonsterDetailView(QWidget):
             grid.setContentsMargins(0, 0, 0, 0)
             for index, value in enumerate(values[4:]):
                 card = BuffCard(
-                    value.display_label or "规则名称暂未提供",
-                    value.display_value or "规则说明暂未提供",
+                    catalog_caption(self.text_catalog, value.display_label) or "规则名称暂未提供",
+                    catalog_caption(self.text_catalog, value.display_value) or "规则说明暂未提供",
                     remainder,
                 )
                 self.buff_cards.append(card)
@@ -256,7 +258,7 @@ class MonsterDetailView(QWidget):
         initial = values[:8]
         for index, value in enumerate(initial):
             card = DropCard(
-                value.display_label or "名称暂未提供",
+                catalog_caption(self.text_catalog, value.display_label) or "名称暂未提供",
                 value.display_value or "暂无可确认数量",
                 preview,
                 warning=value.provenance == "unavailable",
@@ -270,7 +272,7 @@ class MonsterDetailView(QWidget):
             remainder_grid.setContentsMargins(0, 0, 0, 0)
             for index, value in enumerate(values[len(initial):]):
                 card = DropCard(
-                    value.display_label or "名称暂未提供",
+                    catalog_caption(self.text_catalog, value.display_label) or "名称暂未提供",
                     value.display_value or "暂无可确认数量",
                     remainder,
                     warning=value.provenance == "unavailable",
@@ -301,7 +303,7 @@ class MonsterDetailView(QWidget):
             grid.addWidget(
                 MetricCard(
                     value.display_label or value.label,
-                    _friendly_value(value.display_value or value.value),
+                    catalog_caption(self.text_catalog, _friendly_value(value.display_value or value.value)),
                     source_color(value.provenance),
                     host,
                 ),
@@ -335,7 +337,7 @@ class MonsterDetailView(QWidget):
             hero,
         )
         label.setStyleSheet(themed_style("color:#58a6ff;font-size:10px;font-weight:900"))
-        title = plain_label(_display_title(detail, context), hero)
+        title = plain_label(catalog_caption(self.text_catalog, _display_title(detail, context), formal_id=detail.entry.primary_id), hero)
         title.setWordWrap(True)
         title.setStyleSheet(themed_style("color:#f0f6fc;font-size:23px;font-weight:900"))
         copy.addWidget(label)
@@ -344,7 +346,7 @@ class MonsterDetailView(QWidget):
             (context.scene, context.level, context.half, context.slot)
             if context else (_clean_subtitle(detail),)
         )
-        summary = plain_label("  •  ".join(value for value in values if value), hero)
+        summary = plain_label(joined("  •  ", (catalog_caption(self.text_catalog, value) for value in values if value)), hero)
         summary.setWordWrap(True)
         summary.setStyleSheet(themed_style("color:#e3b341;font-size:10px;font-weight:800"))
         copy.addWidget(summary)
@@ -437,7 +439,7 @@ def _clean_subtitle(detail: CatalogDetail) -> str:
 
 
 def _display_title(detail: CatalogDetail, context: MonsterContext | None) -> str:
-    if detail.entry.title != detail.entry.primary_id:
+    if detail.entry.play_mode == "clone" or detail.entry.title != detail.entry.primary_id:
         return detail.entry.title
     if context and context.scene:
         return context.scene

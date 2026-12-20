@@ -57,6 +57,7 @@ def test_all_candidates_expands_the_frozen_order_once_and_last_item_remains_comp
         all_button.click()
         all_button.click()
         pump(lambda: len(cards()) == count)
+        assert all(not card.toolTip() for card in cards())
         # QObject 构造完成与滚动内容布局请求分开交付；先让最后一批取得实际位置再滚动。
         QCoreApplication.sendPostedEvents(None, QEvent.LayoutRequest)
         app.processEvents()

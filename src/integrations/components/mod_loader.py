@@ -14,6 +14,8 @@ from pathlib import Path
 import secrets
 import threading
 
+from src.integrations.components.environment import is_hd_game_directory
+
 
 MOD_LOADER_FILENAME = "nte-mod-loader.exe"
 MOD_LOADER_ENV = "NTE_MOD_LOADER_EXE"
@@ -27,7 +29,13 @@ _SW_HIDE = 0
 _WAIT_OBJECT_0 = 0x00000000
 _WAIT_TIMEOUT = 0x00000102
 _WAIT_FAILED = 0xFFFFFFFF
+_ERROR_FILE_NOT_FOUND = 2
+_ERROR_VIRUS_INFECTED = 225
+_ERROR_VIRUS_DELETED = 226
+_SECURITY_BLOCK_ERRORS = frozenset({_ERROR_VIRUS_INFECTED, _ERROR_VIRUS_DELETED})
 _ERROR_CANCELLED = 1223
+LOADER_REASON_MISSING = "missing"
+LOADER_REASON_BLOCKED_BY_SECURITY = "blocked_by_security"
 MOD_LOADER_STOP_TIMEOUT_MS = 15_000
 _LAUNCHER_NAMES = ("NTELauncher.exe", "NTEGlobalLauncher.exe", "NTETWLauncher.exe")
 _GAME_EXECUTABLE_RELATIVE_PARTS = (
@@ -42,6 +50,10 @@ _GAME_EXECUTABLE_RELATIVE_PARTS = (
 
 class ModLoaderRuntimeError(RuntimeError):
     """The loader session could not be started or stopped safely."""
+
+    def __init__(self, message: str, *, reason: str = "") -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -87,6 +99,17 @@ def _managed_stop_event_name(
     )
 
 
+def expected_mod_loader_path(application_root: str | Path) -> Path:
+    """返回当前布局下 Mod Loader 应存放的正式路径，供恢复引导展示。"""
+    root = Path(application_root).resolve()
+    configured = os.environ.get(MOD_LOADER_ENV)
+    if configured:
+        return Path(configured).expanduser().resolve()
+    if (root / "third_party" / "mod-loader").exists() or (root / "third_party" / "native-capture").exists():
+        return (root / PACKAGED_MOD_LOADER_RELATIVE_PATH).resolve()
+    return (root / MOD_LOADER_FILENAME).resolve()
+
+
 def packaged_mod_loader(application_root: str | Path) -> Path:
     """Resolve a replaceable loader in source and PyInstaller layouts."""
 
@@ -103,7 +126,8 @@ def packaged_mod_loader(application_root: str | Path) -> Path:
     checked = "、".join(str(candidate) for candidate in candidates if candidate)
     raise ModLoaderRuntimeError(
         f"未找到 {MOD_LOADER_FILENAME}；已检查：{checked}。"
-        "可以把可信来源的同名 Loader 放回应用目录后重试"
+        "文件可能已被安全软件隔离或删除。",
+        reason=LOADER_REASON_MISSING,
     )  # ui-text: internal
 
 
@@ -127,8 +151,19 @@ def probe_mod_loader_capabilities(loader_path: str | Path, *, required_kind: str
             creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
         )
     except OSError as error:
-        if getattr(error, 'winerror', None) == 740:
+        winerror = getattr(error, 'winerror', None)
+        if winerror == 740:
             raise ModLoaderRuntimeError('当前运行环境未提权，无法读取 Loader 能力；请按应用正常提权方式启动。') from error
+        if winerror in _SECURITY_BLOCK_ERRORS:
+            raise ModLoaderRuntimeError(
+                '系统或安全软件阻止运行 nte-mod-loader.exe，无法完成能力检查。',
+                reason=LOADER_REASON_BLOCKED_BY_SECURITY,
+            ) from error
+        if winerror == _ERROR_FILE_NOT_FOUND or isinstance(error, FileNotFoundError):
+            raise ModLoaderRuntimeError(
+                '未找到 nte-mod-loader.exe，文件可能已被安全软件隔离或删除。',
+                reason=LOADER_REASON_MISSING,
+            ) from error
         raise ModLoaderRuntimeError('无法运行 Loader 的只读能力检查。') from error
     except (subprocess.TimeoutExpired, UnicodeError) as error:
         raise ModLoaderRuntimeError('Loader 能力检查未正常完成；未启动加载。') from error
@@ -180,6 +215,9 @@ def game_launcher_candidates(game_executable_path: str | Path) -> tuple[Path, ..
             "所选 HTGame.exe 不符合官方 Client 目录结构，无法建立受信启动器根"
         )
     install_root = game.parents[len(_GAME_EXECUTABLE_RELATIVE_PARTS) - 1]
+    # 仅正式 hd 布局的启动器位于上一层，不向任意父目录查找。
+    if is_hd_game_directory(install_root):
+        install_root = install_root.parent
     candidates = [install_root / name for name in _LAUNCHER_NAMES]
     candidates.extend(
         install_root / "NTELauncher" / name
@@ -347,6 +385,16 @@ class ModLoaderRuntime:
                 close_handle(event_handle)
                 if launch_error == _ERROR_CANCELLED:
                     raise ModLoaderRuntimeError("用户取消了 Mod Loader 管理员授权")
+                if launch_error in _SECURITY_BLOCK_ERRORS:
+                    raise ModLoaderRuntimeError(
+                        "系统或安全软件阻止启动 nte-mod-loader.exe。",
+                        reason=LOADER_REASON_BLOCKED_BY_SECURITY,
+                    )
+                if launch_error == _ERROR_FILE_NOT_FOUND:
+                    raise ModLoaderRuntimeError(
+                        "未找到 nte-mod-loader.exe，文件可能已被安全软件隔离或删除。",
+                        reason=LOADER_REASON_MISSING,
+                    )
                 raise ModLoaderRuntimeError(
                     f"无法启动 Mod Loader，Windows 错误 {launch_error}。"
                     f"可以用可信来源的 {MOD_LOADER_FILENAME} 覆盖现有文件后重试"

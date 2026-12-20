@@ -1,6 +1,10 @@
 # 游戏资料库空幕与驱动独立卡片页面。
 """Player-facing release catalog with an optional frozen inventory projection."""
 from __future__ import annotations
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined
+from src.ui.common.live_language import LiveCatalog, Rendered
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
@@ -104,10 +108,25 @@ def _text(text: str, parent: QWidget, *, muted: bool = False) -> QLabel:
     label.setWordWrap(True)
     label.setStyleSheet(themed_style(f"color:{'#8b949e' if muted else '#c9d1d9'};font-size:11px"))
     return label
+
+
+def _attribute_label(catalog, label):
+    # 曲线和固定加成可能取筛选名或展示名；仅在属性域有唯一译文时使用。
+    if label == "名称暂未提供":
+        return catalog.render("static_catalog.term.name_unavailable")
+    return gear_text(catalog, label)
+
+
+def _effect_summary(text):
+    first = text.split("。", 1)[0]
+    return first[:34] + "…" if len(first) > 34 else first
+
+
 class ExpandableCard(QFrame):
-    def __init__(self, title: str, summary: str, parent: QWidget) -> None:
+    def __init__(self, title: str, summary: str, parent: QWidget, *, text_catalog=None) -> None:
         super().__init__(parent)
-        self._title = title
+        self.text_catalog = resolve_text_catalog(text_catalog)
+        self._title = title if isinstance(title, Rendered) else ui_enum_text(self.text_catalog, title)
         self._summary = summary
         self._expanded = False
         self.setObjectName("equipmentExpandableCard")
@@ -116,12 +135,11 @@ class ExpandableCard(QFrame):
         ))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 9, 12, 9)
-        self.toggle = QPushButton(self)
+        self.toggle = TextActionButton("", self)
         self.toggle.setProperty("expandableSection", True)
         self.toggle.setCheckable(True)
         self.toggle.setMinimumWidth(0)
         self.toggle.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.toggle.setToolTip(f"{title} · {summary}")
         self.toggle.setStyleSheet(themed_style(
             "QPushButton{border:none;text-align:left;color:#f0f6fc;font-weight:800;padding:5px;}"
         ))
@@ -137,19 +155,20 @@ class ExpandableCard(QFrame):
         self._expanded = expanded
         self.body.setVisible(expanded)
         self._refresh_toggle_text()
-    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
-        super().resizeEvent(event)
-        self._refresh_toggle_text()
     def _refresh_toggle_text(self) -> None:
         text = (
-            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.refresh_toggle_text.fe6d2b012', '收起  {title}', title=f'{self._title}')
+            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.refresh_toggle_text.fe6d2b012', '收起  {title}', title=self._title)
             if self._expanded
-            else localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.refresh_toggle_text.fcde67b9b', '展开  {title}  ·  {summary}', title=f'{self._title}', summary=f'{self._summary}')
+            else localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.refresh_toggle_text.fcde67b9b', '展开  {title}  ·  {summary}', title=self._title, summary=self._summary)
         )
-        width = max(80, self.toggle.width() - 18)
-        self.toggle.setText(
-            self.toggle.fontMetrics().elidedText(text, Qt.ElideRight, width)
-        )
+        # 展开动作可能发生在语言切换之后。先按当前目录刷新嵌套参数，再保留原始绑定。
+        if isinstance(text, Rendered) and isinstance(self.text_catalog, LiveCatalog):
+            self.toggle.setText(text.translated(self.text_catalog.current))
+            self.toggle._caption_source = text
+        else:
+            self.toggle.setText(text)
+
+
 class EquipmentGalleryCard(QFrame):
     activated = Signal(str)
     def __init__(self, record: EquipmentRecord, *, owned_count: int | None, shape_name: str, presentation: EquipmentPresentation,
@@ -166,13 +185,13 @@ class EquipmentGalleryCard(QFrame):
         layout.setContentsMargins(8, 8, 8, 10)
         icon_path = asset_catalog.inventory_item_icon(record.kind, record.item_id)
         layout.addWidget(presentation.equipment_card(
-            record.name, "", {}, "", record.item_id, {}, quality=record.quality,
+            game_text(self.text_catalog, "equipment_item", record.item_id, record.name), "", {}, "", record.item_id, {}, quality=record.quality,
             card_variant="inventory", item_icon_path=icon_path,
         ))
         line = (
-            resolve_text_catalog(text_catalog).render('frontend.static_catalog.domain_pages.equipment.page.init.text', quality_name=f'{quality_name}', max_level=f'{record.max_level}', sub_count=f'{record.sub_count}')
+            resolve_text_catalog(text_catalog).render('frontend.static_catalog.domain_pages.equipment.page.init.text', quality_name=quality_name, max_level=f'{record.max_level}', sub_count=f'{record.sub_count}')
             if record.kind == "core"
-            else resolve_text_catalog(text_catalog).render('frontend.static_catalog.domain_pages.equipment.page.init.text_2', quality_name=f'{quality_name}', area=f'{record.area}', shape_name=f'{shape_name}')
+            else resolve_text_catalog(text_catalog).render('frontend.static_catalog.domain_pages.equipment.page.init.text_2', quality_name=quality_name, area=f'{record.area}', shape_name=ui_enum_text(self.text_catalog, shape_name))
         )
         layout.addWidget(_text(line, self, muted=True))
         ownership = (
@@ -224,7 +243,7 @@ class EquipmentDetailView(QScrollArea):
         experience: StrengthExperience | None,
     ) -> None:
         self._reset()
-        quality_label = self._controller.quality_name(record.quality)
+        quality_label = self._controller.quality_name(record.quality, text_catalog=self.text_catalog)
         tone = _QUALITY_COLORS.get(record.quality, "#8b949e")
         hero = QFrame(self.host)
         hero.setObjectName("equipmentArchiveDetailHero")
@@ -241,12 +260,12 @@ class EquipmentDetailView(QScrollArea):
             image.setPixmap(pixmap.scaled(120, 120, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         row.addWidget(image)
         copy = QVBoxLayout()
-        title = plain_label(record.name, hero)
+        title = plain_label(game_text(self.text_catalog, "equipment_item", record.item_id, record.name), hero)
         title.setStyleSheet(themed_style("color:#f0f6fc;font-size:22px;font-weight:900"))
         copy.addWidget(title)
         kind = "空幕 / 卡带" if record.kind == "core" else "驱动"
-        copy.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_equipment.caption', kind=ui_enum_text(getattr(self, 'text_catalog', None), f'{kind}'), quality_label=f'{quality_label}', max_level=f'{record.max_level}'), hero))
-        description = resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.equipment.page.show_equipment.text', suit_name=f'{record.suit_name}') if record.kind == "core" else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.equipment.page.show_equipment.text_2', value=f'{self._controller.shape_name(record.shape_id)}', area=f'{record.area}')
+        copy.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_equipment.caption', kind=ui_enum_text(getattr(self, 'text_catalog', None), f'{kind}'), quality_label=quality_label, max_level=f'{record.max_level}'), hero))
+        description = resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.equipment.page.show_equipment.text', suit_name=game_text(self.text_catalog, "equipment_suit", record.suit_id, record.suit_name)) if record.kind == "core" else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.static_catalog.domain_pages.equipment.page.show_equipment.text_2', value=ui_enum_text(self.text_catalog, self._controller.shape_name(record.shape_id)), area=f'{record.area}')
         copy.addWidget(_text(description, hero, muted=True))
         row.addLayout(copy, 1)
         self.layout.addWidget(hero)
@@ -259,7 +278,7 @@ class EquipmentDetailView(QScrollArea):
         selector = QComboBox(strength)
         for curve in curves:
             icon_path = self._asset_catalog.attribute_icon(_ATTRIBUTE_ICON_KEYS.get(curve.property_id, ""))
-            selector.addItem(QIcon(str(icon_path)) if icon_path else QIcon(), curve.label, curve)
+            selector.addItem(QIcon(str(icon_path)) if icon_path else QIcon(), _attribute_label(self.text_catalog, curve.label), curve)
         strength_layout.addWidget(selector)
         plot = CurvePlot(strength, text_catalog=getattr(self, 'text_catalog', None))
         strength_layout.addWidget(plot)
@@ -271,13 +290,13 @@ class EquipmentDetailView(QScrollArea):
             plot.set_curve(curve)
             if isinstance(curve, AttributeCurve):
                 number = CurvePlot.number(curve.max_value, curve.show_percent)
-                value.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.select_curve.value', label=f'{curve.label}', number=f'{number}', value=f"{('%' if curve.show_percent else '')}"))
+                value.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.select_curve.value', label=_attribute_label(self.text_catalog, curve.label), number=f'{number}', value=f"{('%' if curve.show_percent else '')}"))
             else:
                 value.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.select_curve.value_2'))
         selector.currentIndexChanged.connect(select_curve)
         select_curve(selector.currentIndex())
         self.layout.addWidget(strength)
-        rules = ExpandableCard("词条生成规则", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.show_equipment.f2193fb10', '{main_count} 条基础属性 · 最多 {sub_count} 条副属性', main_count=f'{record.main_count}', sub_count=f'{record.sub_count}'), self.host)
+        rules = ExpandableCard("词条生成规则", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.show_equipment.f2193fb10', '{main_count} 条基础属性 · 最多 {sub_count} 条副属性', main_count=f'{record.main_count}', sub_count=f'{record.sub_count}'), self.host, text_catalog=self.text_catalog)
         rules.body_layout.addWidget(_text(
             resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_equipment.caption_3'), rules.body,
         ))
@@ -301,7 +320,7 @@ class EquipmentDetailView(QScrollArea):
         summary = ExpandableCard(
             "强化经验",
             localized_text(text_catalog, 'auto.features.static_catalog.domain_pages.equipment.page.add_strength_experience.f63fd4ad1', '{count} 级 · 累计 {total}', count=f'{len(experience.levels)}', total=f'{experience.total:,}'),
-            strength,
+            strength, text_catalog=text_catalog,
         )
         running_total = 0
         for start in range(0, len(experience.levels), 5):
@@ -322,13 +341,13 @@ class EquipmentDetailView(QScrollArea):
             panel_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_owned_instances.caption'), panel, muted=True))
             self.layout.addWidget(panel)
             return
-        expanded = ExpandableCard("我的同款", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_owned_instances.fa34ab32f', '稳定仓库中有 {count} 件', count=f'{len(items)}'), self.host)
+        expanded = ExpandableCard("我的同款", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_owned_instances.fa34ab32f', '稳定仓库中有 {count} 件', count=f'{len(items)}'), self.host, text_catalog=self.text_catalog)
         if not items:
             expanded.body_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_owned_instances.caption_2'), expanded.body, muted=True))
         for number, item in enumerate(items, 1):
             main_name, main_value = item.main_stats[0] if item.main_stats else ("", None)
             card = self._presentation.equipment_card(
-                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_owned_instances.fe36477f1', '第 {number} 件 · {value}', number=f'{number}', value=f"{ui_enum_text(getattr(self, 'text_catalog', None), '等级未知') if not item.level_known else f'Lv.{item.level}'}"),
+                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_owned_instances.fe36477f1', '第 {number} 件 · {value}', number=f'{number}', value=ui_enum_text(self.text_catalog, "等级未知") if not item.level_known else f"Lv.{item.level}"),
                 main_name, dict(item.sub_stats), item.shape_id, item.instance_key, {},
                 quality=item.quality, is_discarded=item.discarded, card_variant="inventory",
                 item_icon_path=self._asset_catalog.inventory_item_icon(record.kind, record.item_id),
@@ -341,15 +360,15 @@ class EquipmentDetailView(QScrollArea):
             else:
                 tags = [ui_enum_text(getattr(self, 'text_catalog', None), _STATUS_LABELS)["locked"]] if item.locked else []
                 if item.equipped_name:
-                    tags.append(f"{ui_enum_text(getattr(self, 'text_catalog', None), _STATUS_LABELS)['equipped']}：{item.equipped_name}")
-                status = " · ".join(tags) or ui_enum_text(getattr(self, 'text_catalog', None), _STATUS_LABELS)["other"]
+                    tags.append(joined("：", (ui_enum_text(self.text_catalog, _STATUS_LABELS)["equipped"], gear_text(self.text_catalog, item.equipped_name, "character"))))
+                status = joined(" · ", tags) or ui_enum_text(getattr(self, 'text_catalog', None), _STATUS_LABELS)["other"]
             expanded.body_layout.addWidget(_text(status, expanded.body, muted=True))
         self.layout.addWidget(expanded)
     def show_suit(self, suit: SuitRecord) -> None:
         self._reset()
-        hero, hero_layout = _card(self.host, suit.name)
+        hero, hero_layout = _card(self.host, game_text(self.text_catalog, "equipment_suit", suit.suit_id, suit.name))
         hero_layout.addWidget(_text(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_suit.caption', value=f'{len(suit.required_shape_ids)}', value_2=f"{self._owned_summary(self._controller.owned_count(suit_id=suit.suit_id), '空幕', text_catalog=getattr(self, 'text_catalog', None))}"), hero,
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_suit.caption', value=f'{len(suit.required_shape_ids)}', value_2=self._owned_summary(self._controller.owned_count(suit_id=suit.suit_id), '空幕', text_catalog=getattr(self, 'text_catalog', None))), hero,
         ))
         self.layout.addWidget(hero)
         self._add_suit_sections(suit)
@@ -365,7 +384,7 @@ class EquipmentDetailView(QScrollArea):
             tile_layout = QVBoxLayout(tile)
             if shape is not None:
                 tile_layout.addWidget(ShapeGlyph(shape, tile, text_catalog=getattr(self, 'text_catalog', None)))
-                tile_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.caption', name=f'{shape.name}', area=f'{shape.area}'), tile, muted=True))
+                tile_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.caption', name=ui_enum_text(self.text_catalog, shape.name), area=f'{shape.area}'), tile, muted=True))
             else:
                 tile_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.caption_2'), tile, muted=True))
             shape_row.addWidget(tile)
@@ -374,16 +393,19 @@ class EquipmentDetailView(QScrollArea):
         self.layout.addWidget(shapes)
         effects, effects_layout = _card(self.host, resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.effects_effects_layout'))
         for effect in suit.effects:
-            summary = effect.description.split("。", 1)[0]
-            if len(summary) > 34:
-                summary = summary[:34] + "…"
-            panel = ExpandableCard(localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_suit_sections.f6c454739', '{required_count} 件套', required_count=f'{effect.required_count}'), summary, effects)
-            panel.body_layout.addWidget(_text(effect.description, panel.body))
+            description = game_text(self.text_catalog, "equipment_suit_effect",
+                                    (suit.suit_id, effect.required_count), effect.description, "description_zh")
+            summary = game_text(
+                self.text_catalog, "equipment_suit_effect", (suit.suit_id, effect.required_count),
+                effect.description, "description_zh", transform=_effect_summary,
+            )
+            panel = ExpandableCard(localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_suit_sections.f6c454739', '{required_count} 件套', required_count=f'{effect.required_count}'), summary, effects, text_catalog=self.text_catalog)
+            panel.body_layout.addWidget(_text(description, panel.body))
             for property_id, modifier_value in effect.modifiers:
                 label, percent = self._controller.property_info(property_id)
                 value = modifier_value * 100 if percent else modifier_value
                 panel.body_layout.addWidget(_text(
-                    resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.caption_3', label=f'{label}', value=f'{value:g}', value_2=f"{('%' if percent else '')}"), panel.body, muted=True,
+                    resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_suit_sections.caption_3', label=_attribute_label(self.text_catalog, label), value=f'{value:g}', value_2=f"{('%' if percent else '')}"), panel.body, muted=True,
                 ))
             if effect.has_conditional_effect:
                 panel.body_layout.addWidget(_text(
@@ -395,13 +417,13 @@ class EquipmentDetailView(QScrollArea):
         self.layout.addWidget(effects)
     def _add_graduations(self, suit_id: str) -> None:
         links = self._controller.graduations(suit_id)
-        related = ExpandableCard("推荐角色", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_graduations.f66647220', '{count} 份毕业模板采用该套装', count=f'{len(links)}'), self.host)
+        related = ExpandableCard("推荐角色", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.equipment.page.add_graduations.f66647220', '{count} 份毕业模板采用该套装', count=f'{len(links)}'), self.host, text_catalog=self.text_catalog)
         if not links:
             related.body_layout.addWidget(_text(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_graduations.caption'), related.body, muted=True))
         for link in links:
             label = self._controller.property_info(link.main_property_id)[0]
             related.body_layout.addWidget(_text(
-                resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_graduations.caption_2', character_name=f'{link.character_name}', label=f'{label}', drive_area=f'{link.drive_area}'), related.body,
+                resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.add_graduations.caption_2', character_name=gear_text(self.text_catalog, link.character_name, "character"), label=_attribute_label(self.text_catalog, label), drive_area=f'{link.drive_area}'), related.body,
             ))
         self.layout.addWidget(related)
     def show_shape(self, shape: ShapeRecord) -> None:
@@ -410,7 +432,7 @@ class EquipmentDetailView(QScrollArea):
         row = QHBoxLayout()
         row.addWidget(ShapeGlyph(shape, hero, text_catalog=getattr(self, 'text_catalog', None)))
         row.addWidget(_text(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_shape.caption', area=f'{shape.area}', value=f"{self._owned_summary(self._controller.owned_count(shape_id=shape.shape_id), '该形状驱动', text_catalog=getattr(self, 'text_catalog', None))}"),
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_shape.caption', area=f'{shape.area}', value=self._owned_summary(self._controller.owned_count(shape_id=shape.shape_id), '该形状驱动', text_catalog=getattr(self, 'text_catalog', None))),
             hero,
         ), 1)
         hero_layout.addLayout(row)
@@ -418,15 +440,15 @@ class EquipmentDetailView(QScrollArea):
         suits = tuple(suit for suit in self._controller.archive.suits if shape.shape_id in suit.required_shape_ids)
         relation, relation_layout = _card(self.host, resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.show_shape.relation_relation_layout'))
         for suit in sorted(suits, key=lambda value: official_suit_number(value.suit_id)):
-            relation_layout.addWidget(_text(suit.name, relation))
+            relation_layout.addWidget(_text(game_text(self.text_catalog, "equipment_suit", suit.suit_id, suit.name), relation))
         self.layout.addWidget(relation)
         self.layout.addStretch(1)
 
     @staticmethod
     def _owned_summary(count: int | None, noun: str, *, text_catalog=None) -> str:
         if count is None:
-            return "当前账号库存暂不可用"
-        return localized_text(text_catalog, 'auto.features.static_catalog.domain_pages.equipment.page.owned_summary.fbaf0e3e0', '当前拥有 {count} 件{noun}', count=f'{count}', noun=f'{noun}')
+            return ui_enum_text(text_catalog, "当前账号库存暂不可用")
+        return localized_text(text_catalog, 'auto.features.static_catalog.domain_pages.equipment.page.owned_summary.fbaf0e3e0', '当前拥有 {count} 件{noun}', count=f'{count}', noun=ui_enum_text(text_catalog, noun))
 class EquipmentCatalogPage(QWidget):
     """Independent player archive; account inventory is an injected projection."""
     def __init__(self, *, controller: EquipmentCatalogPageController, asset_catalog: GameUiAssetCatalog,
@@ -515,7 +537,7 @@ class EquipmentCatalogPage(QWidget):
         self.quality = QComboBox(page)
         self.quality.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build_gallery.quality'), "all")
         for key in _QUALITY_COLORS:
-            self.quality.addItem(self._controller.quality_name(key), key)
+            self.quality.addItem(self._controller.quality_name(key, text_catalog=self.text_catalog), key)
         self.quality.currentIndexChanged.connect(self._refresh_cards)
         filters.addWidget(self.quality)
         self.ownership = QComboBox(page)
@@ -559,7 +581,11 @@ class EquipmentCatalogPage(QWidget):
                     if self._controller.inventory is not None
                     else None
                 )
-                haystack = " ".join((record.name, record.suit_name, self._controller.shape_name(record.shape_id))).casefold()
+                haystack = " ".join((
+                    record.name, record.suit_name, self._controller.shape_name(record.shape_id),
+                    game_text(self.text_catalog, "equipment_item", record.item_id, record.name),
+                    game_text(self.text_catalog, "equipment_suit", record.suit_id, record.suit_name),
+                )).casefold()
                 if (query and query not in haystack) or (quality != "all" and record.quality != quality):
                     continue
                 if owned_only and not owned:
@@ -567,7 +593,7 @@ class EquipmentCatalogPage(QWidget):
                 card = EquipmentGalleryCard(
                     record, owned_count=owned, shape_name=self._controller.shape_name(record.shape_id), presentation=self._presentation,
                     asset_catalog=self._asset_catalog,
-                    quality_name=self._controller.quality_name(record.quality),
+                    quality_name=self._controller.quality_name(record.quality, text_catalog=self.text_catalog),
                     parent=self.card_host,
                     text_catalog=getattr(self, 'text_catalog', None),
                 )
@@ -576,7 +602,9 @@ class EquipmentCatalogPage(QWidget):
         elif self.category_key == "suit":
             for suit in sorted(self._controller.archive.suits, key=lambda row: official_suit_number(row.suit_id)):
                 owned = self._controller.owned_count(suit_id=suit.suit_id)
-                if (query and query not in suit.name.casefold()) or (owned_only and not owned):
+                if (query and query not in suit.name.casefold()
+                        and query not in game_text(self.text_catalog, "equipment_suit", suit.suit_id, suit.name).casefold()
+                        ) or (owned_only and not owned):
                     continue
                 cards.append(self._suit_card(suit, owned))
         else:
@@ -599,11 +627,11 @@ class EquipmentCatalogPage(QWidget):
         card = QFrame(self.card_host)
         card.setStyleSheet(themed_style("background:#161b22;border:1px solid #30363d;border-radius:14px"))
         layout = QVBoxLayout(card)
-        title = plain_label(suit.name, card)
+        title = plain_label(game_text(self.text_catalog, "equipment_suit", suit.suit_id, suit.name), card)
         title.setStyleSheet(themed_style("color:#f0f6fc;font-size:16px;font-weight:900"))
         layout.addWidget(title)
         layout.addWidget(_text(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.suit_card.caption', value=f'{len(suit.required_shape_ids)}', value_2=f'{self._ownership_text(owned, text_catalog=getattr(self, "text_catalog", None))}'),
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.suit_card.caption', value=f'{len(suit.required_shape_ids)}', value_2=self._ownership_text(owned, text_catalog=getattr(self, "text_catalog", None))),
             card, muted=True,
         ))
         button = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.suit_card.button'), card)
@@ -617,7 +645,7 @@ class EquipmentCatalogPage(QWidget):
         layout = QVBoxLayout(card)
         layout.addWidget(ShapeGlyph(shape, card, text_catalog=getattr(self, 'text_catalog', None)))
         layout.addWidget(_text(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.shape_card.caption', name=f'{shape.name}', area=f'{shape.area}', value=f'{self._ownership_text(owned, text_catalog=getattr(self, "text_catalog", None))}'),
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.shape_card.caption', name=ui_enum_text(self.text_catalog, shape.name), area=f'{shape.area}', value=self._ownership_text(owned, text_catalog=getattr(self, "text_catalog", None))),
             card, muted=True,
         ))
         button = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.shape_card.button'), card)

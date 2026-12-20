@@ -82,7 +82,7 @@ class LoadoutSlotDialog(QDialog):
         self.selector.blockSignals(True)
         self.selector.clear()
         for slot in self._snapshot.slots:
-            suffix = "（已锁定）" if slot.locked else ""
+            suffix = ui_enum_text(self.text_catalog, "（已锁定）") if slot.locked else ""
             self.selector.addItem(self._slot_label(slot) + suffix, slot.slot_id)
         index = self.selector.findData(selected_id)
         self.selector.setCurrentIndex(max(0, index))
@@ -100,7 +100,7 @@ class LoadoutSlotDialog(QDialog):
             return
         status = "锁定" if slot.locked else "变动" if slot.changed else "已配装" if slot.plan_id else "未配装"
         suits = _slot_suit_names(getattr(self._window, "_saved_equipment_states", {}), slot.slot_id)
-        self.status.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.update_selected.status', status=ui_enum_text(getattr(self, 'text_catalog', None), f'{status}'), value=f"{(' / '.join(suits) if suits else '未装备')}"))
+        self.status.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.update_selected.status', status=ui_enum_text(getattr(self, 'text_catalog', None), f'{status}'), value=' / '.join(suits) if suits else ui_enum_text(self.text_catalog, '未装备')))
         self.archive_button.setEnabled(len(self._snapshot.slots) > 1 and not slot.locked)
         self.archive_button.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.update_selected.archive_button') if slot.locked else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.inventory.update_selected.archive_button_2') if len(self._snapshot.slots) <= 1 else ""))
 

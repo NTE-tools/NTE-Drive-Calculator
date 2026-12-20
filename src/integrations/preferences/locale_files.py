@@ -5,19 +5,45 @@ import json
 from pathlib import Path, PureWindowsPath
 from functools import lru_cache
 
-from src.domain.localization.catalog import BASE_LOCALE, CatalogError, TextCatalog, make_catalog, valid_locale
-from src.integrations.preferences.json_store import PreferencesError, atomic_bytes, decode_json
+from src.domain.localization.catalog import RETIRED_KEYS, BASE_LOCALE, CatalogError, TextCatalog, make_catalog, valid_locale
+from src.integrations.preferences import language_bundle as bundle
+from src.integrations.preferences.json_store import atomic_bytes
 from src.integrations.runtime.bundled_resources import bundled_root
 
 # 完整前端目录保留有限增长空间；输入仍有字节、条目和单条文本三重上限。
-MAX_CATALOG_BYTES = 4 * 1024 * 1024
+MAX_CATALOG_BYTES = bundle.LIMIT
 MAX_LOCAL_CATALOGS = 64
+# 发行只收录明确列出的语言，不扫描示例目录。
+def _language_sources():
+    sources = json.loads((bundled_root() / "assets/language_sources.json").read_bytes())
+    if not sources or any(not valid_locale(k) or k in (BASE_LOCALE, "qps-ploc") or
+                          not isinstance(v, str) or not v.replace("-", "").isalnum()
+                          for k, v in sources.items()):
+        raise CatalogError("invalid_locale")
+    return sources
+
+
+LANGUAGE_SOURCES = _language_sources()
+BUNDLED_PATCHES = {key: f"assets/locales/{key}.json" for key in LANGUAGE_SOURCES}
+
+
+def canonical_locale(locale: str) -> str:
+    return "zh-Hant" if locale == "zh-TW" else locale
+
+
+def _patch_payload(payload):
+    # 旧补丁仅在读取时归一化，不改写用户原件或自定义名称。
+    if isinstance(payload, dict) and payload.get("locale") == "zh-TW":
+        payload["locale"] = "zh-Hant"
+        if payload.get("display_name") == "繁體中文（台灣）":
+            payload["display_name"] = payload["display_name"].split("（", 1)[0]
+    return payload
 
 
 @lru_cache(maxsize=1)
 def bundled_text_catalog() -> TextCatalog:
     """独立窗口与测试消费同一发行中文基线，正常运行由组合根注入已冻结的活动目录。"""
-    return make_catalog(read_catalog_file(bundled_root() / "assets" / "locales" / "zh-CN.json"))
+    return _base_catalog(bundled_root() / "assets" / "locales" / "zh-CN.json")
 
 
 @lru_cache(maxsize=1)
@@ -30,6 +56,8 @@ def literal_keys() -> dict[str, str]:
         base.messages.items(),
         key=lambda row: (not row[0].startswith("common."), len(row[0]), row[0]),
     ):
+        if key in RETIRED_KEYS or key.startswith("home.short."):
+            continue  # 独立短标题不得覆盖同名导航或说明。
         if text.strip() and not base.parameters[key]:
             keys.setdefault(base.render(key), key)
     return keys
@@ -62,10 +90,14 @@ def read_catalog_file(path: Path) -> object:
         raise CatalogError("catalog_unavailable") from exc
     if len(data) > MAX_CATALOG_BYTES:
         raise CatalogError("too_large")
-    try:
-        return decode_json(data)
-    except PreferencesError as exc:
-        raise CatalogError(exc.code) from exc
+    return bundle.parse(data)
+
+
+def _base_catalog(path):
+    ui, layers = bundle.split(read_catalog_file(path))
+    if not layers:
+        raise CatalogError("invalid_schema")
+    return make_catalog(ui)
 
 
 class LocaleFiles:
@@ -73,12 +105,13 @@ class LocaleFiles:
         self.bundled_dir = Path(bundled_dir).resolve()
         self.patch_dir = Path(patch_dir).absolute()
         self._allowed_root = self.patch_dir.parent.resolve()
+        self._bundled = {}
         self._base: TextCatalog | None = None
 
     @property
     def base(self) -> TextCatalog:
         if self._base is None:
-            self._base = make_catalog(read_catalog_file(self.bundled_dir / f"{BASE_LOCALE}.json"))
+            self._base = _base_catalog(self.bundled_dir / f"{BASE_LOCALE}.json")
         return self._base
 
     def _target(self, locale: str) -> Path:
@@ -91,42 +124,88 @@ class LocaleFiles:
             raise CatalogError("invalid_path")
         return target
 
-    def load(self, locale: str) -> TextCatalog:
+    def bundled(self, locale: str) -> TextCatalog | None:
+        locale = canonical_locale(locale)
         if locale == BASE_LOCALE:
             return self.base
-        catalog = make_catalog(read_catalog_file(self._target(locale)), base=self.base)
+        if locale not in BUNDLED_PATCHES:
+            return None
+        if locale not in self._bundled:
+            path = self.bundled_dir / f"{locale}.json"
+            if not path.is_file():
+                return None
+            # 内置资源只接受统一格式；旧 UI 补丁仅在用户导入边界兼容。
+            ui, layers = bundle.split(read_catalog_file(path))
+            if not layers:
+                raise CatalogError("invalid_schema")
+            catalog = bundle.attach(make_catalog(ui, base=self.base), layers)
+            if catalog.locale != locale:
+                raise CatalogError("locale_mismatch")
+            self._bundled[locale] = catalog
+        return self._bundled[locale]
+
+    def load(self, locale: str) -> TextCatalog:
+        locale = canonical_locale(locale)
+        default = self.bundled(locale)
+        if locale == BASE_LOCALE:
+            return self.base
+        path = self._target(locale)
+        if locale == "zh-Hant" and not path.exists():
+            path = self._target("zh-TW")
+        if default and not path.exists():
+            return default
+        ui, layers = bundle.split(read_catalog_file(path))
+        catalog = bundle.attach(make_catalog(_patch_payload(ui), base=default or self.base), layers)
         if catalog.locale != locale:
             raise CatalogError("locale_mismatch")
         return catalog
 
     def available(self) -> tuple[TextCatalog, ...]:
-        catalogs = [self.base]
-        if not self.patch_dir.exists():
-            return tuple(catalogs)
-        if self.patch_dir.resolve().parent != self._allowed_root:
-            raise CatalogError("invalid_path")
-        files = sorted(self.patch_dir.glob("*.json"))
-        if len(files) > MAX_LOCAL_CATALOGS:
-            raise CatalogError("too_many_catalogs")
-        for path in files:
+        catalogs = {BASE_LOCALE: self.base}
+        for locale in BUNDLED_PATCHES:
             try:
-                catalogs.append(self.load(path.stem))
+                if default := self.bundled(locale):
+                    catalogs[locale] = default
             except CatalogError:
-                # 坏包不作为可选语言，不部分加载；当前有效目录不受其影响。
                 continue
-        return tuple(catalogs)
+        if self.patch_dir.exists() and self.patch_dir.resolve().parent == self._allowed_root:
+            files = sorted(self.patch_dir.glob("*.json"))
+            if len(files) <= MAX_LOCAL_CATALOGS:
+                for path in files:
+                    try:
+                        catalogs[canonical_locale(path.stem)] = self.load(path.stem)
+                    except CatalogError:
+                        continue
+        return tuple(catalogs.values())
 
     def install(self, source: str | Path) -> TextCatalog:
         source = Path(source)
         if source.suffix.casefold() != ".json":
             raise CatalogError("invalid_file_type")
-        payload = read_catalog_file(source)
+        doc = read_catalog_file(source)
+        payload, layers = bundle.split(doc)
+        payload = _patch_payload(payload)
         catalog = make_catalog(payload, base=self.base)
+        if default := self.bundled(catalog.locale):
+            catalog = make_catalog(payload, base=default)
         target = self._target(catalog.locale)
         if not target.exists() and len(tuple(self.patch_dir.glob("*.json"))) >= MAX_LOCAL_CATALOGS:
             raise CatalogError("too_many_catalogs")
-        # 验证整包后序列化；不复制脚本、目录或语言包声明的任意路径。
-        data = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        # 旧版 UI JSON 不覆盖已经导入的游戏区。整份文件校验通过才原子替换。
+        if not layers and target.is_file():
+            try:
+                previous = read_catalog_file(target)
+                old_ui, old_layers = bundle.split(previous)
+                if old_layers and old_ui["locale"] == catalog.locale:
+                    bundle.attach(catalog, old_layers)
+                    layers, doc = old_layers, previous
+            except CatalogError:
+                pass  # 允许新补丁修复损坏的旧文件。
+        if layers:
+            catalog = bundle.attach(catalog, layers)
+            data = bundle.encode(dict(bundle.unified(payload, *layers), game=doc["game"]))
+        else:
+            data = bundle.encode(payload)
         if len(data) > MAX_CATALOG_BYTES:
             raise CatalogError("too_large")
         atomic_bytes(target, data)

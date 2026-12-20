@@ -20,7 +20,7 @@ class StoredBattleSummary:
     battle_record_id: int
     retention_kind: Literal["auto", "manual"]
     saved_at_utc: str
-    detail_scope: Literal["current", "first", "second"]
+    detail_scope: Literal["current", "first", "middle", "second"]
     summary: BattleSummary
     nte_core_version: str | None = None
     nte_core_protocol_version: int | None = None
@@ -51,6 +51,7 @@ class BattleReportHistoryEntry:
     environment_source: Literal["", "user_confirmed", "inferred"] = ""
     environment_confidence: str = ""
     native_capture: bool = False
+    has_middle_half: bool = False
 
 
 @dataclass(frozen=True, slots=True)

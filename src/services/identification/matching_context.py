@@ -13,10 +13,11 @@ from src.services.identification.matching_settings import (
 
 
 def build_equipment_match_context(orchestrator, settings=None, *, cancel_check=None, role_names=None,
-                                  text_catalog=None):
+                                  text_catalog=None, reuse_connection=None):
     settings = normalize_matching_settings(settings)
     projected, missing_characters = project_matching_settings(
-        orchestrator.roles_db, settings, getattr(orchestrator, "static_database_path", None))
+        orchestrator.roles_db, settings, getattr(orchestrator, "static_database_path", None),
+        reuse_connection=reuse_connection)
     matches, unavailable, errors = [], [], []
     sets = orchestrator.sets_db
     # 目录中的名称只用来调用已有图纸适配器，保存与匹配均以正式套装 ID 为准。

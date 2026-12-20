@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 from src.ui.common.text_catalog import resolve_text_catalog
+from src.ui.common.game_display import display_cell
+from src.features.battle_report.display_text import actor
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtWidgets import QTableWidgetItem
 
@@ -68,7 +70,7 @@ class BattleAnalysisCompositionMixin:
             dps = item.damage / duration_seconds if duration_seconds > 0 else 0.0
             count_text = f"{item.hits:,} / {item.max_hp_reduction_events:,}"
             values = (
-                item.character_name,
+                actor(getattr(self, "text_catalog", None), item),
                 count_text,
                 f"{item.damage:,.0f}",
                 f"{dps:,.0f}",
@@ -78,6 +80,8 @@ class BattleAnalysisCompositionMixin:
                 if column > 0:
                     table_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.roles_table.setItem(row, column, table_item)
+                if column == 0:
+                    display_cell(self.roles_table, row, column, value)
             self.roles_table.setCellWidget(
                 row,
                 4,

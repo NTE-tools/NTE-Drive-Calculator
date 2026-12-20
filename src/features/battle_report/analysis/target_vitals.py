@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import display_cell, joined, role_title
+from src.features.battle_report.display_text import scene as scene_caption
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
@@ -56,7 +58,7 @@ def _time(value_us: int) -> str:
 
 
 def _half_label(value: str) -> str:
-    return {"upper": "上半", "lower": "下半"}.get(value.casefold(), "全场")
+    return {"upper": "上半", "middle": "中场", "lower": "下半"}.get(value.casefold(), "全场")
 
 
 class BattleTargetVitalPanel(QWidget):
@@ -317,10 +319,10 @@ class BattleTargetVitalPanel(QWidget):
         self.target_table.setRowCount(len(analysis.targets))
         for row, target in enumerate(analysis.targets):
             values = (
-                _half_label(target.scope_half),
-                target.target_name,
+                ui_enum_text(self.text_catalog, _half_label(target.scope_half)),
+                scene_caption(self.text_catalog, target.target_name, "monster"),
                 (
-                    "—（无实例 ID）"
+                    ui_enum_text(self.text_catalog, "—（无实例 ID）")
                     if target.target_id == "unknown"
                     else target.target_id
                 ),
@@ -345,6 +347,7 @@ class BattleTargetVitalPanel(QWidget):
                         plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.render.item'))
                     )
                 self.target_table.setItem(row, column, item)
+                display_cell(self.target_table, row, column, value)
 
         events = tuple(
             sorted(
@@ -356,16 +359,16 @@ class BattleTargetVitalPanel(QWidget):
         for row, event in enumerate(events):
             values = (
                 _time(projected_time(event.observed_at_us)),
-                event.target_name,
-                event.source_character_name,
-                event.mechanic_name,
+                scene_caption(self.text_catalog, event.target_name, "monster"),
+                role_title(self.text_catalog, event.source_character_name, getattr(event, "source_character_id", None)),
+                scene_caption(self.text_catalog, event.mechanic_name, "mechanics"),
                 f"{_number(event.old_max_hp)} → {_number(event.new_max_hp)}",
                 f"{event.hp_ratio_before * 100:.2f}%",
                 _number(event.effective_hp_loss),
                 (
-                    "实测变化"
+                    ui_enum_text(self.text_catalog, "实测变化")
                     if event.included_in_effective_damage
-                    else "描述预计"
+                    else ui_enum_text(self.text_catalog, "描述预计")
                 ),
                 localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.analysis.target_vitals.render.fac5d68f3', '归因{attribution_confidence} / 结算{calculation_confidence}', attribution_confidence=f'{event.attribution_confidence}', calculation_confidence=f'{event.calculation_confidence}'),
             )
@@ -376,6 +379,7 @@ class BattleTargetVitalPanel(QWidget):
                 if column == 3:
                     item.setToolTip(event.inference_basis)
                 self.event_table.setItem(row, column, item)
+                display_cell(self.event_table, row, column, value)
         identity_note = {
             "instance_scoped": (
                 "目标实例 ID 完整：最大生命状态按半场与实例分别维护。正式逐击不改写；"
@@ -404,7 +408,7 @@ class BattleTargetVitalPanel(QWidget):
             if analysis.estimated_max_hp_events
             else ""
         )
-        self.note.setText(identity_note + estimate_note)
+        self.note.setText(joined("", (ui_enum_text(self.text_catalog, identity_note), estimate_note)))
 
     @staticmethod
     def _number_spin(

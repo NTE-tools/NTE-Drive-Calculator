@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 
 from src.domain.teams.models import Team
+from src.domain.teams.report_matching import member_key, member_keys
 from src.services.allocation.axis.axis_selection import AxisAllocationSelection
 from src.storage.sqlite.user_data_dao import UserDataDao
 
@@ -30,11 +31,11 @@ def validate_team_group(teams):
         raise ValueError("不能重复选择同一支队伍")
     used = set()
     for team in teams:
-        if len(team.character_ids) != 4 or len(set(team.character_ids)) != 4:
+        if len(team.character_ids) != 4 or len(member_keys(team.character_ids)) != 4:
             raise ValueError(f"请先在队伍菜单补齐“{team.name}”的四名成员")  # ui-text: internal
-        if used.intersection(team.character_ids):
+        if used.intersection(member_keys(team.character_ids)):
             raise ValueError("两支队伍包含重复角色，请选择人物互斥的队伍")
-        used.update(team.character_ids)
+        used.update(member_keys(team.character_ids))
 
 
 def load_team_choices(service, role_names):
@@ -52,12 +53,12 @@ def select_team_axes(service, choices, configured):
     validate_team_group([row[0] for row in configured])
     by_id = {}
     for role, character_id in choices.role_character_ids:
-        by_id.setdefault(character_id, []).append(role)
+        by_id.setdefault(member_key(character_id), []).append(role)
     bindings = []
     for team, record_id, scope, anchor, *bounds in configured:
-        if any(len(by_id.get(key, ())) != 1 for key in team.character_ids):
+        if any(len(by_id.get(member_key(key), ())) != 1 for key in team.character_ids):
             raise ValueError(f"“{team.name}”有成员未在当前计算角色目录中唯一匹配，请检查角色配置")  # ui-text: internal
-        roles = tuple(by_id[key][0] for key in team.character_ids)
+        roles = tuple(by_id[member_key(key)][0] for key in team.character_ids)
         local_choices = replace(choices, selected_roles=roles)
         axis = service.select(local_choices, battle_record_id=record_id, selected_role="__all_groups__",
                               detail_scope=scope, anchor_mode=anchor,

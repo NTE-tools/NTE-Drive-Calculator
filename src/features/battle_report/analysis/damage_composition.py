@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.features.battle_report.display_text import actor, scene
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPaintEvent, QPainter, QPixmap
@@ -172,7 +173,7 @@ class BattleDamageCompositionPanel(QWidget):
                 )
             )
             header.addWidget(icon)
-        name = plain_label(role.character_name)
+        name = plain_label(actor(self.text_catalog, role))
         name.setStyleSheet(themed_style("font-size:14px;font-weight:700;color:#f0f6fc"))
         header.addWidget(name)
         header.addStretch()
@@ -342,8 +343,7 @@ class BattleDamageCompositionPanel(QWidget):
         scroll.setWidget(content)
         return scroll
 
-    @staticmethod
-    def _damage_row(entry: DamageCompositionEntry) -> QWidget:
+    def _damage_row(self, entry: DamageCompositionEntry) -> QWidget:
         row = QWidget()
         row.setFixedHeight(_DAMAGE_ROW_HEIGHT)
         layout = QHBoxLayout(row)
@@ -356,7 +356,7 @@ class BattleDamageCompositionPanel(QWidget):
             "border:none;border-radius:4px"
         )
         layout.addWidget(marker)
-        label = _ElidedLabel(entry.label)
+        label = _ElidedLabel(scene(self.text_catalog, entry.label, "mechanics"))
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         label.setStyleSheet(themed_style("font-size:11px;color:#c9d1d9"))
         layout.addWidget(label, 1)

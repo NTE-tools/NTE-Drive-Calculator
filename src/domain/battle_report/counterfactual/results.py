@@ -217,6 +217,19 @@ class BattleBuffBeneficiaryResult:
 
 
 @dataclass(frozen=True, slots=True)
+class BattleBuffObservedRecipient:
+    """当前范围内能在结算快照看到效果的角色和击数。"""
+
+    character_id: int
+    character_name: str
+    hits: int
+
+    def __post_init__(self) -> None:
+        if self.character_id <= 0 or not self.character_name or self.hits <= 0:
+            raise ValueError("invalid observed buff recipient")
+
+
+@dataclass(frozen=True, slots=True)
 class BattleBuffCounterfactualResult:
     """只移除所选范围内的一项推断来源，收益与证据缺口按量化状态保存。"""
 
@@ -247,6 +260,7 @@ class BattleBuffCounterfactualResult:
     unattributed_damage_gain: float | None = None
     evidence_event_ids: tuple[str, ...] = ()
     damage_coverage: BattleDamageCoverage = BattleDamageCoverage()
+    observed_recipients: tuple[BattleBuffObservedRecipient, ...] = ()
 
     def __post_init__(self) -> None:
         if len(set(self.evidence_event_ids)) != len(self.evidence_event_ids):

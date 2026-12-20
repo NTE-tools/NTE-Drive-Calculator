@@ -81,7 +81,7 @@ def test_analysis_controls_keep_scope_ids_and_receive_same_catalog():
     catalog = english()
     view = BattleLongAnalysisView(text_catalog=catalog)
     try:
-        assert set(view.scope_buttons) == {'current', 'first', 'second'}
+        assert set(view.scope_buttons) == {'current', 'first', 'middle', 'second'}
         assert all(button.accessibleName().startswith('TEXT ') for button in view.scope_buttons.values())
         assert view.build_edit_control.text_catalog is catalog
         assert view.roles_table.horizontalHeaderItem(0).text().startswith('TEXT ')

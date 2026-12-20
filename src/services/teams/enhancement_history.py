@@ -15,10 +15,11 @@ def current_component_provenance(static_database_path, cancelled):
         return None
 
 
-def associate_enhancement(dao, saved, *, release, component, overview=None, text_catalog=None):
+def associate_enhancement(dao, saved, *, release, component, overview=None, text_catalog=None, team=None):
     value = saved.payload
     states = []
-    team = next((team for team in dao.list_teams() if team.team_id == saved.team_id), None)
+    if team is None:
+        team = next((item for item in dao.list_teams() if item.team_id == saved.team_id), None)
     current_equipment = team is not None and set(team.character_ids) == set(value["character_ids"])
     if not current_equipment:
         states.append(localized_text(text_catalog, "teams.enhancement_history.state.historical_lineup",
@@ -53,7 +54,7 @@ def associate_enhancement(dao, saved, *, release, component, overview=None, text
     else:
         states.insert(0, localized_text(text_catalog, "teams.enhancement_history.state.saved_plan",
                                         "对应历史保存方案"))
-    if dao.load_battle_record(value["scope"]["record_id"]) is None:
+    if not dao.has_battle_record(value["scope"]["record_id"]):
         states.append(localized_text(text_catalog, "teams.enhancement_history.state.record_missing",
                                      "参考战报已删除／未随账号保留"))
     provenance = value["provenance"]
@@ -75,4 +76,4 @@ def associate_enhancement(dao, saved, *, release, component, overview=None, text
 def latest_enhancement(dao, overview, *, release, component, text_catalog=None):
     rows = dao.list_team_enhancements(overview.team.team_id, limit=1, character_ids=overview.team.character_ids)
     return associate_enhancement(dao, rows[0], release=release, component=component, overview=overview,
-                                 text_catalog=text_catalog) if rows else None
+                                 text_catalog=text_catalog, team=overview.team) if rows else None

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.features.static_catalog.display_text import catalog_caption
+from src.ui.common.game_display import joined
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
@@ -345,8 +347,8 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
         cards = []
         for level, rows in levels.items():
             cards.append(BrowseCard(
-                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_rotation.fa56dba8e', '第 {level} 层 · {title}', level=f'{level}', title=f'{rows[0].title}'),
-                " / ".join(row.secondary_label or "名称暂未提供" for row in rows),
+                localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_rotation.fa56dba8e', '第 {level} 层 · {title}', level=f'{level}', title=catalog_caption(self.text_catalog, rows[0].title)),
+                joined(" / ", (catalog_caption(self.text_catalog, row.secondary_label or "名称暂未提供", "term") for row in rows)),
                 "层数",
                 self._first_icon(rows),
                 lambda checked=False, values=rows: self._open_outer_level(values),
@@ -356,7 +358,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
             ))
         sections.append(BrowseSection("层数", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_rotation.f860490a5', '{count} 层', count=f'{len(cards)}'), tuple(cards)))
         self._show_state(BrowseState(
-            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_rotation.fbea08ead', '轨外之境 · {period_label}', period_label=f'{period_label}'), "选择层数后查看上下半场与正式刷怪槽位。",
+            localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_rotation.fbea08ead', '轨外之境 · {period_label}', period_label=catalog_caption(self.text_catalog, period_label)), "选择层数后查看上下半场与正式刷怪槽位。",
             tuple(sections),
         ), push=True)
 
@@ -401,7 +403,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
             region=self._entry_region(entry),
         ) for entry in entries)
         self._show_state(BrowseState(
-            entries[0].title, "选择正式难度 / 档位",
+            catalog_caption(self.text_catalog, entries[0].title, formal_id=entries[0].primary_id), "选择正式难度 / 档位",
             (BrowseSection("难度 / 档位", localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.monsters.page.open_tiers.f1f72b5e7', '共 {count} 档', count=f'{len(cards)}'), cards),),
         ), push=True)
 
@@ -435,7 +437,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
         cards = self._monster_cards(detail, entry)
         if cards:
             self._show_state(BrowseState(
-                detail.entry.title, detail.entry.subtitle,
+                catalog_caption(self.text_catalog, detail.entry.title, formal_id=detail.entry.primary_id), detail.entry.subtitle,
                 (BrowseSection("怪物", "选择怪物查看当前属性画像。", cards),),
             ), push=True)
         else:
@@ -479,7 +481,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
                 level_label = ""
             context = MonsterContext(
                 play=ui_enum_text(getattr(self, 'text_catalog', None), _PLAY_LABELS).get(entry.play_mode, entry.play_mode),
-                scene=entry.title,
+                scene=catalog_caption(self.text_catalog, entry.title, formal_id=entry.primary_id),
                 level=level_label,
                 half=entry.secondary_label if entry.play_mode == "outer_realm" else "",
                 slot=(
@@ -573,8 +575,8 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
             self.browser_search.clear()
             self.more_filters_button.setChecked(False)
         self._active_state = state
-        self.browser_title.setText(state.title)
-        self.browser_subtitle.setText(state.subtitle)
+        self.browser_title.setText(catalog_caption(self.text_catalog, state.title))
+        self.browser_subtitle.setText(catalog_caption(self.text_catalog, state.subtitle))
         self._configure_filters(state)
         self._render_browser_state()
         self.stack.setCurrentWidget(self.browser)
@@ -592,7 +594,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
             if card.category
         )))
         for index, category in enumerate(categories):
-            button = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.configure_filters.button') if not category else category, self.category_host)
+            button = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.configure_filters.button') if not category else catalog_caption(self.text_catalog, category), self.category_host)
             button.setCheckable(True)
             button.setChecked(index == 0)
             button.clicked.connect(
@@ -607,13 +609,12 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
         self._fill_combo(self.period_filter, (card.period for card in cards))
         self._updating_filters = False
 
-    @staticmethod
-    def _fill_combo(combo: QComboBox, values: Iterable[str]) -> None:
+    def _fill_combo(self, combo: QComboBox, values: Iterable[str]) -> None:
         default_text = str(combo.property("defaultText"))
         combo.clear()
         combo.addItem(default_text, "")
         for value in sorted({str(value) for value in values if value}):
-            combo.addItem(value, value)
+            combo.addItem(catalog_caption(self.text_catalog, value), value)
 
     def _set_category(self, category: str) -> None:
         self._category_filter = category
@@ -632,6 +633,8 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
                 card for card in section.cards
                 if (not query or query in " ".join((
                     card.title, card.subtitle, card.formal_id,
+                    catalog_caption(self.text_catalog, card.title, formal_id=card.formal_id) or "",
+                    catalog_caption(self.text_catalog, card.subtitle) or "",
                 )).casefold())
                 and (not self._category_filter or card.category == self._category_filter)
                 and (not difficulty or card.difficulty == difficulty)
@@ -646,7 +649,7 @@ class MonsterCatalogPage(FeastCatalogBrowserMixin, QWidget):
                 and section.title not in self._expanded_sections
                 else cards
             )
-            self.browser_body.addWidget(section_title(section.title, section.note))
+            self.browser_body.addWidget(section_title(catalog_caption(self.text_catalog, section.title), catalog_caption(self.text_catalog, section.note)))
             host = QWidget(self.browser_host)
             grid = QGridLayout(host)
             grid.setContentsMargins(0, 0, 0, 0)

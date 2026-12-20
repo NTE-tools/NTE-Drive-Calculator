@@ -16,6 +16,7 @@ from src.services.damage.damage_calculation_service import (
     ToppleDamageInput,
     RingCharacter,
     WeaveFollowupDamageInput,
+    calculate_resistance_multiplier,
     calculate_weave_strength_multiplier,
     calculate_ring_strength_multiplier,
     calculate_weave_followup_damage,
@@ -57,6 +58,11 @@ def standard_values(**updates) -> DirectDamageInput:
 
 
 class DamageCalculationServiceTests(unittest.TestCase):
+    def test_resistance_uses_per_hit_denominator(self):
+        for value, expected in ((0.2, 0.8), (0.0, 1.0), (-0.5, 4 / 3), (-1.0, 1.5)):
+            with self.subTest(value=value):
+                self.assertAlmostEqual(calculate_resistance_multiplier(value), expected)
+
     def test_direct_damage_returns_every_confirmed_multiplier(self):
         result = DamageCalculationService.calculate_direct(standard_values())
 
@@ -70,7 +76,7 @@ class DamageCalculationServiceTests(unittest.TestCase):
         self.assertAlmostEqual(114.0, result.enemy_defense)
         self.assertAlmostEqual(200.0 / 314.0, result.defense_multiplier)
         self.assertAlmostEqual(-0.05, result.effective_resistance)
-        self.assertAlmostEqual(1 - (-0.05 / 1.10), result.resistance_multiplier)
+        self.assertAlmostEqual(1 - (-0.05 / 1.05), result.resistance_multiplier)
         self.assertAlmostEqual(1.50, result.independent_multiplier)
         self.assertAlmostEqual(
             2.0
@@ -78,7 +84,7 @@ class DamageCalculationServiceTests(unittest.TestCase):
             * 1.50
             * 1.25
             * (200.0 / 314.0)
-            * (1 - (-0.05 / 1.10))
+            * (1 - (-0.05 / 1.05))
             * 1.20
             * 1.50,
             result.damage,
@@ -133,13 +139,13 @@ class DamageCalculationServiceTests(unittest.TestCase):
         )
 
         self.assertAlmostEqual(200.0 / 314.0, result.defense_multiplier)
-        self.assertAlmostEqual(1 - (-0.05 / 1.10), result.resistance_multiplier)
+        self.assertAlmostEqual(1 - (-0.05 / 1.05), result.resistance_multiplier)
         self.assertAlmostEqual(
             3_603
             * (1 + 100 / 300 + 0.10 + 0.05)
             * (25 / 3)
             * (200.0 / 314.0)
-            * (1 - (-0.05 / 1.10)),
+            * (1 - (-0.05 / 1.05)),
             result.damage,
         )
 

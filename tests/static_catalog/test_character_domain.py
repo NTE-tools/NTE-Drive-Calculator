@@ -221,8 +221,10 @@ class StaticCatalogCharacterDomainTests(unittest.TestCase):
             for item in characters
         )
 
-        self.assertEqual(27, len(details))
-        self.assertEqual(27, sum(
+        self.assertEqual(28, len(details))
+        self.assertIn(1078, {item.character_id for item in characters})
+        self.assertNotIn(1044, {item.character_id for item in characters})
+        self.assertEqual(28, sum(
             detail is not None and detail.equipment_plan is not None
             for detail in details
         ))
@@ -236,19 +238,19 @@ class StaticCatalogCharacterDomainTests(unittest.TestCase):
             ) == 20
             for detail in details
         ))
-        self.assertEqual(27, sum(
+        self.assertEqual(28, sum(
             detail is not None and detail.shape_bonus is not None
             for detail in details
         ))
-        self.assertEqual(27, sum(
+        self.assertEqual(28, sum(
             detail is not None and detail.recommended_weights is not None
             for detail in details
         ))
-        self.assertEqual(27, sum(
+        self.assertEqual(28, sum(
             detail is not None and detail.cultivation is not None
             for detail in details
         ))
-        self.assertEqual(26, sum(
+        self.assertEqual(27, sum(
             detail is not None and detail.graduation is not None
             for detail in details
         ))
@@ -257,9 +259,20 @@ class StaticCatalogCharacterDomainTests(unittest.TestCase):
             for detail in details if detail is not None
             for skill in detail.skills
         )
-        self.assertEqual(108, len(skills))
-        self.assertEqual(722, sum(len(skill.damage_items) for skill in skills))
-        self.assertEqual(782, sum(len(skill.level_hints) for skill in skills))
+        self.assertEqual(112, len(skills))
+        self.assertEqual(757, sum(len(skill.damage_items) for skill in skills))
+        self.assertEqual(806, sum(len(skill.level_hints) for skill in skills))
+
+    def test_live_actor_bindings_survive_package_case_changes(self):
+        for character_id, count, required in (
+            (1019, 8, "GA_Mint019_Skill"),
+            (1039, 11, "Buff_Fadia_NoDieShareDamage"),
+        ):
+            with self.subTest(character_id=character_id):
+                links = self.service.list_combat_links(character_id, limit=500, offset=0)
+                abilities = {link.ability_id for link in links.items if link.ability_id}
+                self.assertIn(required, abilities)
+                self.assertEqual(count, len(abilities))
 
     def test_growth_and_combat_relationships_are_independently_paginated(self) -> None:
         first_growth = self.service.list_growth(1036, limit=10, offset=0)

@@ -14,11 +14,24 @@ def digest(value: Any) -> str:
 
 
 def semantic_digest(evidence: dict) -> str:
-    # Buff的source_file_id是一次构建的局部外键，排序增项即可漂移；资产路径、全部字段和来源行哈希仍逐字核对。
+    # source_file_id 与 source_row_id 是一次构建的局部自增外键，新版本增行即可漂移；
+    # 资产路径、全部业务字段和来源行 row_key/content_sha256 仍逐字核对。
     from copy import deepcopy
     normalized = deepcopy(evidence)
+    normalized["effect"].pop("source_row_id", None)
+    normalized["definition"].pop("source_row_id", None)
+    for row in normalized["pack"]:
+        row.pop("source_row_id", None)
     for row in normalized["buffs"]:
         row.pop("source_file_id", None)
+    for curve in normalized["curves"].values():
+        for row in curve["definition"]:
+            row.pop("source_row_id", None)
+    normalized["source_rows"] = sorted(
+        ({"row_key": row["row_key"], "content_sha256": row["content_sha256"]}
+         for row in normalized["source_rows"]),
+        key=lambda row: (row["row_key"], row["content_sha256"]),
+    )
     return digest(normalized)
 
 

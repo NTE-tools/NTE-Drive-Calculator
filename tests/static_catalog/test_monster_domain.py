@@ -95,11 +95,11 @@ class StaticCatalogMonsterDomainTests(unittest.TestCase):
 
     def test_release_schema_coverage_is_exposed_without_mutating_static_data(self):
         self.assertEqual(36, self._page("official_illustrated").total)
-        self.assertEqual(10170, self._page("template_profile").total)
+        self.assertEqual(10285, self._page("template_profile").total)
         self.assertEqual(7, self._page("world_boss").total)
         # 关卡 7 为双目标，每个目标各 4 个难度：8 关共 36 个可选组合。
         self.assertEqual(36, self._page("feast").total)
-        self.assertEqual(246, self._page("clone").total)
+        self.assertEqual(261, self._page("clone").total)
         self.assertEqual(78, self._page("high_risk").total)
 
         with StaticCatalogMonsterQueries(STATIC_DATABASE) as queries:
@@ -123,17 +123,23 @@ class StaticCatalogMonsterDomainTests(unittest.TestCase):
             play_mode="outer_realm", page_size=200,
         ))
         entries = list(page.items)
-        if page.has_more:
-            entries.extend(self.service.list_entries(CatalogFilter(
-                play_mode="outer_realm", page_size=200, offset=200,
-            )).items)
-        self.assertEqual(380, page.total)
+        total = page.total
+        while page.has_more:
+            self.assertTrue(page.items, "有后续页时必须返回数据")
+            page = self.service.list_entries(CatalogFilter(
+                play_mode="outer_realm", page_size=200, offset=len(entries),
+            ))
+            entries.extend(page.items)
+        self.assertEqual(total, len(entries))
+        self.assertEqual(total, len({entry.key for entry in entries}))
+
+        # 仅编号期数：首期 10 层，其余各 12 层，每层上下半场。
+        expected = {f"Abyss_{n}": 20 if n == 1 else 24 for n in range(1, 20)}
+        self.assertNotIn("Abyss_Test", {entry.primary_id for entry in entries})
+        self.assertEqual(expected, dict(Counter(entry.primary_id for entry in entries)))
+        self.assertEqual(sum(expected.values()), total)
         self.assertEqual(
-            {f"Abyss_{ordinal}" for ordinal in range(1, 17)},
-            {entry.primary_id for entry in entries},
-        )
-        self.assertEqual(
-            {"Abyss_1", "Abyss_4", "Abyss_7", "Abyss_13", "Abyss_16"},
+            {"Abyss_1", "Abyss_4", "Abyss_7", "Abyss_13", "Abyss_16", "Abyss_19"},
             {
                 entry.primary_id for entry in entries
                 if entry.release_state == "unscheduled"
@@ -419,7 +425,7 @@ class StaticCatalogMonsterDomainTests(unittest.TestCase):
 
     def test_every_clone_difficulty_has_an_honest_drop_projection_status(self):
         self.assertEqual(
-            {"complete": 129, "partial": 36, "unavailable": 81},
+            {"complete": 178, "unavailable": 83},
             self.service.clone_drop_status_counts(),
         )
         entries = []

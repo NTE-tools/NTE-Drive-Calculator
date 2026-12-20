@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import display_cell, joined
+from src.features.battle_report.display_text import actor
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from collections.abc import Sequence
 
@@ -141,9 +143,9 @@ class BattleRoleDamagePieWidget(QWidget):
     def set_roles(self, roles: tuple[BattleRangeRoleSummary, ...]) -> None:
         self._roles = tuple(sorted(roles, key=lambda row: row.damage, reverse=True))
         self.setToolTip(
-            "\n".join(
-                f"{row.character_name}：{_number(row.damage)}（{row.share_percent:.2f}%）"
-                for row in self._roles
+            joined("\n", (
+                joined("", (actor(self.text_catalog, row), f"：{_number(row.damage)}（{row.share_percent:.2f}%）"))
+                for row in self._roles)
             )
         )
         self.update()
@@ -241,7 +243,7 @@ class BattleRoleDamagePieWidget(QWidget):
             painter.drawText(
                 QRectF(legend_left + 16, y, legend_width - 16, 20),
                 Qt.AlignLeft | Qt.AlignVCenter,
-                role.character_name,
+                actor(self.text_catalog, role),
             )
             painter.setPen(QColor(theme_color("#8b949e")))
             painter.drawText(
@@ -291,8 +293,8 @@ def render_counterfactual_roles(
             if role.gain_percent is not None
             else role.known_gain_percent
         )
-        table.setItem(row_index, 0, QTableWidgetItem(role.character_name))
-        table.setItem(row_index, 1, QTableWidgetItem(damage_label))
+        display_cell(table, row_index, 0, actor(text_catalog, role))
+        display_cell(table, row_index, 1, damage_label)
         table.setCellWidget(
             row_index,
             2,

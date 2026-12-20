@@ -9,6 +9,8 @@ def exchange_quick_wheel(session, payload, context_key):
     with session._lock:
         if context_key != session._current_context() or session._close_requested.is_set():
             raise LookupError('账号或原生会话已改变')
+        if payload['enabled'] and session._plugins_paused:
+            raise QuickWheelConnectionChanged('等待检测 DPS 状态')
         client = session._connect() if payload['enabled'] else session._client
         if client is None or not client.is_running:
             if payload['enabled']:

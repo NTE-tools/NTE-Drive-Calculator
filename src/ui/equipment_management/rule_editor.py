@@ -36,7 +36,7 @@ from src.domain.inventory.post_actions import DEFAULT_PRESERVE_RULE
 from src.domain.equipment.properties.stat_catalog import StatCatalog
 from src.app.theme import themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
-from src.ui.equipment_management.scope_dialogs import TypeRangeDialog, type_range_summary
+from src.ui.equipment_management.scope_dialogs import TypeRangeDialog, type_range_label, type_range_summary
 from src.ui.common.widgets import NoWheelComboBox
 
 
@@ -453,7 +453,7 @@ class PreserveRuleEditor(QDialog):
         self.quality_combo = _combo(QUALITY_SCOPE_OPTIONS, self.rule.get("quality_scope", "gold_purple"), 150,
                catalog=resolve_text_catalog(getattr(self, 'text_catalog', None)))
         add_plain_form_row(advanced, resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.equipment_management.build_ui.advanced'), self.quality_combo)
-        self.range_summary = plain_label()
+        self.range_summary = type_range_label()
         range_row = QWidget()
         range_layout = QHBoxLayout(range_row)
         range_layout.setContentsMargins(0, 0, 0, 0)
@@ -539,7 +539,6 @@ class PreserveRuleEditor(QDialog):
 
     def _refresh_range_summary(self) -> None:
         shapes, sets = self._range_defaults()
-        self.range_summary.setWordWrap(False)
         self.range_summary.setText(
             type_range_summary(
                 self._item_type,
@@ -547,6 +546,7 @@ class PreserveRuleEditor(QDialog):
                 len(self.shape_options),
                 len(sets),
                 len(self.set_options),
+                text_catalog=self.text_catalog,
             )
         )
 

@@ -23,6 +23,8 @@ def load_official_role_index(
     asset_root: str | Path | None = None,
     stage_duration_ms: dict[str, float] | None = None,
     static_database_path: str | Path | None = None,
+    static_read_unit: StaticCatalogReadUnit | None = None,
+    user_read_unit: UserDataDao | None = None,
 ) -> list[dict[str, Any]]:
     """List official playable roles, ordered by account pointers when present."""
 
@@ -37,7 +39,8 @@ def load_official_role_index(
 
     catalog = GameUiAssetCatalog(_asset_root(asset_root))
     mark("asset_manifest")
-    with static_catalog_read_unit(static_database_path) as read_unit, UserDataDao(user_database_path) as user_dao:
+    user_context = nullcontext(user_read_unit) if user_read_unit is not None else UserDataDao(user_database_path)
+    with static_catalog_read_unit(static_database_path, read_unit=static_read_unit) as read_unit, user_context as user_dao:
         static_dao = read_unit.dao
         mark("database_open")
         profiles = {row["character_id"]: row for row in user_dao.list_character_profiles()}

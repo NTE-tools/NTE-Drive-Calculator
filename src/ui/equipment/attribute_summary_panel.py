@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import field_caption, joined, role_title
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -309,7 +311,7 @@ class AttributeSummaryPanel(QFrame):
             if self._color_for_weight is not None and row.weight > 0
             else theme_color("#8b949e")
         )
-        label = plain_label(row.label)
+        label = plain_label(gear_text(self.text_catalog, row.label))
         label.setStyleSheet(
             f"font-size:10px;font-weight:700;color:{color};"
             "border:none;background:transparent"
@@ -473,7 +475,8 @@ class AttributeSummaryPanel(QFrame):
             return
         label = self._mode_labels.get(self._mode, self._mode)
         dialog = QDialog(self)
-        dialog.setWindowTitle(f"{self._role_name} {label}")
+        dialog.setWindowTitle(joined(" ", (role_title(self.text_catalog, self._role_name),
+                                           field_caption(self.text_catalog, label))))
         dialog.setMinimumSize(680 if comparison is not None else 360, 420)
         dialog.setStyleSheet(current_style_sheet())
         layout = QVBoxLayout(dialog)

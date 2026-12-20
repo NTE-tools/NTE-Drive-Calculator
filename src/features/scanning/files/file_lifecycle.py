@@ -9,6 +9,7 @@ to review and rollback independently from UI changes.
 
 from __future__ import annotations
 
+import re
 import shutil
 import stat
 from contextlib import nullcontext
@@ -25,6 +26,7 @@ from src.utils.image_io import imread_unicode
 from src.integrations.vision.capture_files import CaptureFileError, capture_output_lease
 from src.features.scanning.files.naming import (
     FAILED_SCREENSHOT_DIRNAME,
+    FULL_SCAN_TEMP_DIRNAME,
     IMAGE_EXTS,
     PROBE_PREFIX,
     full_scan_filename,
@@ -32,6 +34,10 @@ from src.features.scanning.files.naming import (
     is_incremental_filename,
     raw_drive_index_from_name,
 )
+
+_CAPTURE_META_DIR_RE = re.compile(r"\.(?:capture|previous)-[a-f0-9]{32}")
+_CAPTURE_META_FILES = frozenset({".nte-capture.json", ".nte-publication.json", ".nte-publication.tmp"})
+_MANAGED_SCREENSHOT_SUBDIRS = frozenset({"archive", FAILED_SCREENSHOT_DIRNAME, FULL_SCAN_TEMP_DIRNAME, "record"})
 
 
 @dataclass
@@ -61,6 +67,8 @@ class ScreenshotCleanupPlan:
     file_versions: tuple[tuple[Path, tuple[int, int, int, int]], ...]
     directory_versions: tuple[tuple[Path, tuple[int, int]], ...]
     preserved_files: tuple[Path, ...] = ()
+    aux_file_versions: tuple[tuple[Path, tuple[int, int, int, int]], ...] = ()
+    prune_directories: tuple[Path, ...] = ()
     scan_delete_count: int = 0
     temp_delete_count: int = 0
     baseline_missing: bool = False
@@ -75,7 +83,7 @@ class ScreenshotCleanupPlan:
 
     def confirmation_text(self) -> str:
         prompt = (
-            localized_text(getattr(self, 'text_catalog', None), 'auto.features.scanning.files.file_lifecycle.confirmation_text.f18215e85', '由于增量逻辑设定，需要保留一张 raw_drive_0001.png，请勿删除。\n\n将删除 {scan_delete_count} 个其它扫描截图、{temp_delete_count} 个临时鉴定粘贴截图，不可恢复。\n未完成扫描暂存、发布恢复目录及其它子目录保持不变。', scan_delete_count=f'{self.scan_delete_count}', temp_delete_count=f'{self.temp_delete_count}')
+            localized_text(getattr(self, 'text_catalog', None), 'auto.features.scanning.files.file_lifecycle.confirmation_text.f18215e85', '由于增量逻辑设定，需要保留一张 raw_drive_0001.png，请勿删除。\n\n将删除 {scan_delete_count} 个其它截图（含子目录截图）、{temp_delete_count} 个临时鉴定粘贴截图，不可恢复。\n正在进行中的扫描/发布恢复与装配目录保持不变。', scan_delete_count=f'{self.scan_delete_count}', temp_delete_count=f'{self.temp_delete_count}')
         )
         if self.baseline_missing:
             prompt += "\n\n注意：丢失用于对比的截图，请重新全量扫描，或不要使用全自动增量扫描。"
@@ -169,26 +177,105 @@ def managed_screenshot_usage(screenshot_dir: Path, account_root: Path) -> Screen
     return ScreenshotUsage(files=files, count=len(files), size_mb=size_mb)
 
 
-def build_screenshot_cleanup_plan(screenshot_dir: Path, account_root: Path) -> ScreenshotCleanupPlan:
-    """只选根截图、直接失败隔离成员和账号临时图片，不递归清理恢复资产。"""
+def _is_protected_directory(path: Path, protected: set[Path]) -> bool:
+    return path in protected or any(parent in protected for parent in path.parents)
+
+
+def _is_capture_meta_directory(directory: Path, screenshot_dir: Path) -> bool:
+    return directory.parent == screenshot_dir and bool(_CAPTURE_META_DIR_RE.fullmatch(directory.name))
+
+
+def _is_prunable_managed_directory(directory: Path, screenshot_dir: Path) -> bool:
+    if directory == screenshot_dir:
+        return False
+    if _is_capture_meta_directory(directory, screenshot_dir):
+        return True
+    try:
+        top = directory.relative_to(screenshot_dir).parts[0]
+    except ValueError:
+        return False
+    return top in _MANAGED_SCREENSHOT_SUBDIRS
+
+
+def build_screenshot_cleanup_plan(
+    screenshot_dir: Path,
+    account_root: Path,
+    *,
+    protected_dirs: Iterable[Path] = (),
+) -> ScreenshotCleanupPlan:
+    """冻结截图目录全部非保护子目录中的图片、过期暂存元数据与账号临时图片，只保留根目录 0001。"""
 
     screenshot_dir, account_root = Path(screenshot_dir).absolute(), Path(account_root).absolute()
-    directories = []
-    scan_files, temp_files = [], []
-    for directory in dict.fromkeys((screenshot_dir, screenshot_dir / FAILED_SCREENSHOT_DIRNAME, account_root)):
-        try:
-            identity = _cleanup_directory_identity(directory)
-        except (FileNotFoundError, ValueError):
-            continue  # 缺失或非普通目录不形成可删除范围，也不创建新目录。
-        directories.append((directory, identity))
-        candidates = (_iter_account_temp_images(directory) if directory == account_root
-                      else iter_root_image_files(directory))
-        for path in sorted(candidates):
+    protected = {Path(path).absolute() for path in (protected_dirs or ())}
+    directories: dict[Path, tuple[int, int]] = {}
+    scan_files: list[tuple[Path, tuple[int, int, int, int]]] = []
+    temp_files: list[tuple[Path, tuple[int, int, int, int]]] = []
+    aux_files: list[tuple[Path, tuple[int, int, int, int]]] = []
+    prunable_dirs: list[Path] = []
+
+    try:
+        root_identity = _cleanup_directory_identity(screenshot_dir)
+    except (FileNotFoundError, ValueError):
+        root_identity = None
+
+    if root_identity is not None:
+        directories[screenshot_dir] = root_identity
+        queue = [screenshot_dir]
+        while queue:
+            current = queue.pop(0)
+            is_capture_meta = _is_capture_meta_directory(current, screenshot_dir)
+            try:
+                entries = sorted(current.iterdir())
+            except OSError:
+                continue
+            for entry in entries:
+                try:
+                    info = entry.lstat()
+                except OSError:
+                    continue
+                if (stat.S_ISLNK(info.st_mode)
+                        or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    if _is_protected_directory(entry, protected):
+                        continue
+                    try:
+                        sub_identity = _cleanup_directory_identity(entry)
+                    except (FileNotFoundError, ValueError):
+                        continue
+                    directories[entry] = sub_identity
+                    if _is_prunable_managed_directory(entry, screenshot_dir):
+                        prunable_dirs.append(entry)
+                    queue.append(entry)
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                if entry.suffix.lower() in IMAGE_EXTS:
+                    try:
+                        version = _cleanup_file_version(entry)
+                    except (FileNotFoundError, ValueError):
+                        continue
+                    scan_files.append((entry, version))
+                elif is_capture_meta and entry.name in _CAPTURE_META_FILES:
+                    try:
+                        version = _cleanup_file_version(entry)
+                    except (FileNotFoundError, ValueError):
+                        continue
+                    aux_files.append((entry, version))
+
+    try:
+        account_identity = _cleanup_directory_identity(account_root)
+    except (FileNotFoundError, ValueError):
+        account_identity = None
+    if account_identity is not None:
+        directories.setdefault(account_root, account_identity)
+        for path in sorted(_iter_account_temp_images(account_root)):
             try:
                 version = _cleanup_file_version(path)
             except (FileNotFoundError, ValueError):
                 continue
-            (temp_files if directory == account_root else scan_files).append((path, version))
+            temp_files.append((path, version))
+
     baseline = screenshot_dir / "raw_drive_0001.png"
     delete_scan_files = []
     preserved_files = []
@@ -197,11 +284,14 @@ def build_screenshot_cleanup_plan(screenshot_dir: Path, account_root: Path) -> S
             preserved_files.append(path)
         else:
             delete_scan_files.append((path, version))
+    prunable_dirs.sort(key=lambda path: (-len(path.parts), str(path)))
     return ScreenshotCleanupPlan(
         screenshot_dir=screenshot_dir,
         file_versions=tuple(delete_scan_files + temp_files),
-        directory_versions=tuple(directories),
+        directory_versions=tuple(directories.items()),
         preserved_files=tuple(preserved_files),
+        aux_file_versions=tuple(aux_files),
+        prune_directories=tuple(prunable_dirs),
         scan_delete_count=len(delete_scan_files),
         temp_delete_count=len(temp_files),
         baseline_missing=bool(scan_files) and not preserved_files,
@@ -249,12 +339,15 @@ def execute_screenshot_cleanup(plan: ScreenshotCleanupPlan) -> ScreenshotCleanup
         return True
 
     has_screenshots = plan.screenshot_dir in dict(plan.directory_versions)
+    directory_map = dict(plan.directory_versions)
     try:
         check_directories()  # 旧目录已替换时，不在新目录创建租约文件。
         # 仅剪贴板临时图片且尚无截图目录时，不为清理创建截图目录或锁文件。
         with capture_output_lease(plan.screenshot_dir) if has_screenshots else nullcontext():
             check_directories()
             for path, version in plan.file_versions:
+                unchanged(path, version)
+            for path, version in plan.aux_file_versions:
                 unchanged(path, version)
             for path, version in plan.file_versions:
                 check_directories()
@@ -268,6 +361,23 @@ def execute_screenshot_cleanup(plan: ScreenshotCleanupPlan) -> ScreenshotCleanup
                         result.failed_files.append(path)
                         logger.warning(f"删除截图文件失败: {path} ({exc})")
                 pending.pop(path)
+            if not result.failed_files:
+                for path, version in plan.aux_file_versions:
+                    check_directories()
+                    if unchanged(path, version):
+                        try:
+                            path.unlink()
+                        except (FileNotFoundError, OSError):
+                            pass
+                for directory in plan.prune_directories:
+                    expected = directory_map.get(directory)
+                    if expected is None:
+                        continue
+                    try:
+                        if _cleanup_directory_identity(directory) == expected:
+                            directory.rmdir()  # 仅移除变空的托管子目录，不删非托管残留文件。
+                    except (FileNotFoundError, OSError, ValueError):
+                        pass
     except (OSError, ValueError, CaptureFileError) as exc:
         result.failed_files.extend(pending)
         logger.warning(f"截图清理已停止，未完成成员保留: {exc}")

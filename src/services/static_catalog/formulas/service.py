@@ -276,7 +276,7 @@ def _formula_entries(
             key="resistance",
             section="目标减伤",
             title="抗性区",
-            expression="X = BaseRes-Reduction-Pen; X≥0: 1-X; X<0: 1-X/1.10",
+            expression="X = BaseRes-Reduction-Pen; X≥0: 1-X; X<0: 1-X/(1-X)",
             boundary="project_rule",
             variables=(
                 FormulaVariable("BaseRes", "冻结目标画像中该伤害属性的战前最终抗性"),
@@ -694,7 +694,7 @@ def _support_entries(
             consumer_entries=("StaticCatalogFormulaService",),
             gap_codes=(),
             covered_dataset=dataset,
-            covered_entities=("纯治疗输出"),
+            covered_entities=("纯治疗输出",),
             limitations=("not_applicable 只针对伤害反事实；不是治疗模拟已完整。",),
         ),
         CounterfactualSupportEntry(

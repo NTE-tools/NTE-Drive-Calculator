@@ -15,6 +15,7 @@ def build_quick_wheel(window):
 
     controller = QuickWheelController(
         session=window.native_game_session,
+        pause_reason=lambda: window.plugin_service.pause_reason,
         context_key=lambda: (window.app_context.account.active_account_id, window.app_context.generation),
         policy=window.work_mode_service,
         battle_state=window.battle_report_controller.quick_capture_state,

@@ -227,6 +227,15 @@ def optimize_frozen_axis(client, request, scorer, baseline_plans, frozen, *, che
         verify_axis_source(client, frozen.dependencies, frozen.semantics_path, lambda _: True, frozen.source, checkpoint=checkpoint)
         optimization = response["optimization"]
         groups = optimization["groups"]
+        # 原生应答已按战报身份校验，派生保存依赖须回到模板，不能改写原始响应。
+        local = {raw: cid for item in (frozen, *frozen.additional_axes)
+                 for cid, raw in item.selection.report_id_pairs}
+        if local:
+            groups = deepcopy(groups)
+            for group in groups:
+                for member in group["members"]:
+                    cid = member["character_id"]
+                    member["character_id"] = local.get(cid, cid)
         eligible = {member["role"] for group in groups if group["termination"] != "not_ready"
                     and not postprocess_first_scan_cut(group, improvements=optimization["improvements"])
                     for member in group["members"]}

@@ -19,7 +19,8 @@ from tempfile import NamedTemporaryFile
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from src.domain.localization.catalog import localized_text
+from src.integrations.preferences.game_text import game_source, gear_caption
+from src.domain.localization.catalog import TextCatalog, localized_text
 from src.domain.sharing.loadout_share import LoadoutSharePanel, ShareEquipment
 from src.integrations.runtime.bundled_resources import bundled_root
 from src.integrations.sharing.loadout_share_assets import share_asset, share_template
@@ -50,22 +51,52 @@ def _font(size: int) -> ImageFont.FreeTypeFont:
 _TRANSLATE: ContextVar[Callable[[str], str]] = ContextVar("share_text_translate", default=lambda text: text)
 
 
+_SHARE_CATALOG: ContextVar[TextCatalog | None] = ContextVar("share_catalog", default=None)
+
+
 @contextmanager
-def share_text_translation(translate: Callable[[str], str] | None):
+def share_text_translation(translate: Callable[[str], str] | None, *, catalog: TextCatalog | None = None):
+    catalog_token = _SHARE_CATALOG.set(catalog)
     token = _TRANSLATE.set(translate or (lambda text: text))
     try:
         yield
     finally:
         _TRANSLATE.reset(token)
+        _SHARE_CATALOG.reset(catalog_token)
+
+
+def _caption(text: str) -> str:
+    # 仅翻译固定界面说明，绝不按内容替换角色名、槽位名和游戏属性。
+    return _TRANSLATE.get()(text)
+
+
+def _game_label(raw: str, table: str = "equipment_attribute") -> str:
+    # 仅对绘图参数进行同表唯一匹配；等级、槽位和原始面板不参与投影。
+    locale = game_source(_SHARE_CATALOG.get())
+    return gear_caption(locale, table, raw)
+
+
+def _stage_text(stage) -> str:
+    return localized_text(_SHARE_CATALOG.get(), 'auto.integrations.sharing.loadout_share_image.score_weapon.f897d475d',
+                          '{stage}阶', stage=str(stage) if stage is not None else "—")
+
+
+@lru_cache(maxsize=48)
+def _hangul_font(size):
+    # 面板自带字体没有韩文字形；度量和绘制须使用同一个字体。
+    try:
+        return ImageFont.truetype("malgunbd.ttf", size)
+    except OSError:
+        return _font(size)
 
 
 def _text(draw, xy, text: str, size: int, fill=WHITE, *, width=None, anchor="lm", shrink=False) -> None:
-    text = _TRANSLATE.get()(text)
-    font = _font(size)
+    font_at = _hangul_font if any("\uac00" <= ch <= "\ud7a3" for ch in text) else _font
+    font = font_at(size)
     if shrink and width is not None:
         while size > 16 and draw.textlength(text, font=font) > width:
             size -= 1
-            font = _font(size)
+            font = font_at(size)
     if width is not None and draw.textlength(text, font=font) > width:
         while text and draw.textlength(text + "…", font=font) > width:
             text = text[:-1]
@@ -168,7 +199,7 @@ def _header_contacts(strip: Image.Image) -> None:
     strip.alpha_composite(overlay)
     draw = ImageDraw.Draw(strip)
     for index, text in enumerate(HEADER_CONTACT_LINES):
-        _text(draw, (540, 57 + index * 46), text, 18, MUTED, width=292)
+        _text(draw, (540, 57 + index * 46), _caption(text), 18, MUTED, width=292)
 
 
 def _title(canvas, panel: LoadoutSharePanel) -> None:
@@ -177,8 +208,8 @@ def _title(canvas, panel: LoadoutSharePanel) -> None:
     strip = _header_strip(canvas)
     draw = ImageDraw.Draw(strip)
     _text(draw, (32, 49), "NDC", 52, "#75e4e5")
-    _text(draw, (164, 49), "异环驱动计算器", 40, width=284)
-    _text(draw, (34, 113), panel.loadout_kind + " · " + panel.slot_name, 28, "#d7ccdf", width=416)
+    _text(draw, (164, 49), _caption("异环驱动计算器"), 40, width=284)
+    _text(draw, (34, 113), _caption(panel.loadout_kind) + " · " + panel.slot_name, 28, "#d7ccdf", width=416)
     _header_contacts(strip)
     title.alpha_composite(strip, (198, 26))
     icon = _image(bundled_root() / "assets" / "app_icon.png")
@@ -206,7 +237,7 @@ def _hero(canvas, panel: LoadoutSharePanel, skill_y: int) -> None:
         art = ImageOps.contain(art, (700, art_height), Image.Resampling.LANCZOS)
         canvas.alpha_composite(art, (-32 + (700 - art.width) // 2, BODY_TOP - 48))
     else:
-        _text(ImageDraw.Draw(canvas), (286, 610), "角色立绘暂缺", 32, MUTED, anchor="mm")
+        _text(ImageDraw.Draw(canvas), (286, 610), _caption("角色立绘暂缺"), 32, MUTED, anchor="mm")
     x, y = 620, BODY_TOP + 8
     _paste(canvas, "base_info_bg", (x, y))
     _paste(canvas, "char_ring", (x + 8, y + 7), (44, 44))
@@ -216,7 +247,7 @@ def _hero(canvas, panel: LoadoutSharePanel, skill_y: int) -> None:
     _text(draw, (x + 176, y + 29), panel.role_name, 44, width=252)
     y = BODY_TOP + 75
     _paste(canvas, "banner", (x, y), (300, 81))
-    _text(draw, (x + 105, y + 41), "角色属性", 34, "#191919")
+    _text(draw, (x + 105, y + 41), _caption("角色属性"), 34, "#191919")
     _paste(canvas, "heart", (x + 305, y + 15), (60, 52))
     _text(draw, (x + 335, y + 41), str(panel.likeability_level) if panel.likeability_level is not None else "—", 26, anchor="mm")
     _paste(canvas, "jue", (x + 374, y + 17), (63, 48))
@@ -227,17 +258,19 @@ def _hero(canvas, panel: LoadoutSharePanel, skill_y: int) -> None:
         _icon(canvas, stat.icon, (630, y + 10, 40, 40))
         color = HIGHLIGHT if stat.highlighted else WHITE
         value_width = draw.textlength(stat.value, font=_font(34))
-        _text(draw, (686, y + 31), stat.label, 28, color, width=max(75, 330 - value_width - 12), shrink=True)
+        _text(draw, (686, y + 31), _game_label(stat.label), 28, color, width=max(75, 330 - value_width - 12), shrink=True)
         _text(draw, (1034, y + 31), stat.value, 34, color, anchor="rm")
     if not panel.attributes:
         _paste(canvas, "attr_bar", (620, BODY_TOP + 160))
-        _text(draw, (644, BODY_TOP + 190), "最终面板资料未齐备", 27, MUTED)
+        _text(draw, (644, BODY_TOP + 190), _caption("最终面板资料未齐备"), 27, MUTED)
     for index, skill in enumerate(panel.skills):
         x, y = 58 + index % SKILLS_PER_ROW * 130, skill_y + index // SKILLS_PER_ROW * 148
         _paste(canvas, "skill_bg", (x, y))
         _icon(canvas, skill.icon, (x + 18, y + 18, 64, 64))
         _paste(canvas, "skill_fg", (x, y))
-        _text(draw, (x + 50, y + 89), skill.label[:4], 18, anchor="mm")
+        caption = _game_label(skill.label, "gameplay_ability_catalog")
+        _text(draw, (x + 50, y + 89), skill.label[:4] if caption == skill.label else caption,
+              18, width=96, anchor="mm")
         _text(draw, (x + 50, y + 115), skill.value.split(" · ", 1)[0], 20, width=90, anchor="mm")
 
 
@@ -262,17 +295,19 @@ def _score_weapon(canvas, panel: LoadoutSharePanel, y: int) -> None:
     _grade(canvas, panel.grade, (151, y + 58), 92)
     draw = ImageDraw.Draw(canvas)
     _text(draw, (198, y + 218), f"{panel.score:.1f}", 42, anchor="mm")
-    _text(draw, (28, y - 14), "评分来源：「异环工坊」 · " + panel.score_source, 20, MUTED)
+    _text(draw, (28, y - 14), localized_text(
+        _SHARE_CATALOG.get(), "share.score.source", "评分来源：「异环工坊」 · {source}",
+        source=_caption(panel.score_source)), 20, MUTED)
     x = 406
     weapon_h = max(272, 125 + len(panel.fork_stats) * 66)
     _paste(canvas, "weapon_bg", (x, y), (676, weapon_h))
     _icon(canvas, panel.fork_icon, (x + 20, y + 12, 205, 205))
     _paste(canvas, "weapon_fg", (x, y), (676, weapon_h))
-    _text(draw, (x + 318, y + 41), panel.fork_name, 36, width=244, shrink=True)
+    _text(draw, (x + 318, y + 41), _game_label(panel.fork_name, "fork_item"), 36, width=244, shrink=True)
     stage = panel.fork_refinement
-    stage_text = localized_text(None, 'auto.integrations.sharing.loadout_share_image.score_weapon.f897d475d', '{stage}阶', stage=f'{stage}') if stage is not None else "—阶"
+    stage_text = _stage_text(stage)
     draw.rounded_rectangle((x + 568, y + 23, x + 657, y + 69), radius=23, fill="#e72e3a")
-    _text(draw, (x + 612, y + 46), stage_text, 26, anchor="mm")
+    _text(draw, (x + 612, y + 46), stage_text, 26, anchor="mm", width=84, shrink=True)
     for index in range(5):
         _paste(canvas, "drive_star" if stage is not None and index < stage else "drive_star_none",
                (x + 257 + index * 38, y + 74), (34, 34))
@@ -284,7 +319,7 @@ def _score_weapon(canvas, panel: LoadoutSharePanel, y: int) -> None:
         _icon(canvas, stat.icon, (px + 8, py + 7, 48, 48))
         value = stat.value if stat.value.startswith(("+", "-", "—")) else "+" + stat.value
         value_width = draw.textlength(value, font=_font(26))
-        _text(draw, (px + 78, py + 31), stat.label, 26, width=max(70, 250 - value_width - 8))
+        _text(draw, (px + 78, py + 31), _game_label(stat.label), 26, width=max(70, 250 - value_width - 8))
         _text(draw, (px + 334, py + 31), value, 26, anchor="rm")
     if not panel.fork_stats:
         _text(draw, (x + 263, y + 162), panel.fork_description, 23, MUTED, width=392)
@@ -314,9 +349,9 @@ def _equipment(canvas, item: ShareEquipment, x: int, y: int, height: int) -> Non
     _paste(canvas, "ad_bg", (x, y), (360, height))
     _icon(canvas, item.icon, (x, y - 2, 128, 128))
     draw = ImageDraw.Draw(canvas)
-    _text(draw, (x + 116, y + 34), item.name, 26, width=220)
+    _text(draw, (x + 116, y + 34), _game_label(item.name, "equipment_suit" if item.kind in {"空幕", "卡带"} else "equipment_item"), 26, width=220, shrink=True)
     _grade(canvas, item.grade, (x + 110, y + 62), 48)
-    score_text = "—" if item.score is None else localized_text(None, 'auto.integrations.sharing.loadout_share_image.equipment.ffc81acc2', '{score}分', score=f'{item.score:.1f}')
+    score_text = "—" if item.score is None else localized_text(_SHARE_CATALOG.get(), 'auto.integrations.sharing.loadout_share_image.equipment.ffc81acc2', '{score}分', score=f'{item.score:.1f}')
     score_w = max(104, min(188, int(draw.textlength(score_text, font=_font(24))) + 34))
     draw.rounded_rectangle((x + 158, y + 70, x + 158 + score_w, y + 108), radius=19, fill="#ee4891")
     _text(draw, (x + 158 + score_w // 2, y + 89), score_text, 24, width=score_w - 16, anchor="mm")
@@ -325,14 +360,14 @@ def _equipment(canvas, item: ShareEquipment, x: int, y: int, height: int) -> Non
         if not stats:
             continue
         _paste(canvas, "ad_title_bg", (x + 34, cursor))
-        _text(draw, (x + 130, cursor + 18), title, 24, "#191919", anchor="mm")
+        _text(draw, (x + 130, cursor + 18), _caption(title), 24, "#191919", anchor="mm")
         cursor += 49
         for stat in stats:
             _paste(canvas, "ad_attr_bg", (x + 20, cursor))
             _icon(canvas, stat.icon, (x + 28, cursor + 6, 34, 34))
             color = (HIGHLIGHT_LOCKED if stat.locked else HIGHLIGHT) if stat.highlighted else WHITE
             value_width = draw.textlength(stat.value, font=_font(24))
-            _text(draw, (x + 72, cursor + 24), stat.label, 24, color, width=max(65, 246 - value_width - 12))
+            _text(draw, (x + 72, cursor + 24), _game_label(stat.label), 24, color, width=max(65, 246 - value_width - 12))
             _text(draw, (x + 326, cursor + 24), stat.value, 24, color, anchor="rm")
             if stat.locked:
                 overlay = Image.new("RGBA", (320, 46))
@@ -340,9 +375,9 @@ def _equipment(canvas, item: ShareEquipment, x: int, y: int, height: int) -> Non
                 canvas.alpha_composite(overlay, (x + 20, cursor))
             cursor += 49
     if item.virtual:
-        _text(draw, (x + 180, y + height - 22), "虚拟占位 · 0 分", 23, MUTED, anchor="mm")
+        _text(draw, (x + 180, y + height - 22), _caption("虚拟占位 · 0 分"), 23, MUTED, anchor="mm")
     elif not any(stats for _, stats in _equipment_sections(item)):
-        _text(draw, (x + 180, cursor + 26), "暂无已确认词条", 24, MUTED, anchor="mm")
+        _text(draw, (x + 180, cursor + 26), _caption("暂无已确认词条"), 24, MUTED, anchor="mm")
 
 
 def render_loadout_share_png(
@@ -350,7 +385,9 @@ def render_loadout_share_png(
     translate: Callable[[str], str] | None = None,
 ) -> bytes:
     """Composite original textures; keep confirmed rows without a damage area."""
-    with share_text_translation(translate):
+    if translate is None:
+        return _render_loadout_share_png(panel, cancelled=cancelled)
+    with share_text_translation(translate, catalog=_SHARE_CATALOG.get()):
         return _render_loadout_share_png(panel, cancelled=cancelled)
 
 
@@ -376,7 +413,7 @@ def _render_loadout_share_png(panel: LoadoutSharePanel, *, cancelled: Callable[[
             _equipment(canvas, item, 4 + column * 366, y, row_h)
         y += row_h + GAP
     draw = ImageDraw.Draw(canvas)
-    _text(draw, (WIDTH // 2, y + 10), "配装生成 NTE DRIVE CALC · 面板模板 Wuyi / NTEUID", 20, MUTED, anchor="mm")
+    _text(draw, (WIDTH // 2, y + 10), _caption("配装生成 NTE DRIVE CALC · 面板模板 Wuyi / NTEUID"), 20, MUTED, anchor="mm")
     if cancelled():
         raise CancelledError()
     output = BytesIO()

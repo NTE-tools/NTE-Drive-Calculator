@@ -171,6 +171,7 @@ def build_legacy_allocation_static_catalog(
     stat_catalog: StatCatalog | None = None,
     static_read_unit=None,
     user_read_unit=None,
+    selected_roles: frozenset[str] | None = None,
 ) -> LegacyAllocationStaticCatalog:
     """Build all old-solver inputs from the static and account SQLite databases."""
 
@@ -255,6 +256,9 @@ def build_legacy_allocation_static_catalog(
             for character in characters:
                 character_id = int(character["character_id"])
                 role_name = str(character.get("name_zh") or character_id)
+                # 仅求解入口提供本次角色集合；目录浏览等调用仍加载全部角色。
+                if selected_roles is not None and role_name not in selected_roles:
+                    continue
                 plan = static_dao.get_equipment_plan(character_id)
                 default_suit = static_dao.get_character_default_suit(character_id)
                 if plan is None or default_suit is None:
@@ -370,6 +374,8 @@ def build_legacy_allocation_static_catalog(
                 for custom in user_dao.list_custom_characters():
                     character_id = int(custom["character_id"])
                     role_name = str(custom.get("name_zh") or character_id)
+                    if selected_roles is not None and role_name not in selected_roles:
+                        continue
                     weights = user_dao.get_character_weight_preferences(character_id) or {}
                     shape_bonus = custom.get("shape_bonus") or {}
                     extra_shape_buffs = {

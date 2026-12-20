@@ -28,6 +28,7 @@ from tools.game_data.static_database_fork_progression_imports import (
     fork_exp_material_spec,
 )
 from tools.game_data.static_database_lottery_sources import lottery_character_ids
+from tools.game_data.static_release_supplement import supplement_annotations
 
 
 _COST_TOKEN_ALIASES = {
@@ -42,7 +43,7 @@ _LIMITED_LOTTERY_SOURCES = (
     "lottery_zhenhong",
     "lottery_yiluoyi",
     "lottery_canhong",
-    "lottery_lingke",
+    "lottery_lingke", "lottery_heiyu", "lottery_mingyin", "lottery_yeermu", "lottery_exe", "lottery_nixia",
 )
 
 _DAMAGE_RESISTANCE_TERMS = {
@@ -211,6 +212,8 @@ class ProgressionImportMixin(_ProgressionImportContext):
                         "INSERT INTO character_release_evidence_link VALUES (?,?,?,?)",
                         (character_id, field_name, ordinal, evidence_key),
                     )
+
+        supplement_annotations(self.connection, self.rows.get("character", {}), memberships)
 
     def _import_character_acquisition_memberships(self) -> set[tuple[int, str]]:
         official_rows = {
@@ -490,11 +493,9 @@ class ProgressionImportMixin(_ProgressionImportContext):
 
     def _import_progression_items(self, item_ids: set[str]) -> set[str]:
         catalogs = {
+            **{k: ("equipment", v) for k, v in self.rows.get("equipment", {}).items() if k in item_ids},
             **{item_id: ("item_catalog", row) for item_id, row in self.rows["item_catalog"].items()},
-            **{
-                item_id: ("capital_item_catalog", row)
-                for item_id, row in self.rows["capital_item_catalog"].items()
-            },
+            **{k: ("capital_item_catalog", v) for k, v in self.rows["capital_item_catalog"].items()},
         }
         missing_names: set[str] = set()
         for item_id in sorted(item_ids):
@@ -683,6 +684,8 @@ class ProgressionImportMixin(_ProgressionImportContext):
             ):
                 raise StaticDatabaseError(f"弧盘限定卡池主推关系无效：{pool_id}")
             featured_fork_id = str(up_list[0])
+            if featured_fork_id in getattr(self, "excluded_forks", {}):
+                continue
             if self.connection.execute(
                 "SELECT 1 FROM fork_item WHERE fork_id = ?", (featured_fork_id,)
             ).fetchone() is None:

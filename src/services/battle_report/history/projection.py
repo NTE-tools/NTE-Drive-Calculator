@@ -21,10 +21,10 @@ def character_analysis_scopes(
     for hit in (evidence or {}).get("hits") or ():
         character_id = hit.get("character_id")
         half = str(hit.get("abyss_half") or "").strip().casefold()
-        if character_id is None or half not in {"upper", "lower"}:
+        if character_id is None or half not in {"upper", "middle", "lower"}:
             continue
         scopes.setdefault(int(character_id), set()).add(
-            "first" if half == "upper" else "second"
+            {"upper": "first", "middle": "middle", "lower": "second"}[half]
         )
     # 同一角色跨半场时保留 None，避免伪造单一分析范围。
     return {
@@ -43,6 +43,8 @@ def analysis_scope_range(
     scope = str(detail_scope or "").casefold()
     if scope == "first":
         selected_half = "upper"
+    elif scope == "middle":
+        selected_half = "middle"
     elif scope == "second":
         selected_half = "lower"
     elif scope == "current":
@@ -51,6 +53,8 @@ def analysis_scope_range(
         ).casefold()
         if "ascending" in active or "first" in active or "upper" in active or "上" in active:
             selected_half = "upper"
+        elif "middle" in active or "中" in active:
+            selected_half = "middle"
         elif "descending" in active or "second" in active or "lower" in active or "下" in active:
             selected_half = "lower"
         else:
@@ -81,7 +85,7 @@ def analysis_scope_range(
 
 def stored_summary(record: dict) -> StoredBattleSummary:
     scope = str(record.get("restored_detail_scope") or "current")
-    if scope not in {"current", "first", "second"}:
+    if scope not in {"current", "first", "middle", "second"}:
         scope = "current"
     retention_kind = str(record["retention_kind"])
     if retention_kind not in {"auto", "manual"}:
@@ -90,7 +94,7 @@ def stored_summary(record: dict) -> StoredBattleSummary:
         battle_record_id=int(record["battle_record_id"]),
         retention_kind=cast(Literal["auto", "manual"], retention_kind),
         saved_at_utc=str(record["saved_at_utc"]),
-        detail_scope=cast(Literal["current", "first", "second"], scope),
+        detail_scope=cast(Literal["current", "first", "middle", "second"], scope),
         summary=parse_battle_summary(record["raw_summary_payload"]),
         nte_core_version=(
             str(record["nte_core_version"])
@@ -153,6 +157,7 @@ def history_entry(
         combat_context_kind=cast(Literal["abyss", "non_abyss"], context_kind),
         abyss_floor=None if floor is None else int(floor),
         has_first_half=bool(record["has_first_half"]),
+        has_middle_half=bool(record.get("has_middle_half")),
         has_second_half=bool(record["has_second_half"]),
         character_ids=tuple(int(item) for item in record["character_ids"]),
         total_damage=float(record["total_damage"]),

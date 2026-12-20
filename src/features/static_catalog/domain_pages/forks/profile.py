@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -26,7 +30,7 @@ from src.domain.catalog.static_catalog_terminology import LocalizedForkCampaign
 from src.features.static_catalog.domain_pages.forks.components import (
     ForkCharacterCard,
     add_effect_tiles,
-    breakthrough_cost_text,
+    breakthrough_cost_text, material_cost_text,
     clear_layout,
     display_number,
     plain_text,
@@ -279,14 +283,14 @@ class ForkProfileView(QWidget):
         self.level_slider.setValue(80)
         self.level_slider.blockSignals(False)
         summary = detail.summary
-        self.name.setText(summary.name_zh)
-        self.quality_badge.setText(self._item_names.quality_name(summary.quality))
-        self.type_badge.setText(summary.fork_type_name_zh or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.type_badge'))
+        self.name.setText(game_text(self.text_catalog, "fork_item", summary.fork_id, summary.name_zh))
+        self.quality_badge.setText(self._item_names.quality_name(summary.quality, text_catalog=self.text_catalog))
+        self.type_badge.setText(game_text(self.text_catalog, "fork_type", summary.fork_type_id, summary.fork_type_name_zh) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.type_badge'))
         campaign = self._display_campaigns.get(summary.fork_id)
         campaign_title = campaign.title.display_name if campaign else "首发弧盘"
         self.release_badge.setText(campaign_title or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.card.card'))
         self.description.setText(
-            plain_text(summary.description_zh) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.description')
+            game_text(self.text_catalog, "fork_item", summary.fork_id, summary.description_zh, "description_zh", transform=plain_text) or resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.description')
         )
         art_path = self._asset_catalog.fork_icon(summary.fork_id)
         pixmap = QPixmap(str(art_path)) if art_path is not None else QPixmap()
@@ -393,12 +397,12 @@ class ForkProfileView(QWidget):
             (row for row in detail.breakthroughs if row.stage == self._stage),
             None,
         )
-        stage_text = localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.refresh_selection.fec9c0585', '突破 {stage} 阶', stage=f'{self._stage}') if self._stage is not None else "突破阶段未提供"
-        exp_text = localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.refresh_selection.fc98e63bb', '升级经验 {need_exp}', need_exp=f'{growth.need_exp}') if growth is not None else "升级经验未提供"
+        stage_text = localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.refresh_selection.fec9c0585', '突破 {stage} 阶', stage=f'{self._stage}') if self._stage is not None else ui_enum_text(self.text_catalog, "突破阶段未提供")
+        exp_text = localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.refresh_selection.fc98e63bb', '升级经验 {need_exp}', need_exp=f'{growth.need_exp}') if growth is not None else ui_enum_text(self.text_catalog, "升级经验未提供")
         material_text = breakthrough_cost_text(stage, self._item_names,
                                              text_catalog=getattr(self, 'text_catalog', None))
         self.current_level_cost.setText(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.refresh_selection.current_level_cost', level=f'{self._level}', stage_text=ui_enum_text(getattr(self, 'text_catalog', None), f'{stage_text}'), exp_text=ui_enum_text(getattr(self, 'text_catalog', None), f'{exp_text}'), material_text=f'{material_text}')
+            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.refresh_selection.current_level_cost', level=f'{self._level}', stage_text=stage_text, exp_text=exp_text, material_text=material_text)
         )
         self._refresh_refinement()
         self._refresh_node_states()
@@ -423,7 +427,7 @@ class ForkProfileView(QWidget):
                 if property_id in percent else display_number(value)
             )
             self.panel_grid.addWidget(
-                self._metric(names.get(property_id, property_id), shown),
+                self._metric(gear_text(self.text_catalog, names.get(property_id, property_id)), shown),
                 index // 2,
                 index % 2,
             )
@@ -442,9 +446,13 @@ class ForkProfileView(QWidget):
         if refinement is None:
             self.refinement_description.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.refresh_refinement.refinement_description'))
         else:
-            title = refinement.title_zh or "技能标题未提供"
-            description = refinement_skill_text(refinement, text_catalog=getattr(self, 'text_catalog', None))
-            self.refinement_description.setText(f"{title}\n{description}")
+            identity = (detail.star_pack_id, refinement.level)
+            title = game_text(self.text_catalog, "fork_star_level", identity, refinement.title_zh, "title_zh")
+            description = game_text(
+                self.text_catalog, "fork_star_level", identity, refinement.description_zh, "description_zh",
+                transform=lambda value: refinement_skill_text(replace(refinement, description_zh=value)),
+            ) or refinement_skill_text(refinement, text_catalog=self.text_catalog)
+            self.refinement_description.setText(joined("\n", (title or "技能标题未提供", description)))
         self._render_effects(detail, refinement)
 
     def _render_effects(
@@ -490,14 +498,14 @@ class ForkProfileView(QWidget):
             if any("cultivation_recommendation" in label for label in labels)
         }
         by_id = {item.character_id: item for item in self._characters}
-        owner_names = [by_id[item].name_zh for item in sorted(exclusive_ids) if item in by_id]
+        owner_names = [game_text(self.text_catalog, "character", item, by_id[item].name_zh) for item in sorted(exclusive_ids) if item in by_id]
         recommended_names = [
-            by_id[item].name_zh for item in sorted(recommended_ids) if item in by_id
+            game_text(self.text_catalog, "character", item, by_id[item].name_zh) for item in sorted(recommended_ids) if item in by_id
         ]
         if owner_names:
-            self.owner_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.render_characters.owner_label', value=f"{'、'.join(owner_names)}"))
+            self.owner_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.render_characters.owner_label', value=joined("、", owner_names)))
         elif recommended_names:
-            self.owner_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.render_characters.owner_label_2', value=f"{'、'.join(recommended_names)}"))
+            self.owner_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.render_characters.owner_label_2', value=joined("、", recommended_names)))
         else:
             self.owner_label.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.render_characters.owner_label_3'))
         compatible = tuple(
@@ -519,7 +527,7 @@ class ForkProfileView(QWidget):
                 relation = "同类型可用"
             card = ForkCharacterCard(
                 character,
-                relation_label=relation,
+                relation_label=relation, text_catalog=self.text_catalog,
                 art_path=self._asset_catalog.character_icon(character.character_id),
                 parent=self.characters_host,
             )
@@ -548,11 +556,11 @@ class ForkProfileView(QWidget):
         for material in detail.experience_materials:
             costs = self._item_names.present_costs(material.costs)
             detail_text = localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.render_cultivation_routes.f872f5c42', '{experience_value} EXP/个', experience_value=f'{material.experience_value:,}')
-            cost_text = self._item_names.player_text(costs)
+            cost_text = material_cost_text(costs, self.text_catalog)
             if cost_text:
-                detail_text += localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.render_cultivation_routes.fcdb4f377', ' · 使用消耗 {cost_text}', cost_text=f'{cost_text}')
+                detail_text = joined('', (detail_text, localized_text(getattr(self, 'text_catalog', None), 'auto.features.static_catalog.domain_pages.forks.profile.render_cultivation_routes.fcdb4f377', ' · 使用消耗 {cost_text}', cost_text=cost_text)))
             card = ProgressionMaterialCard(
-                name=material.name_zh or material.item_id,
+                name=game_text(self.text_catalog, "progression_item", material.item_id, material.name_zh) or material.item_id,
                 amount_text=f"{material.experience_value:,} EXP",
                 icon_path=self._asset_catalog.progression_item_icon(
                     material.item_id
@@ -570,7 +578,7 @@ class ForkProfileView(QWidget):
                 for cost in displayed_costs:
                     item_id = cost.canonical_item_id or cost.raw_item_id
                     card.layout().addWidget(ProgressionMaterialCard(
-                        name=cost.display_name,
+                        name=game_text(self.text_catalog, "progression_item", item_id, cost.display_name),
                         amount_text=f"× {cost.amount_text}",
                         icon_path=(
                             self._asset_catalog.progression_item_icon(item_id)
@@ -579,10 +587,10 @@ class ForkProfileView(QWidget):
                     ))
             else:
                 card.layout().addWidget(self._info_row("消耗", "暂未提供"))
-            modifier_text = "、".join(
-                f"{item.property_name_zh or item.property_id} {item.display_value}"
+            modifier_text = joined("、", (
+                gear_text(self.text_catalog, item.property_name_zh or item.property_id, suffix=f" {item.display_value}")
                 for item in stage.modifiers
-            ) or "面板修改未提供"
+            )) or "面板修改未提供"
             card.layout().addWidget(self._info_row("突破面板", modifier_text))
             self._breakthrough_cards.append(card)
         for refinement in detail.refinement_levels:
@@ -590,11 +598,11 @@ class ForkProfileView(QWidget):
             costs = self._item_names.present_raw(refinement.need_gold_raw)
             card.layout().addWidget(self._info_row(
                 "消耗",
-                self._item_names.player_text(costs) or "暂未提供",
+                material_cost_text(costs, self.text_catalog) or "暂未提供",
             ))
             card.layout().addWidget(self._info_row(
                 "技能",
-                refinement.title_zh or "当前正式数据未提供",
+                game_text(self.text_catalog, "fork_star_level", (detail.star_pack_id, refinement.level), refinement.title_zh, "title_zh") or "当前正式数据未提供",
             ))
             self._refinement_cost_cards.append(card)
         self._layout_cultivation_cards()

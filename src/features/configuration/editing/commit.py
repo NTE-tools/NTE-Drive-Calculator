@@ -1,6 +1,7 @@
 # 统一基础权重页的保存、重置、自建角色和离页决定；失败保草稿，提交后不重放写入。
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
 from copy import deepcopy
 from typing import TYPE_CHECKING
@@ -155,13 +156,13 @@ def reset_current_config_weights(page: BasicWeightPage, *, text_catalog=None):
         QMessageBox.information(page, resolve_text_catalog(text_catalog).render('roles.page.page_my_role.reset_current'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.configuration.reset_current_config_weights.qmessagebox_2')))
         return
     if not _confirm_weight_reset(page,
-        resolve_text_catalog(text_catalog).render('ui.configuration.reset_current_config_weights.caption', display_name=f'{display_name}')):
+        resolve_text_catalog(text_catalog).render('ui.configuration.reset_current_config_weights.caption', display_name=role_title(text_catalog, display_name, role.get("character_id"), custom=role.get("is_custom", False)))):
         return
     controller, ids = page.controller(), (int(role["character_id"]),)
 
     def done(_value):
         _reload_after_weight_reset(page, name)
-        QMessageBox.information(page, resolve_text_catalog(text_catalog).render('roles.page.page_my_role.reset_current'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.configuration.done.qmessagebox', display_name=f'{display_name}')))
+        QMessageBox.information(page, resolve_text_catalog(text_catalog).render('roles.page.page_my_role.reset_current'), plain_tooltip(resolve_text_catalog(text_catalog).render('ui.configuration.done.qmessagebox', display_name=role_title(text_catalog, display_name, role.get("character_id"), custom=role.get("is_custom", False)))))
 
     _submit(page, lambda: controller.reset_weights(ids), done, title=resolve_text_catalog(text_catalog).render('ui.allocation.build.primary_reset_btn'))
 

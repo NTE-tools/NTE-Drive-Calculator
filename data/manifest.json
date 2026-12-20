@@ -3,15 +3,21 @@
   "catalog_scope": "game",
   "database": {
     "filename": "game_static.sqlite3",
-    "dataset_id": "cn_retail_suit_20261113",
-    "schema_version": 45,
-    "size_bytes": 99532800,
-    "sha256": "84E87CC970C496C50BCC22898938DB097069F3B9553268DA22468A656901010E",
-    "generated_at_utc": "2026-11-16T09:24:36+00:00",
+    "dataset_id": "cn_retail_runtime_20261218_v46_defer1044_bindings_defer1094",
+    "schema_version": 46,
+    "size_bytes": 99688448,
+    "sha256": "49E334166CA0B3C0B54D2169AE5E00EE0B8681D82A2E8A9838A6D85FB15AEEAF",
+    "generated_at_utc": "2026-12-19T22:31:51+00:00",
     "source_payloads_omitted": true
   },
   "build_tool": {
     "path": "tools/game_data/build_static_database.py",
-    "importer_version": 64
+    "importer_version": 71
+  },
+  "export_quality": {
+    "report_sha256": "61c6ed0f9b8998e4379bdf9ff77d440fd4753d13c7f60bb32aeaa56d9e9d8947",
+    "failed_sources_outside_scope": 0,
+    "status": "complete_for_consumed_scope",
+    "known_gaps": []
   }
 }

@@ -21,7 +21,7 @@ def scope_attempts(record):
     attempts = native.get("scopeAttempts")
     if not isinstance(attempts, Mapping):
         raise ValueError("采集组件缺少半场快照生命周期能力，请更新采集组件。")
-    if set(attempts) - {"combat", "upper", "lower"}:
+    if set(attempts) - {"combat", "upper", "middle", "lower"}:
         raise ValueError("原生战报包含未知战斗范围。")
     for value in attempts.values():
         if not isinstance(value, Mapping) or not str(value.get("attemptId") or "").isdecimal():

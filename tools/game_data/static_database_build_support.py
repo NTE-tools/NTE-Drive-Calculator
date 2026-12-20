@@ -89,9 +89,10 @@ SCHEMA_PATHS = (
     PROJECT_ROOT / "src" / "storage" / "sqlite" / "schema" / "043_game_static_likeability_gap.sql",
     PROJECT_ROOT / "src" / "storage" / "sqlite" / "schema" / "044_game_static_feast_targets.sql",
     PROJECT_ROOT / "src" / "storage" / "sqlite" / "schema" / "045_game_static_suit_permanent.sql",
+    PROJECT_ROOT / "src" / "storage" / "sqlite" / "schema" / "046_game_static_shared_season_buff.sql",
 )
-SCHEMA_VERSION = 45
-IMPORTER_VERSION = 64
+SCHEMA_VERSION = 46
+IMPORTER_VERSION = 71
 
 TABLE_PATHS = {
     "character": "DataTable/Character/DT_Character.json",
@@ -168,6 +169,11 @@ TABLE_PATHS = {
     "item_catalog": "DataTable/Inventory/DT_ItemConfig.json",
     "capital_item_catalog": "DataTable/Inventory/DT_CapitalItemConfig.json",
     "item_qualities": "DataTable/Inventory/DT_ItemQuality.json",
+    "lottery_heiyu": "DataAssets/Lottery/DA_LotteryModuleHeiYu.json",
+    "lottery_mingyin": "DataAssets/Lottery/DA_LotteryModuleMingYin.json",
+    "lottery_yeermu": "DataAssets/Lottery/DA_LotteryModuleYeErMu.json",
+    "lottery_exe": "DataAssets/Lottery/DA_LotteryModuleExe.json",
+    "lottery_nixia": "DataAssets/Lottery/DA_LotteryModuleNixia.json",
     "lottery_permanent": "DataAssets/Lottery/DA_LotteryModulePermanent.json",
     "lottery_nanali": "DataAssets/Lottery/DA_LotteryModuleNanali.json",
     "lottery_xun": "DataAssets/Lottery/DA_LotteryModuleXun.json",
@@ -217,6 +223,9 @@ STRING_TABLE_SOURCE_BY_PACKAGE = {
 PROPERTY_ASSET_SOURCES = frozenset({
     "lottery_heiyu",
     "lottery_mingyin",
+    "lottery_yeermu",
+    "lottery_exe",
+    "lottery_nixia",
     "lottery_permanent",
     "lottery_nanali",
     "lottery_xun",

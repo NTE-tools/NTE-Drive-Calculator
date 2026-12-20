@@ -1,5 +1,6 @@
 # 验证套装配置变化只停止未派发动作，已接受部分继续核对，不连接游戏。
 from concurrent.futures import CancelledError
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -71,7 +72,11 @@ def test_stale_plan_dispatches_nothing_and_partial_unlock_is_confirmed(tmp_path)
     class Dao:
         def __enter__(self): return self
         def __exit__(self, *_): pass
-        def current_inventory_snapshot_id(self): return 7
+        snapshot_id = 7
+        read_consistent_state = staticmethod(nullcontext)
+        def current_inventory_snapshot_id(self): return self.snapshot_id
+        def inventory_snapshot_summary(self, snapshot_id):
+            return {"source": "nte_core", "complete": True, "declared_item_count": 2, "stored_item_count": 2}
         def list_inventory_items(self, snapshot_id):
             return [{"kind": "module", "uid_slot": 8, "uid_serial": serial,
                      "locked": snapshot_id == 7 or serial == 2, "discarded": False} for serial in (1, 2)]
@@ -90,6 +95,7 @@ def test_stale_plan_dispatches_nothing_and_partial_unlock_is_confirmed(tmp_path)
             settings.save(updated, expected=initial)
         def wait_for_snapshot(self, *, after_snapshot_id, timeout):
             self.waits.append(after_snapshot_id)
+            Dao.snapshot_id = 8
             return SimpleNamespace(last_snapshot_id=8)
 
     sync = ChangingSync()

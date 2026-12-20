@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.gear_text import gear_text
+from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
 from PySide6.QtCore import Qt
 from shiboken6 import isValid
@@ -238,14 +241,13 @@ def _build_equipment_cards_group(
     status.hide()
     layout.addWidget(status)
     if context_key == "theory":
-        layout.addWidget(plain_label(
-            resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_equipment_cards_group.caption_3') + (
-                "、".join(
-                    _attribute_name(detail, property_id)
-                    for property_id in context.get("core_main_property_ids") or ()
-                ) or resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.build_equipment_cards_group.caption_4')
-            )
-        ))
+        catalog = resolve_text_catalog(getattr(window, "text_catalog", None))
+        names = joined("、", (gear_text(catalog, _attribute_name(detail, key))
+                             for key in context.get("core_main_property_ids") or ()))
+        layout.addWidget(plain_label(joined("", (
+            catalog.render("ui.official_role.build_equipment_cards_group.caption_3"),
+            names or catalog.render("ui.official_role.build_equipment_cards_group.caption_4"),
+        ))))
 
     grid = QGridLayout()
     grid.setHorizontalSpacing(10)
@@ -417,7 +419,7 @@ def _build_drive_summary_group(
         calculation_detail = _calculation_detail(detail, editor)
         modules = _equipment_items(detail, context_key, core=False) if context_key != "theory" else list((detail.get("equipment_plan") or {}).get("module_item_ids") or ())
         cores = _equipment_items(detail, context_key, core=True) if context_key != "theory" else ([1] if detail["equipment_contexts"]["theory"].get("core_item_id") else [])
-        count_label.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh_summary.count_label', value=f'{len(modules)}', value_2=f"{('已装配' if cores else '未装配')}"))
+        count_label.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh_summary.count_label', value=f'{len(modules)}', value_2=ui_enum_text(getattr(window, 'text_catalog', None), '已装配' if cores else '未装配')))
         gain = calculate_official_role_equipment_gain(calculation_detail, context_key)
         if gain:
             margin_label.setText(resolve_text_catalog(getattr(window, 'text_catalog', None)).render('ui.official_role.refresh_summary.margin_label', value=f"{gain['gain_percent']:+.2f}"))
@@ -432,7 +434,7 @@ def _build_drive_summary_group(
             info_layout = QVBoxLayout(info_group)
             for name, value in rows:
                 row = QHBoxLayout()
-                row.addWidget(plain_label(name))
+                row.addWidget(plain_label(gear_text(getattr(window, "text_catalog", None), name)))
                 row.addStretch()
                 label = plain_label(value)
                 label.setStyleSheet("color:#58a6ff;font-weight:700;")

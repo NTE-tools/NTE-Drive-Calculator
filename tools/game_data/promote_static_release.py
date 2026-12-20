@@ -728,9 +728,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--allow-size-warning",
         action="store_true",
         help=(
-            "显式放行 95 MiB（99614720 bytes）至 96 MiB "
-            "（100663296 bytes）的已审计数据库；"
-            "不覆盖项目仓库预算或 GitHub 100 MiB 单文件硬上限"
+            "仅放行仓库外数据库的体积警告；仓库内不超过 99 MiB 默认通过，超出不可放行"
         ),
     )
     return parser.parse_args(argv)

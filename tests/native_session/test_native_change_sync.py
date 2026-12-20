@@ -4,7 +4,7 @@ from threading import Event, Thread, current_thread
 
 import pytest
 
-from src.integrations.native_core.nte_core_protocol import NteCoreProtocolError
+from src.integrations.native_core.nte_core_protocol import NteCoreProtocolError, NteCoreRpcError
 from src.services.native_session.inventory import NativeSnapshotChanges, snapshot_change_key
 from src.services.native_session.session import NativeGameSession
 from tests.inventory.sync.test_native_integration import ProjectionCore
@@ -115,6 +115,84 @@ def test_change_after_page_prevents_lease_publishing_stale_inventory():
         assert received == []
     finally:
         lease.close()
+        session.close()
+
+
+@pytest.mark.parametrize("new_revision", [False, True])
+def test_tracked_mapping_rejection_waits_without_reviving_equipment_or_stale_baseline(new_revision):
+    core = ChangeCore()
+    session = NativeGameSession(lambda: core, lambda _cap: None)
+    lease = session.inventory_client()
+    now = [0.0]
+    lease._changes = NativeSnapshotChanges(clock=lambda: now[0])
+    events = []
+    lease.add_event_handler("event.inventory.snapshot", events.append)
+
+    def reject(_offset, _page):
+        raise NteCoreRpcError({"code": -32000, "data": {"domain_code": "NATIVE_MAPPING_UNSUPPORTED"}})
+
+    try:
+        lease.start_capture(profile="inventory")
+        assert lease.status()["native_snapshot_ready"]
+        previous = events[0]["params"]["native_snapshot"]
+        core.dirty, core.on_page = True, reject
+        now[0] = 1.0
+        first = lease.status()
+        assert not first["native_snapshot_ready"] and "映射" in first["message"]
+        assert "更新" in first["message"] and "NATIVE_MAPPING_UNSUPPORTED" in first["message"]
+        # refresh 可清除 dirty，但之前被拒绝的分页仍须重新读完整。
+        assert not core.dirty and not lease.confirm_inventory_snapshot(previous)
+        core.calls.clear()
+        now[0] = 1.1
+        assert lease.status()["message"] == first["message"]
+        assert not lease.snapshot_ready and len(events) == 1
+        assert all(name == "native.snapshot.status" for name, _ in core.calls)
+        core.on_page = None
+        if new_revision:
+            core.header["revision"] = "2"
+            assert not lease.status()["native_snapshot_ready"]
+            now[0] = 1.5
+        else:
+            now[0] = 2.1
+        assert lease.status()["native_snapshot_ready"]
+        assert len(events) == 2 and not core.closed
+        assert events[-1]["params"]["native_snapshot"]["revision"] == core.header["revision"]
+        assert sum(name == "native.inventory.page" for name, _ in core.calls) == 1
+    finally:
+        lease.close()
+        session.close()
+
+
+def test_mapping_wait_preserves_stored_inventory_and_same_worker_recovers(tmp_path):
+    from src.storage.sqlite.user_data_dao import UserDataDao
+    from tests.inventory.sync.test_native_integration import setup_sync
+    from tests.storage.test_user_data_inventory_dao import item, snapshot
+
+    core = ChangeCore()
+    session, service, clients = setup_sync(tmp_path, core)
+    with UserDataDao(service.database_path, account_id="fixture") as dao:
+        baseline = dao.import_inventory_snapshot(snapshot(1, [item(500, 8)]))
+    rejected = Event()
+
+    def reject(_offset, _page):
+        rejected.set()
+        raise NteCoreRpcError({"code": -32000, "data": {"domain_code": "NATIVE_MAPPING_UNSUPPORTED"}})
+
+    core.on_page = reject
+    try:
+        service.start()
+        assert rejected.wait(3)
+        state = service.wait_for_phase("waiting", timeout=3)
+        assert state.running and not state.source_snapshot_ready
+        with UserDataDao(service.database_path) as dao:
+            assert dao.current_inventory_snapshot_id() == baseline
+        core.on_page = None
+        core.header["revision"] = "2"
+        saved = service.wait_for_snapshot(after_snapshot_id=baseline, timeout=6)
+        assert saved.last_snapshot_id != baseline and saved.source_snapshot_ready
+        assert clients == [core] and not core.closed
+    finally:
+        service.stop()
         session.close()
 
 

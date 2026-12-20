@@ -43,6 +43,7 @@ class AxisAllocationSelection:
     damage_priority_reason: str | None = None
     search_mode: str = "fast"
     expected_source_input_digest: str | None = None
+    report_id_pairs: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,9 +119,9 @@ class AxisAllocationSelectionService:
             raise ValueError("请明确选择原始A或已启用修改副本A")
         if anchor_mode == "effective" and battle_record_id not in choices.active_edit_record_ids:
             raise ValueError("该战报没有已启用修改副本，请明确选择原始A")
-        if detail_scope not in {"all", "first", "second", "range"}:
+        if detail_scope not in {"all", "first", "middle", "second", "range"}:
             raise ValueError("请明确选择保存事件范围")
-        if (detail_scope == "first" and not entry.has_first_half) or (detail_scope == "second" and not entry.has_second_half):
+        if (detail_scope == "first" and not entry.has_first_half) or (detail_scope == "middle" and not entry.has_middle_half) or (detail_scope == "second" and not entry.has_second_half):
             raise ValueError("该战报没有所选半场的冻结事件")
         if detail_scope == "range":
             if type(start_us) is not int or type(end_us) is not int or not 0 <= start_us < end_us:
@@ -128,7 +129,7 @@ class AxisAllocationSelectionService:
         elif start_us is not None or end_us is not None:
             raise ValueError("非指定时段不能携带另一份时间范围")
         request = BattleReportAnalysisLoadRequest(battle_record_id, start_us=start_us, end_us=end_us,
-            detail_scope=detail_scope if detail_scope in {"first", "second"} else None, detail_level="hit",
+            detail_scope=detail_scope if detail_scope in {"first", "middle", "second"} else None, detail_level="hit",
             selected_character_id=character_id, static_database_path=Path(dependencies.static_database_path).resolve())
         return AxisAllocationSelection(dependencies.account_id, dependencies.generation,
             Path(dependencies.user_database_path).resolve(), Path(dependencies.static_database_path).resolve(),

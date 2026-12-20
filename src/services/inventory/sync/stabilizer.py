@@ -159,7 +159,7 @@ def _validated_content(
             raise ValueError(f"背包条目 items[{index}].uid 必须包含非负整数 slot/serial")  # ui-text: internal
         key = (slot, serial)
         if key in uids:
-            raise ValueError(f"背包快照包含重复 UID：slot={slot}, serial={serial}")  # ui-text: internal
+            raise ValueError("背包快照包含重复 UID")  # ui-text: internal
         uids.add(key)
         canonical_items.append(_canonical_item(raw_item))
 

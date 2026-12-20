@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -193,6 +194,7 @@ class _OwnedMaterialCanvas(QWidget):
         base_font = painter.font()
         for index, material in enumerate(self._materials):
             rect = self._card_rect(index)
+            name = game_text(self.text_catalog, "progression_item", material.item_id, material.name)
             active = material.item_id == self._selected_id
             painter.setPen(QPen(QColor(theme_color(
                 "#58a6ff" if active else "#30363d"
@@ -209,14 +211,14 @@ class _OwnedMaterialCanvas(QWidget):
             else:
                 painter.setPen(QColor(theme_color("#8b949e")))
                 painter.drawText(icon_rect, Qt.AlignmentFlag.AlignCenter,
-                                 (material.name.strip() or "材")[:1])
+                                 (name.strip() or "材")[:1])
             name_rect = QRect(rect.left() + 8, rect.top() + 55, rect.width() - 16, 22)
             font = painter.font()
             font.setBold(True)
             painter.setFont(font)
             painter.setPen(QColor(theme_color("#f0f6fc")))
             name = painter.fontMetrics().elidedText(
-                material.name, Qt.TextElideMode.ElideRight, name_rect.width()
+                name, Qt.TextElideMode.ElideRight, name_rect.width()
             )
             painter.drawText(name_rect, Qt.AlignmentFlag.AlignCenter, name)
             painter.setFont(base_font)
@@ -516,6 +518,7 @@ def build_material_grid(
     icon_lookup: IconLookup,
     parent: QWidget,
     minimum_card_width: int = 132,
+    text_catalog=None,
 ) -> ProgressionMaterialGrid:
     """Build the common five-column calculator material grid."""
 
@@ -526,7 +529,8 @@ def build_material_grid(
     )
     grid.set_cards(
         ProgressionMaterialCard(
-            name=material.name,
+            name=game_text(text_catalog, "progression_item", material.item_id, material.name),
+            text_catalog=text_catalog,
             amount_text=f"× {material.quantity:,}",
             icon_path=icon_lookup(material.item_id),
             compact=True,

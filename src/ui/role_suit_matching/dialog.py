@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QListWidget, QListWidgetItem, QMessageBox, QPushButton, QStackedWidget,
     QStyle, QStyledItemDelegate, QVBoxLayout, QWidget,
 )
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined, list_caption, role_title
 from src.app.theme import current_style_sheet, themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.services.identification.matching_settings import (
@@ -116,6 +118,7 @@ class MatchingEditorDialog(QDialog):
         if embedded:
             self.setWindowFlags(Qt.Widget)
         self.text = catalog.render
+        self._display_catalog = catalog if MatchingScope(scope) != MatchingScope.SCAN else None
         self.roles, self.suits, self.draft = (), {}, {"version": 1, "extra_suits": {}}
         self._artwork, self._icons = {"roles": {}, "suits": {}}, {}
         self._active_id, self._committing = None, False
@@ -234,6 +237,9 @@ class MatchingEditorDialog(QDialog):
     def _suit_name(self, suit):
         return self.suits.get(suit, self.text("matching.unknown_suit", id=suit))
 
+    def _suit_title(self, suit):
+        return gear_text(self._display_catalog, self._suit_name(suit), "equipment_suit")
+
     def _selected_role(self):
         return next((r for r in self.roles if r[0] == self._active_id), None)
 
@@ -241,16 +247,17 @@ class MatchingEditorDialog(QDialog):
         self.role_list.clear()
         query = self.search.text().strip()
         for identity, name, default in self.roles:
-            label = name or self.text("matching.missing_role", id=identity)
-            if query and not match_pinyin(label, query) and query not in str(identity):
+            label = role_title(self._display_catalog, name, identity) if name else self.text("matching.missing_role", id=identity)
+            if query and not match_pinyin(name or "", query) and not match_pinyin(label, query) and query not in str(identity):
                 continue
             values = effective_matching_suits(self.draft, identity, default)
-            subtitle = "、".join(self._suit_name(s) for s in values if s)
-            item = QListWidgetItem(self._icon("roles", identity), f"{label}\n{subtitle}", self.role_list)
+            subtitle = joined("、", (self._suit_title(s) for s in values if s))
+            caption = joined("\n", (label, subtitle))
+            item = QListWidgetItem(self._icon("roles", identity), caption, self.role_list)
             item.setSizeHint(self.role_list.gridSize() - QSize(12, 12))
             item.setData(Qt.UserRole, identity)
             item.setTextAlignment(Qt.AlignCenter)
-            item.setToolTip(f"{label}\n{subtitle}")
+            list_caption(item, caption)
         self.empty.setVisible(self.role_list.count() == 0)
 
     def _open_role(self, item):
@@ -290,11 +297,12 @@ class MatchingEditorDialog(QDialog):
             # 未知条目仍可清理，不因目录更新静默丢弃；未知角色不新增选择。
             available = set(self.suits) | selected if name else selected
             for suit in sorted(available, key=lambda key: (key not in self.suits, self._suit_name(key))):
-                item = QListWidgetItem(self._icon("suits", suit), self._suit_name(suit), self.suit_list)
+                caption = self._suit_title(suit)
+                item = QListWidgetItem(self._icon("suits", suit), caption, self.suit_list)
                 item.setSizeHint(self.suit_list.gridSize() - QSize(12, 12))
                 item.setData(Qt.UserRole, suit)
                 item.setTextAlignment(Qt.AlignCenter)
-                item.setToolTip(self._suit_name(suit))
+                list_caption(item, caption)
                 item.setSelected(suit in selected)
         self._filter_suits()
         self._request_preview()
@@ -303,7 +311,8 @@ class MatchingEditorDialog(QDialog):
         query = self.suit_search.text().strip()
         for index in range(self.suit_list.count()):
             item = self.suit_list.item(index)
-            item.setHidden(bool(query and not match_pinyin(item.text(), query)))
+            item.setHidden(bool(query and not match_pinyin(item.text(), query)
+                                and not match_pinyin(self._suit_name(item.data(Qt.UserRole)), query)))
 
     def _selection_changed(self):
         row = self._selected_role()
@@ -342,16 +351,17 @@ class MatchingEditorDialog(QDialog):
     def show_preview(self, states):
         if self._active_id is None:
             return
-        problems = [self.text("matching.combination_status", suit=self._suit_name(suit),
+        problems = [self.text("matching.combination_status", suit=self._suit_title(suit),
                              state=self.text("matching.state." + state))
                     for suit, state in states.items() if state != "matched"]
         self.status.setText(self.text("matching.preview_problems", count=len(problems)) if problems
                             else "")
-        self.status.setToolTip("\n".join(problems))
+        self.status.setToolTip(joined("\n", problems))
         for index in range(self.suit_list.count()):
             item = self.suit_list.item(index)
             state = states.get(item.data(Qt.UserRole))
             detail = self.text("matching.state." + state) if state and state != "matched" else ""
+            item._game_detail = detail
             item.setToolTip(item.text() + ("\n" + detail if detail else ""))
 
     def reject(self):

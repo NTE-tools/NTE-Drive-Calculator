@@ -1,7 +1,7 @@
 # 静态游戏数据库版本与摘要表清单。
 """规范化静态库的权威版本与摘要表清单；只描述发行结构，不执行迁移。"""
 
-SCHEMA_VERSION = 45
+SCHEMA_VERSION = 46
 MINIMUM_SUPPORTED_SCHEMA_VERSION = 31
 
 SUMMARY_TABLES = (

@@ -90,6 +90,42 @@ def nte_core_error_has_domain_code(
     return any(f"[{code}]" in message for code in codes)
 
 
+_DISPLAY_NOT_DISPATCHED = {
+    "native.plugins.controls": "NATIVE_PLUGIN_CONTROL_NOT_DISPATCHED",
+    "native.user.visibility": "NATIVE_USER_VISIBILITY_NOT_DISPATCHED",
+}
+
+
+def is_raw_capture_unavailable(error: object) -> bool:
+    """仅接受 Core 在启动前拒绝原始记录的信号；旧客户端可能没有请求上下文。"""
+    return (
+        isinstance(error, NteCoreRpcError) and error.code == -32000
+        and error.domain_code == "NATIVE_RAW_CAPTURE_UNAVAILABLE"
+        and (error.request_context is None or error.request_context.method == "capture.start")
+    )
+
+
+def is_display_not_dispatched(error: object, method: str) -> bool:
+    """只信本接口明确的派发前拒绝，普通异常、回读失败和错误文本都不能放行重试。"""
+    if not isinstance(error, NteCoreRpcError) or error.code != -32000:
+        return False
+    context = error.request_context
+    return ((context is None or context.method == method) and method in _DISPLAY_NOT_DISPATCHED
+            and error.domain_code == _DISPLAY_NOT_DISPATCHED[method])
+
+
+def pending_visibility_uid(error: object) -> str | None:
+    """只接受同一显示接口明确给出的未派发 UID 标识，不解析错误文案。"""
+    if (not isinstance(error, NteCoreRpcError) or error.code != -32000
+            or error.domain_code != "NATIVE_USER_VISIBILITY_UID_PENDING"
+            or (error.request_context is not None and error.request_context.method != "native.user.visibility")):
+        return None
+    value = error.data.get("detail")
+    if isinstance(value, str) and len(value) == 16 and all(ch in "0123456789abcdef" for ch in value):
+        return value
+    return None
+
+
 def is_native_capture_not_ready(error: object) -> bool:
     """Identify an explicit start rejection; its reason determines retryability."""
     return (
@@ -162,20 +198,41 @@ def is_mods_plugin_busy_error(error: object) -> bool:
     return nte_core_error_has_domain_code(error, MODS_PLUGIN_BUSY_CODES)
 
 
+_EQUIPMENT_UNKNOWN_MESSAGES = frozenset({"control_timeout", "equipment_outcome_unknown_no_replay"})
+
+
+def is_equipment_not_dispatched(error: object) -> bool:
+    # V6 只将 control_busy 映射到领域忙碌；未进入受理阶段的取消由 Core 原样转发。
+    return (isinstance(error, NteCoreRpcError) and error.code == -32001
+            and error.domain_code is None and error.message == "equipment_not_dispatched")
+
+
+def is_equipment_pre_dispatch_rejection(error: BaseException) -> bool:
+    """装配和仓库共用协议判定，重试次数、身份复核和后验确认仍由各自调用方负责。"""
+    if isinstance(error, NteCoreRpcError):
+        if error.message in _EQUIPMENT_UNKNOWN_MESSAGES:
+            return False
+        if error.domain_code is None:
+            return is_equipment_not_dispatched(error) or (
+                error.code == -32001 and error.message == "source_changed"
+            )
+    return is_mods_plugin_busy_error(error)
+
+
 def equipment_request_failure_kind(error: object) -> str:
     """Return a stable UI/report category without discarding the original error."""
 
+    if isinstance(error, NteCoreRpcError) and error.code == -32001 and error.message in _EQUIPMENT_UNKNOWN_MESSAGES:
+        return "outcome_unknown"
     if is_mods_plugin_busy_error(error):
         return "plugin_busy"
     if is_mods_plugin_unavailable_error(error):
         return "plugin_unavailable"
     if isinstance(error, NteCoreTimeoutError):
         return "core_request_timeout"
-    if (getattr(error, "domain_code", None) == "EQUIPMENT_OUTCOME_UNKNOWN"
-            or (isinstance(error, NteCoreRpcError) and error.code == -32001
-                and error.message == "control_timeout")):
+    if getattr(error, "domain_code", None) == "EQUIPMENT_OUTCOME_UNKNOWN":
         return "outcome_unknown"
-    if getattr(error, "domain_code", None) == "EQUIPMENT_REQUEST_REJECTED":
+    if is_equipment_not_dispatched(error) or getattr(error, "domain_code", None) == "EQUIPMENT_REQUEST_REJECTED":
         return "request_rejected"
     return "apply_error"
 

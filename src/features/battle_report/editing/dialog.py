@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
 from copy import deepcopy
 
@@ -78,7 +79,7 @@ class BattleBuildSnapshotEditorDialog(QDialog):
             character = detail["character"]
             self.tabs.addTab(
                 scroll,
-                str(character.get("name_zh") or character["character_id"]),
+                role_title(self.text_catalog, str(character.get("name_zh") or character["character_id"]), character["character_id"]),
             )
         layout.addWidget(self.tabs, 1)
 

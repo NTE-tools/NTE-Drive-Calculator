@@ -79,7 +79,7 @@ class SearchableComboBox(NoWheelComboBox):
             return
         text = self.currentText()
         data = self.currentData()
-        if data is not None:
+        if data is not None and not hasattr(self, "_game_choices"):
             text = str(data)
         elif index is not None and isinstance(index, int) and 0 <= index < self.count():
             text = self.itemText(index)

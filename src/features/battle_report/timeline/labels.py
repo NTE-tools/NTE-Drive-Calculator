@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 
+from src.features.battle_report.display_text import actor
 from src.app.theme import current_theme_name, theme_color
 from src.features.battle_report.timeline.layout import (
     LABEL_WIDTH,
@@ -21,6 +22,7 @@ def paint_sticky_lane_labels(
     painter: QPainter,
     lanes: Sequence[TimelineLane],
     *,
+    text_catalog=None,
     sticky_left: float,
     plot_bottom: float,
     draw_avatar: Callable[[QPainter, int, str, QRectF, QColor], None],
@@ -71,7 +73,7 @@ def paint_sticky_lane_labels(
             draw_avatar(
                 painter,
                 lane.character_id,
-                lane.character_name,
+                actor(text_catalog, lane),
                 avatar_rect,
                 ROLE_COLORS[lane.role_index % len(ROLE_COLORS)],
             )

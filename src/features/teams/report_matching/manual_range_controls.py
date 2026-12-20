@@ -1,4 +1,5 @@
 # 将战报与精确时段输入排成紧凑自适应表单；只持有控件，不选择战报或发起校验。
+from src.ui.common.live_language import remember
 from src.ui.common.tooltip_policy import bind_elided_combo_tooltip
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QGridLayout, QSizePolicy, QWidget
@@ -34,7 +35,9 @@ class ManualRangeControls(QWidget):
             # 协议仍保留微秒精度；只收紧展示宽度，不改变原轴数值或秒到微秒的换算。
             control.setRange(0, 86400)
             control.setDecimals(6)
-            control.setSuffix(text("teams.report.manual.seconds"))
+            unit = text("teams.report.manual.seconds")
+            control.setSuffix(unit)
+            remember(control, "setSuffix", (unit,))
         self.grid = QGridLayout(self)
         self.grid.setContentsMargins(0, 4, 0, 2)
         self.grid.setHorizontalSpacing(8)

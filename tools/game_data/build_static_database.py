@@ -227,6 +227,9 @@ def build_database(
             connection.close()
         from tools.game_data.build_analysis_catalogs import populate_analysis_catalogs
         counts["battle_analysis_catalog"] = populate_analysis_catalogs(temporary)
+        # 毕业模板与分析目录写入后执行物理紧缩，消除构建期页碎片，不改变任何逻辑数据。
+        with closing(sqlite3.connect(temporary)) as compact:
+            compact.execute("VACUUM")
         os.replace(temporary, output)
     except BaseException:
         temporary.unlink(missing_ok=True)

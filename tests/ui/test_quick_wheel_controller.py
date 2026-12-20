@@ -32,8 +32,8 @@ def make_controller(preferences=None):
 
 def deliver(s, action_id, action, context=None):
     future = Future()
-    future.set_result({'owner': s.c._owner, 'ready': True, 'action_id': action_id,
-                       'action': action, 'wooden': {'ownedCount': 0}})
+    future.set_result({'owner': s.c._owner, 'enabled': True, 'ready': True, 'action_id': action_id,
+                       'action': action, 'wooden': {'ownedCount': 0, 'enabled': True, 'wheelBound': True}})
     s.c._receive((context or tuple(s.context), {'enabled': True}, future, s.c._revision))
 
 
@@ -41,6 +41,57 @@ def cleanup(s):
     s.c.enabled = s.c._needs_disable = False
     s.c.close()
     dispose(s.parent)
+
+
+def test_wait_for_first_tab_is_distinct_from_waiting_for_playable_scene():
+    s = make_controller()
+    try:
+        for enabled, bound, label in (
+                (False, False, '等待可操作场景'), (True, False, '请按住 Tab'),
+                (True, True, '已启用')):
+            future = Future()
+            future.set_result({'enabled': True, 'ready': enabled, 'action_id': 1, 'action': 'open_calc',
+                               'wooden': {'enabled': enabled, 'wheelBound': bound,
+                                          'eventFunctionCount': 6 if enabled else 0}})
+            s.c._receive((tuple(s.context), {'enabled': True}, future, s.c._revision))
+            assert s.c.status == label
+            assert s.c.restore_window.call_count == int(bound)
+    finally:
+        cleanup(s)
+
+
+def test_dps_pause_ignores_late_action_stops_once_and_resumes_with_new_owner():
+    s = make_controller()
+    try:
+        c = s.c
+        old = c._owner
+
+        def exchange():
+            c._poll()
+            deadline = monotonic() + 2
+            while c._future is not None and monotonic() < deadline:
+                application().processEvents()
+                sleep(0.005)
+            assert c._future is None
+
+        c._ack = 7
+        c.pause_reason = lambda: 'DPS 运行中，插件已暂停'
+        deliver(s, 1, 'record_start')
+        c.start_battle.assert_not_called()
+        c.session.exchange_quick_wheel.return_value = {'enabled': False, 'ready': False}
+        exchange()
+        c._poll()
+        assert c.enabled and c.status == c.pause_reason()
+        assert c.session.exchange_quick_wheel.call_count == 1
+        stop = c.session.exchange_quick_wheel.call_args.args[0]
+        assert stop['owner'] == old and not stop['enabled'] and not stop['ack']
+        c.pause_reason = lambda: ''
+        c.session.exchange_quick_wheel.return_value = {'ready': True}
+        exchange()
+        start = c.session.exchange_quick_wheel.call_args.args[0]
+        assert start['owner'] != old and start['enabled'] and not start['ack']
+    finally:
+        cleanup(s)
 
 
 def test_duplicate_and_older_actions_do_not_execute():
@@ -90,7 +141,7 @@ def test_old_account_reply_and_disabled_reply_do_not_dispatch():
 
 def test_shutdown_drains_one_worker_and_confirms_disable():
     s = make_controller()
-    s.c.session.exchange_quick_wheel.return_value = {'ready': False}
+    s.c.session.exchange_quick_wheel.return_value = {'enabled': False, 'ready': False}
     try:
         s.c.begin_close()
         deadline = monotonic() + 2
@@ -152,7 +203,7 @@ def test_preference_restores_menu_only_and_exit_does_not_clear_it(tmp_path):
         s.c.start_battle.assert_not_called()
         s.c.change_hud.assert_not_called()
         s.c.change_performance.assert_not_called()
-        s.c.session.exchange_quick_wheel.return_value = {'ready': False}
+        s.c.session.exchange_quick_wheel.return_value = {'enabled': False, 'ready': False}
         s.c.begin_close()
         deadline = monotonic() + 2
         while s.c.is_running() and monotonic() < deadline:
@@ -163,7 +214,7 @@ def test_preference_restores_menu_only_and_exit_does_not_clear_it(tmp_path):
         cleanup(s)
     reopened = make_controller(store)
     try:
-        reopened.c.session.exchange_quick_wheel.return_value = {'ready': False}
+        reopened.c.session.exchange_quick_wheel.return_value = {'enabled': False, 'ready': False}
         reopened.c.set_enabled(False)
         assert store.read()['enabled'] is False
     finally:
@@ -221,7 +272,8 @@ def test_new_core_connection_rejects_old_ack_before_dispatch():
     client = Mock(is_running=True, hello_result={'capabilities': ['native_quick_wheel_v2']})
     session = SimpleNamespace(_guard=Mock(), _lock=RLock(), _current_context=lambda: ('a', 1),
                               _close_requested=SimpleNamespace(is_set=lambda: False),
-                              _connect=lambda: client, _quick_wheel_client=None, _quick_wheel_active=False)
+                              _connect=lambda: client, _quick_wheel_client=None, _quick_wheel_active=False,
+                              _plugins_paused=False)
     payload = {'enabled': True, 'owner': 123, 'ack': 12}
     with pytest.raises(QuickWheelConnectionChanged):
         exchange_quick_wheel(session, payload, ('a', 1))
@@ -230,6 +282,11 @@ def test_new_core_connection_rejects_old_ack_before_dispatch():
     payload.update(owner=456, ack=0)
     exchange_quick_wheel(session, payload, ('a', 1))
     assert client.call.call_args.args[1]['ack'] == 0
+    session._plugins_paused = True
+    with pytest.raises(QuickWheelConnectionChanged):
+        exchange_quick_wheel(session, payload, ('a', 1))
+    assert client.call.call_count == 1
+    session._plugins_paused = False
     replacement = Mock(is_running=True, hello_result=client.hello_result)
     session._connect = lambda: replacement
     with pytest.raises(QuickWheelConnectionChanged):
@@ -266,7 +323,8 @@ def test_wheel_reports_training_error_once_then_recovery_without_payload(monkeyp
     try:
         def exchange(error):
             future = Future()
-            future.set_result({"owner": s.c._owner, "ready": True, "wooden": {
+            future.set_result({"owner": s.c._owner, "enabled": True, "ready": True, "wooden": {
+                "enabled": True, "wheelBound": True,
                 "ownedCount": 1, "error": error, "registrations": ["private-payload"],
             }})
             s.c._receive((tuple(s.context), {"enabled": True}, future, s.c._revision))
@@ -325,5 +383,25 @@ def test_initial_plugin_wait_uses_existing_timer_without_unknown_action_backoff(
         assert s.c._retry_at <= monotonic() and s.c._timer.isActive()
         assert s.c._ack == s.c._seen == 0 and not s.c._pending
         s.c.start_battle.assert_not_called()
+    finally:
+        cleanup(s)
+
+
+def test_wooden_ready_is_not_binding_or_confirmed_stop():
+    s = make_controller()
+    try:
+        def receive(enabled, result):
+            future = Future()
+            future.set_result(dict(owner=s.c._owner, **result))
+            s.c._receive((tuple(s.context), {"enabled": enabled}, future, s.c._revision))
+        receive(True, dict(enabled=True, ready=True, wooden=dict(wheelBound=False, enabled=True)))
+        assert s.c.status == "等待可操作场景"
+        receive(True, dict(enabled=True, ready=True, wooden=dict(wheelBound=True, enabled=True)))
+        assert s.c.status == "已启用"
+        s.c.enabled = False
+        receive(False, dict(enabled=True, ready=False, wooden={}))
+        assert s.c.status != "已关闭"
+        receive(False, dict(enabled=False, ready=False, wooden={}))
+        assert s.c.status == "已关闭"
     finally:
         cleanup(s)

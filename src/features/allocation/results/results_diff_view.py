@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.gear_text import gear_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from src.ui.common.enum_text import ui_enum_text
 from src.domain.localization.catalog import localized_text
@@ -515,7 +516,7 @@ def _append_equipment_swap_frame(body_layout, role_name, old_item, new_item, dif
 def _build_plan_diff_dialog(self, role_name, diff):
     catalog = getattr(self, "text_catalog", None)
     dlg = QDialog(getattr(self, "dialog_parent", None))
-    dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.build_plan_diff_dialog.dlg', role_name=f'{role_name}'))
+    dlg.setWindowTitle(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.allocation.build_plan_diff_dialog.dlg', role_name=gear_text(getattr(self, "text_catalog", None), role_name, "character")))
     dlg.setMinimumSize(320, 240)
     dlg.setStyleSheet(current_style_sheet())
     layout = QVBoxLayout(dlg)

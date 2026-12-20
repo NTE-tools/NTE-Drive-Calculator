@@ -2,7 +2,7 @@
 
 NTE_TEST_TIER = "core"
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 from src.integrations.native_core.nte_core import NteCoreClient
@@ -69,6 +69,7 @@ class WarehouseStateBatchTests(unittest.TestCase):
 
     def test_partial_or_timeout_never_replays_batch_or_sends_next_chunk(self):
         for error in [NteCoreRpcError({"code": -32001, "message": "control_timeout"}),
+                      NteCoreRpcError({"code": -32001, "message": "equipment_outcome_unknown_no_replay"}),
                       NteCoreRpcError({"code": -32001, "data": {"domain_code": "EQUIPMENT_OUTCOME_UNKNOWN"}})]:
             sync = Sync()
             sync.error = error
@@ -85,6 +86,23 @@ class WarehouseStateBatchTests(unittest.TestCase):
             metrics = WarehouseStateWriter(sync).apply_many(changes(17))
         self.assertEqual([16, 16, 1], [len(x) for x in sync.calls])
         self.assertEqual(sync.calls[0], sync.calls[1])
+        self.assertEqual(1, metrics.retry_count)
+
+    def test_not_dispatched_second_chunk_does_not_repeat_first(self):
+        sync = Sync()
+        send = sync.set_item_states
+
+        def dispatch(**kwargs):
+            if len(sync.calls) == 1:
+                sync.error = NteCoreRpcError({"code": -32001, "message": "equipment_not_dispatched"})
+            return send(**kwargs)
+
+        sync.set_item_states = dispatch
+        with patch("src.integrations.inventory.warehouse_state_writer.sleep"):
+            metrics = WarehouseStateWriter(sync).apply_many(changes(33))
+        self.assertEqual([16, 16, 16, 1], [len(x) for x in sync.calls])
+        self.assertNotEqual(sync.calls[0], sync.calls[1])
+        self.assertEqual(sync.calls[1], sync.calls[2])
         self.assertEqual(1, metrics.retry_count)
 
     def test_noop_groups_do_not_send_empty_batch(self):
@@ -144,6 +162,9 @@ class WarehouseStateBatchTests(unittest.TestCase):
 
         class Dao:
             snapshot_id = 7
+            read_consistent_state = staticmethod(nullcontext)
+            def inventory_snapshot_summary(self, snapshot_id):
+                return {"source": "nte_core", "complete": True, "declared_item_count": 1, "stored_item_count": 1}
             def __enter__(self): return self
             def __exit__(self, *_): pass
             def current_inventory_snapshot_id(self): return self.snapshot_id

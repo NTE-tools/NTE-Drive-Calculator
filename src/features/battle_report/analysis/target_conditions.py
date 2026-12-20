@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined, list_caption
+from src.features.battle_report.display_text import scene, target_caption
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -157,28 +160,30 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         self.open_world_list.clear()
         for target in catalog.get("open_world") or ():
             suffix = f"（{target['subtitle']}）" if target.get("subtitle") else ""
-            item = QListWidgetItem(f"{target['name_zh']}{suffix}")
+            caption = joined("", (target_caption(self.text_catalog, target), suffix))
+            item = QListWidgetItem(caption)
             item.setData(Qt.ItemDataRole.UserRole, target)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             item.setCheckState(Qt.CheckState.Unchecked)
             self.open_world_list.addItem(item)
+            list_caption(item, caption)
         self.clone_category_combo.clear()
         for category in catalog.get("clone_categories") or ():
-            self.clone_category_combo.addItem(category["name_zh"], category)
+            self.clone_category_combo.addItem(scene(self.text_catalog, category["name_zh"]), category)
         self.outer_config_combo.clear()
         for config in catalog.get("outer_realm") or ():
             buff = config.get("season_buff") or {}
             label = str(config["level_config_id"])
             if buff:
-                label += f" · {buff['season_name_zh']} · {buff['buff_name_zh']}"
+                label = joined(" · ", (label, scene(self.text_catalog, buff["season_name_zh"]), scene(self.text_catalog, buff["buff_name_zh"])))
             self.outer_config_combo.addItem(label, config)
         self.feast_stage_combo.clear()
         for stage in catalog.get("feast") or ():
-            self.feast_stage_combo.addItem(stage["name_zh"], stage)
+            self.feast_stage_combo.addItem(scene(self.text_catalog, stage["name_zh"]), stage)
         self.witch_combo.clear()
         self.witch_combo.addItem(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('teams.loadout.no_issues'), None)
         for buff in catalog.get("witch_buffs") or ():
-            self.witch_combo.addItem(buff["name_zh"], buff)
+            self.witch_combo.addItem(scene(self.text_catalog, buff["name_zh"]), buff)
         self._loading = False
         self._clone_category_changed()
         self._outer_config_changed()
@@ -328,7 +333,7 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         selected = self._checked_open_world_targets()
         self.open_world_primary.clear()
         for target in selected:
-            self.open_world_primary.addItem(target["name_zh"], target)
+            self.open_world_primary.addItem(target_caption(self.text_catalog, target), target)
         if previous:
             self._set_combo_data(self.open_world_primary, previous.get("target_id"), "target_id")
         self._open_world_primary_changed()
@@ -360,7 +365,7 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         for level in config.get("levels") or ():
             label = resolve_text_catalog(getattr(self, 'text_catalog', None)).render('frontend.battle_report.analysis.target_conditions.outer_config_changed.text', value=f"{level['level_id']}")
             if level.get("name_zh"):
-                label += f" · {level['name_zh']}"
+                label = joined(" · ", (label, scene(self.text_catalog, level["name_zh"])))
             self.outer_floor_combo.addItem(label, level)
         if isinstance(previous, dict):
             self._set_combo_data(self.outer_floor_combo, previous.get("level_id"), "level_id")
@@ -371,7 +376,7 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         previous = self.clone_activity_combo.currentData()
         self.clone_activity_combo.clear()
         for activity in category.get("activities") or ():
-            self.clone_activity_combo.addItem(activity["name_zh"], activity)
+            self.clone_activity_combo.addItem(game_text(self.text_catalog, "clone_activity", activity["clone_id"], activity["name_zh"]), activity)
         if isinstance(previous, dict):
             self._set_combo_data(
                 self.clone_activity_combo,
@@ -405,9 +410,9 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         previous = self.clone_primary_combo.currentData()
         self.clone_primary_combo.clear()
         for target in targets:
-            label = target["name_zh"]
+            label = target_caption(self.text_catalog, target)
             if target.get("monster_count", 1) > 1:
-                label += f" ×{target['monster_count']}"
+                label = joined("", (label, f" ×{target['monster_count']}"))
             self.clone_primary_combo.addItem(label, target)
         if isinstance(previous, dict):
             self._set_combo_data(
@@ -416,7 +421,7 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
                 "target_id",
             )
         self.clone_targets_label.setText(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.clone_difficulty_changed.clone_targets_label_2') + "、".join(target["name_zh"] for target in targets)
+            joined("", (resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.clone_difficulty_changed.clone_targets_label_2'), joined("、", (target_caption(self.text_catalog, target) for target in targets))))
             if targets else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.clone_difficulty_changed.clone_targets_label')
         )
         self._emit_preset()
@@ -426,7 +431,7 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         previous = self.outer_half_combo.currentData()
         self.outer_half_combo.clear()
         for half in level.get("halves") or ():
-            self.outer_half_combo.addItem(half["name_zh"], half)
+            self.outer_half_combo.addItem(scene(self.text_catalog, half["name_zh"]), half)
         if isinstance(previous, dict):
             self._set_combo_data(self.outer_half_combo, previous.get("stage"), "stage")
         self._outer_half_changed()
@@ -438,21 +443,21 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
         previous = self.outer_primary_combo.currentData()
         self.outer_primary_combo.clear()
         for target in targets:
-            label = f"{target['name_zh']} Lv.{target['monster_level']:.0f}"
+            label = joined("", (target_caption(self.text_catalog, target), f" Lv.{target['monster_level']:.0f}"))
             if target.get("monster_count", 1) > 1:
-                label += f" ×{target['monster_count']}"
+                label = joined("", (label, f" ×{target['monster_count']}"))
             self.outer_primary_combo.addItem(label, target)
         if isinstance(previous, dict):
             self._set_combo_data(self.outer_primary_combo, previous.get("target_id"), "target_id")
         targets_text = (
-            "本分区对象：" + "、".join(target["name_zh"] for target in targets)
-            if targets else "本层没有可用的怪物属性包。"
+            self.text_catalog.render("battle.environment.targets", names=joined("、", (target_caption(self.text_catalog, target) for target in targets)))
+            if targets else self.text_catalog.render("ui.battle_report.outer_half_changed.targets_text_text")
         )
-        targets_text += "\n完整上下半战报保存任一分区后，会自动确认本层两个分区。"
+        targets_text = joined("", (targets_text, self.text_catalog.render("auto.features.battle_report.analysis.target_conditions.outer_half_changed.be8b4796")))
         buff = config.get("season_buff") or {}
         if buff:
-            targets_text += localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.analysis.target_conditions.outer_half_changed.f8ed4c4e8', '\n赛季 Buff：{value}——{value_2}', value=f"{buff['buff_name_zh']}", value_2=f"{buff['description_zh']}")
-        self.outer_targets_label.setText(ui_enum_text(getattr(self, 'text_catalog', None), targets_text))
+            targets_text = joined("", (targets_text, localized_text(getattr(self, 'text_catalog', None), 'auto.features.battle_report.analysis.target_conditions.outer_half_changed.f8ed4c4e8', '\n赛季 Buff：{value}——{value_2}', value=scene(self.text_catalog, buff["buff_name_zh"]), value_2=scene(self.text_catalog, buff["description_zh"]))))
+        self.outer_targets_label.setText(targets_text)
         self._emit_preset()
 
 
@@ -634,15 +639,15 @@ class BattleTargetConditionSelector(FeastConditionMixin, QGroupBox):
     def _option_label(option: dict[str, Any], *, text_catalog=None) -> str:
         effect = str(option.get("effect_kind") or "")
         if effect in {"mechanism_goal", "mechanism"}:
-            return localized_text(text_catalog, 'auto.features.battle_report.analysis.target_conditions.option_label.f8ee88aab', '{value}（目标分值 {value_2}，未判定完成）', value=f"{option.get('description_zh') or ui_enum_text(text_catalog, '目标说明暂未提供')}", value_2=f"{option.get('score', 0)}")
+            return localized_text(text_catalog, 'auto.features.battle_report.analysis.target_conditions.option_label.f8ee88aab', '{value}（目标分值 {value_2}，未判定完成）', value=scene(text_catalog, option.get('description_zh')) or ui_enum_text(text_catalog, '目标说明暂未提供'), value_2=f"{option.get('score', 0)}")
         if effect == "time_limit":
             text = localized_text(text_catalog, 'auto.features.battle_report.analysis.target_conditions.option_label.fa6211d7f', '{value} 秒', value=f"{option.get('limit_seconds', 0)}")
         elif effect in {"health_up", "attack_up", "resistance_up"}:
             text = f"+{float(option.get('add_value') or 0.0) * 100:.0f}%"
         else:
-            text = str(option.get("description_zh") or option["option_id"])
+            text = scene(text_catalog, str(option.get("description_zh") or option["option_id"]))
         score = option.get('score')
-        return localized_text(text_catalog, 'auto.features.battle_report.analysis.target_conditions.option_label.ff82a0665', '{text}（积分 {value}）', text=f'{text}', value=f"{score if score is not None else ui_enum_text(text_catalog, '未知')}")
+        return localized_text(text_catalog, 'auto.features.battle_report.analysis.target_conditions.option_label.ff82a0665', '{text}（积分 {value}）', text=text, value=f"{score if score is not None else ui_enum_text(text_catalog, '未知')}")
 
     @staticmethod
     def _set_combo_data(combo: NoWheelComboBox, wanted: object, key: str | None = None) -> None:

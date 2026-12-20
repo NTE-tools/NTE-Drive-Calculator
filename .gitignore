@@ -103,3 +103,4 @@ nte_capture*.json
 *.key
 *.pfx
 *.p12
+/config/update_credentials.json

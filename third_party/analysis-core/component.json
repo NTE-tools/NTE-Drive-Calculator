@@ -1,6 +1,6 @@
 {
   "engine": "nte-analysis-core",
-  "engine_version": "0.3.15",
+  "engine_version": "0.3.16-rc.3",
   "schema_version": "nte-analysis-response-v1",
   "request_schema_version": "nte-analysis-request-v1",
   "allocator": "mimalloc",
@@ -55,13 +55,13 @@
     "team_axis_graduation_fixed_axis_ratio_v1",
     "team_axis_context_snapshot_compact_v1"
   ],
-  "sha256": "101884df278d2bc4b0ee66ad107607d50fcb2e5ed60a66b6484b2ee081f97039",
-  "size_bytes": 20192256,
-  "source_base_commit": "82fb34da0aec2e7384e248b8dbf015f151e701ff",
-  "source_worktree_modified": true,
+  "sha256": "7eaa77b5fa2b96947578eb76220b767b0b89aff918ebc6df366d7202c3eaa0f6",
+  "size_bytes": 20904960,
+  "source_base_commit": "7079f9682badcf1c0392d4e76214883655a66d6f",
+  "source_worktree_modified": false,
   "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
   "license_sha256": "e0eedba615d5cd1b986afb6c5b3a4b1ae33713e7e9dc74d19daec5e3221f9d2e",
   "dependency_notices_sha256": "3a298a7e765f7a401645648d6c887183e9567ecc6e84f0ed802ffa30b538b78c",
   "scope": "native read-only account and static database loading, frozen battle analysis, replay, robust target fitting, buff and equipment counterfactuals, marginal panel, frozen drive allocation with grid coordinates and bounded blueprint generation; Python owns user input, request freezing, process lifecycle and rendering",
-  "source_input_sha256": "35f1988d46f42e33c34aaab9c4395ce11e37f48b6ae159ea5e2d3bb2a81b9ce8"
+  "source_input_sha256": "998749e03c0433ed76c0816767a6920c0e81ca39b2afdb10c7d12bf091f4b401"
 }

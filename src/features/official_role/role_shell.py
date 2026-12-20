@@ -425,7 +425,7 @@ def _page_my_role(window) -> QWidget:
     save.setObjectName("btnPrimary")
     save.clicked.connect(lambda: _save_profiles(window))
     blueprint = QPushButton(_ui_text('roles.page.page_my_role.blueprint'))
-    blueprint.setToolTip('')
+    blueprint.setToolTip(_ui_text('roles.page.page_my_role.blueprint.hint'))
     blueprint.clicked.connect(lambda: window._go("blueprint"))
     base_weights = QPushButton(_ui_text('roles.page.page_my_role.base_weights'))
     base_weights.setToolTip(plain_tooltip(_ui_text('roles.page.page_my_role.base_weights.hint')))
@@ -557,16 +557,27 @@ def _apply_role_index(window, roles, *, restore_scroll_value: int | None = None)
         return
     tabs = QTabWidget(window.my_role_form_widget)
     tabs.setObjectName("officialRoleTabs")
+    from src.ui.common.game_display import role_title
+
+    catalog = getattr(window, "text_catalog", None)
+    names = dict(signature)
     tab_ids = {}
     for role in roles:
         scroll = QScrollArea(tabs)
         scroll.setWidgetResizable(True)
         scroll.setProperty("loaded", False)
         character_id = int(role["character_id"])
-        index = tabs.addTab(scroll, str(role.get("name_zh") or character_id))
+        index = tabs.addTab(scroll, role_title(catalog, names[character_id], character_id))
         tabs.tabBar().setTabData(index, character_id)
         tab_ids[character_id] = index
 
+    def rebind_titles(start, end):
+        # 标签可拖动；按角色 ID 重绑移动区间，切换语言时不沿用旧下标。
+        for i in range(min(start, end), max(start, end) + 1):
+            cid = tabs.tabBar().tabData(i)
+            tabs.setTabText(i, role_title(catalog, names[cid], cid))
+
+    tabs.tabBar().tabMoved.connect(rebind_titles)
     window._official_role_tab_order_binding = bind_persistent_tab_order(
         tabs,
         item_id_at=lambda index: int(tabs.tabBar().tabData(index)),
@@ -590,7 +601,9 @@ def _apply_role_index(window, roles, *, restore_scroll_value: int | None = None)
     def filter_tabs(text: str = "") -> None:
         keyword = text.strip()
         for index in range(tabs.count()):
-            tabs.setTabVisible(index, not keyword or match_pinyin(tabs.tabText(index), keyword))
+            original = names[tabs.tabBar().tabData(index)]
+            tabs.setTabVisible(index, not keyword or match_pinyin(original, keyword)
+                               or keyword.casefold() in tabs.tabText(index).casefold())
 
     tabs.currentChanged.connect(load_visible)
     previous_filter = getattr(window, "_official_role_search_filter", None)

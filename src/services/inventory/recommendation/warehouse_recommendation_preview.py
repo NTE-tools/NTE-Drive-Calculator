@@ -137,7 +137,7 @@ def build_preview(
     if config != stored_config or matching != stored_matching:
         raise ValueError('规则有未保存修改，请先保存后再计算建议。')
     with warehouse_staging(config_dir, staging).freeze(
-        static_database, files[2], cancel_check=cancel_check, timings=timings,
+        static_database, files[2], cancel_check=cancel_check, timings=timings, check_context=check_context,
     ) as workspace:
         frozen = timed_call(timings, "input.freeze", freeze_warehouse_calculation_inputs,
             database, workspace.static, workspace.config, include_profiles=bool(intelligent),

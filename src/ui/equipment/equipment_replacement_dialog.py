@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import field_caption, joined
+from src.ui.common.gear_text import gear_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, plain_tooltip, resolve_text_catalog
@@ -285,7 +287,7 @@ def show_equipment_replacement_dialog(
         "ui.equipment_replacement.header.review" if review
         else "ui.equipment_replacement.header.current",
         "比较评分角色：{role_name}" if review else "装配角色：{role_name}",
-        role_name=role_name,
+        role_name=gear_text(text_catalog, role_name, "character"),
     )
                     + (resolve_text_catalog(text_catalog).render('ui.equipment.show_equipment_replacement_dialog.header') if review else ''))
     header.setStyleSheet(themed_style(
@@ -492,10 +494,14 @@ def show_equipment_replacement_dialog(
             if choice.direct_damage_score is None
             else f"{float(choice.direct_damage_score):.2f}%"
         )
-        comparison_text.setText(
-            resolve_text_catalog(text_catalog).render('ui.equipment.select.comparison_text', value=f"{choice.item_view.get('display_name') or choice.key}", current_direct_text=f'{current_direct_text}', selected_direct_text=f'{selected_direct_text}')
-            + (f"\n{choice.note}" if choice.note else "")
+        shown = field_caption(text_catalog, choice.item_view.get("display_name") or choice.key,
+                              "equipment_item", "equipment_suit")
+        summary = resolve_text_catalog(text_catalog).render(
+            "ui.equipment.select.comparison_text", value=shown, current_direct_text=current_direct_text,
+            selected_direct_text=selected_direct_text,
         )
+        comparison_text.setText(joined("\n", (summary, field_caption(text_catalog, choice.note)))
+                                if choice.note else summary)
         if review is not None:
             comparison_text.setTextFormat(Qt.RichText)
             comparison_text.setText(review_comparison_html(current, choice, text_catalog=text_catalog))
@@ -526,7 +532,9 @@ def show_equipment_replacement_dialog(
             parent=content,
             text_catalog=text_catalog,
         )
-        card.setToolTip(plain_tooltip(resolve_text_catalog(text_catalog).render('ui.equipment.append_candidate.card') + card.toolTip()))
+        # 仓库复核需要查看冻结权重；普通替换仍隐藏卡片提示。
+        if review is None:
+            card.setToolTip("")
         candidate_widgets[choice.key] = card
         grid.addWidget(
             card,

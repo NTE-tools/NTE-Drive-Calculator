@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label
 from src.ui.common.enum_text import ui_enum_text
@@ -127,21 +130,21 @@ def present_effects(
             text_catalog,
             "static_catalog.fork_components.effects.timing.applied",
             "{events}时生效",
-            events="、".join(applied),
+            events=joined("、", applied),
         ))
     if removed:
         timing_parts.append(localized_text(
             text_catalog,
             "static_catalog.fork_components.effects.timing.removed",
             "{events}时结束",
-            events="、".join(removed),
+            events=joined("、", removed),
         ))
     result = (
         localized_text(
             text_catalog,
             "static_catalog.fork_components.effects.result.properties",
             "影响{properties}，具体数值以当前混频技能说明为准",
-            properties="、".join(properties),
+            properties=joined("、", (gear_text(text_catalog, name) for name in properties)),
         )
         if properties else localized_text(
             text_catalog,
@@ -164,7 +167,7 @@ def present_effects(
         "仅在技能说明所述的攻击或状态下生效",
     ) if has_condition else None
     return ForkEffectPresentation(
-        timing="；".join(timing_parts) or localized_text(
+        timing=joined("；", timing_parts) or localized_text(
             text_catalog,
             "static_catalog.fork_components.effects.timing.fallback",
             "随技能说明所述条件生效",
@@ -232,6 +235,16 @@ def clear_layout(layout: QLayout) -> None:
             clear_layout(child)
 
 
+def material_cost_text(costs, text_catalog):
+    # 数量与身份保持原样，名称在控件刷新时按物品 ID 重新投影。
+    return joined("、", (
+        joined(" × ", (
+            game_text(text_catalog, "progression_item", cost.canonical_item_id or cost.raw_item_id, cost.display_name),
+            cost.amount_text,
+        )) for cost in costs
+    ))
+
+
 def breakthrough_cost_text(
     stage: ForkBreakthrough | None,
     item_names: ForkItemDisplayNameService,
@@ -248,7 +261,7 @@ def breakthrough_cost_text(
         item_names.present_costs(stage.item_costs),
         item_names.present_costs(stage.gold_costs),
     )
-    text = item_names.player_text((*costs[0], *costs[1]))
+    text = material_cost_text((*costs[0], *costs[1]), text_catalog)
     if not text:
         text = localized_text(
             text_catalog,
@@ -269,6 +282,7 @@ class ForkCharacterCard(QFrame):
         character: CharacterSummary,
         *,
         relation_label: str,
+        text_catalog=None,
         art_path: Path | None,
         parent: QWidget | None = None,
     ) -> None:
@@ -295,7 +309,7 @@ class ForkCharacterCard(QFrame):
                     Qt.TransformationMode.SmoothTransformation,
                 ))
         layout.addWidget(image, 0, 0, 2, 1)
-        name = plain_label(character.name_zh, self)
+        name = plain_label(game_text(text_catalog, "character", character.character_id, character.name_zh), self)
         name.setStyleSheet(themed_style("color:#f0f6fc;font-weight:800;"))
         layout.addWidget(name, 0, 1)
         relation = plain_label(relation_label, self)

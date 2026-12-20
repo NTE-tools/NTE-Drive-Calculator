@@ -3,7 +3,10 @@
 
 from __future__ import annotations
 
-from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
+from html import escape
+
+from src.ui.common.live_language import Rendered
+from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog, rich_label
 from PySide6.QtCore import QEvent, Qt, QSize
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
@@ -41,19 +44,42 @@ def _button_style(checked: bool) -> str:
     )
 
 
-def type_range_summary(type_scope: str, shape_count: int, shape_total: int, set_count: int, set_total: int) -> str:
+def type_range_label():
+    """摘要仅解析本模块生成的状态标记；其他标签仍用纯文本。"""
+    label = rich_label("")
+    label.setWordWrap(False)
+    return label
+
+
+def type_range_summary(type_scope: str, shape_count: int, shape_total: int,
+                       set_count: int, set_total: int, *, text_catalog=None) -> str:
     """选择保留在草稿中，只有处理类别内的范围计入本次生效数量。"""
+    return _RangeSummary(resolve_text_catalog(text_catalog), type_scope, shape_count, shape_total, set_count, set_total)
+
+
+class _RangeSummary(Rendered):
+    """切换语言时从冻结的范围和数量重新生成标记，不能直接翻译 HTML。"""
+
+    def __new__(cls, catalog, *counts):
+        value = super().__new__(cls, _range_markup(catalog, *counts))
+        value.counts = counts
+        return value
+
+    def translated(self, catalog):
+        return _range_markup(catalog, *self.counts)
+
+
+def _range_markup(catalog, type_scope, shape_count, shape_total, set_count, set_total):
     parts = []
     for kind, label, count, total in (
-        ("drive", "驱动", shape_count, shape_total),
-        ("tape", "卡带", set_count, set_total),
+        ("drive", catalog.render("warehouse.management.rules.type_drive"), shape_count, shape_total),
+        ("tape", catalog.render("warehouse.management.rules.type_tape"), set_count, set_total),
     ):
-        parts.append(
-            f"{label} {count}/{total}"
-            if type_scope in {"all", kind}
-            else f'<span style="color:{theme_color("#f85149")}">{label} 0/0</span>'
-        )
-    return "，".join(parts)
+        active = type_scope in {"all", kind}
+        text = escape(f"{label} {count}/{total}" if active else f"{label} 0/0")
+        parts.append(text if active else f'<span style="color:{theme_color("#f85149")}">{text}</span>')
+    separator = "，" if catalog.locale.startswith("zh") or catalog.locale == "qps-ploc" else ", "
+    return separator.join(parts)
 
 
 class TypeRangeDialog(QDialog):
@@ -80,8 +106,7 @@ class TypeRangeDialog(QDialog):
 
         root = QVBoxLayout(self)
         root.setSpacing(12)
-        self.range_summary = plain_label()
-        self.range_summary.setWordWrap(False)
+        self.range_summary = type_range_label()
         root.addWidget(self.range_summary)
         root.addWidget(self._build_shape_section(set(selected_shape_ids)))
         root.addWidget(self._build_set_section(set(selected_set_names)), 1)
@@ -106,6 +131,7 @@ class TypeRangeDialog(QDialog):
                 len(self.shape_options),
                 len(sets),
                 len(self.set_options),
+                text_catalog=self.text_catalog,
             )
         )
 

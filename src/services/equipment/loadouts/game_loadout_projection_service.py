@@ -167,6 +167,18 @@ def _module_assignments(
     return tuple(assignments)
 
 
+def _is_native_inventory_snapshot(user_dao: Any, snapshot_id: int) -> bool:
+    """区分中风险原生同步与低风险抓包快照：原生快照在原始载荷中带 native_snapshot。"""
+    raw_reader = getattr(user_dao, "raw_snapshot", None)
+    if not callable(raw_reader):
+        return True
+    raw = raw_reader(snapshot_id)
+    if not isinstance(raw, Mapping):
+        return False
+    payload = raw.get("params") if raw.get("method") == "event.inventory.snapshot" else raw
+    return isinstance(payload, Mapping) and isinstance(payload.get("native_snapshot"), Mapping)
+
+
 class GameLoadoutProjectionService:
     """Read and import game-observed loadouts from one immutable snapshot."""
 
@@ -206,6 +218,20 @@ class GameLoadoutProjectionService:
                     text_catalog,
                     "equipment.game_loadout.message.unsupported_source",
                     "当前快照不是 nte-core 同步结果，没有可靠的游戏内装备归属。",
+                ),
+                int(summary.get("equipped_count") or 0),
+                (),
+            )
+        if not _is_native_inventory_snapshot(self.user_dao, snapshot_id):
+            return GameLoadoutSnapshotProjection(
+                snapshot_id,
+                source,
+                captured_at,
+                False,
+                localized_text(
+                    text_catalog,
+                    "equipment.game_loadout.message.packet_capture_unsupported",
+                    "游戏配装信息无法通过低风险抓包获得，请使用中风险数据同步。",
                 ),
                 int(summary.get("equipped_count") or 0),
                 (),
@@ -365,6 +391,14 @@ class GameLoadoutProjectionService:
                 for request in requests
             ):
                 raise GameLoadoutProjectionError("背包快照已经变化，请刷新游戏内模式后重试。")
+            if not _is_native_inventory_snapshot(self.user_dao, int(current_snapshot_id)):
+                raise GameLoadoutProjectionError(
+                    localized_text(
+                        text_catalog,
+                        "equipment.game_loadout.message.packet_capture_unsupported",
+                        "游戏配装信息无法通过低风险抓包获得，请使用中风险数据同步。",
+                    )
+                )
             all_items = self.user_dao.list_inventory_items(
                 int(current_snapshot_id),
                 equipped=True,
@@ -374,7 +408,6 @@ class GameLoadoutProjectionService:
                 character_id = item.get("equipped_character_id")
                 if character_id is not None:
                     items_by_character[int(character_id)].append(dict(item))
-    
             for request in requests:
                 projection = request.projection
                 current_items = items_by_character.get(projection.character_id, [])
@@ -386,10 +419,6 @@ class GameLoadoutProjectionService:
             if validate is not None:
                 validate()
 
-        validate_source()
-
-        plans = []
-        character_ids: set[int] = set()
         for request in requests:
             check()
             projection = request.projection
@@ -397,6 +426,14 @@ class GameLoadoutProjectionService:
                 raise GameLoadoutProjectionError(
                     projection.reason or f"[{projection.role_name}] 当前游戏内方案不可导入。"
                 )  # ui-text: internal
+
+        validate_source()
+
+        plans = []
+        character_ids: set[int] = set()
+        for request in requests:
+            check()
+            projection = request.projection
             if projection.character_id in character_ids:
                 raise GameLoadoutProjectionError("批量导入中不能重复包含同一角色。")
             character_ids.add(projection.character_id)

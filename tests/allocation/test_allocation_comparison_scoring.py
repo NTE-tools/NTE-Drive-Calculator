@@ -12,6 +12,7 @@ from src.services.allocation.results.comparison_scoring import (
     comparison_display_item,
     comparison_notice,
     persist_comparison_diff,
+    verify_result_batches,
 )
 from src.services.equipment.loadouts.weighted_loadout_comparison_service import (
     freeze_role_loadout_comparisons,
@@ -330,3 +331,74 @@ def test_comparison_matrix_chunks_large_inputs_without_losing_tail_or_swallowing
         with pytest.raises(CancelledError):
             score_comparison_batches([(basis, entries)], checkpoint=cancelled)
         dispatch.assert_not_called()
+
+
+def test_result_verification_batches_slots_and_distinct_role_weights():
+    from dataclasses import replace
+
+    basis = scorer()
+    other = replace(basis, character_id=1004, zero_weight_stats=("攻击力",))
+    drive = dict(type="drive", area=2, sub_stats={"攻击力": 12}, quality="Gold")
+    expected = basis.engine.calculate_drive_score(SimpleNamespace(**drive), basis.weights, basis.max_weight)
+    assert expected > 0
+    first = [dict(drive, score=expected), dict(drive, score=expected + .01)]
+    second = [dict(drive, score=0), dict(drive, score=expected, grade="A")]
+    extra = [dict(drive, score=expected + .012), dict(drive, virtual=True, score=0), dict(drive)]
+    with patch.object(basis.engine, "prepare_scores", wraps=basis.engine.prepare_scores) as dispatch:
+        verify_result_batches([(basis, first), (other, second), (basis, extra)])
+    assert dispatch.call_count == 1
+    assert len(dispatch.call_args.kwargs["profiles"]) == 2
+    assert [x["score"] for x in first] == [expected, expected + .01]
+    assert second[0]["score"] == extra[1]["score"] == 0
+    for row in (second[1], extra[0], extra[2]):
+        assert "score" not in row and "grade" not in row and row["comparison_score_unavailable"]
+
+
+def test_save_reuses_verified_additions_only_for_unchanged_selected_slot():
+    from src.services.allocation.results.slot_comparisons import (
+        refresh_legacy_slot_comparisons, selected_legacy_comparison_diffs,
+    )
+
+    dao = UserDao()
+    dao.slots.append(dict(dao.slots[0], slot_id=10, slot_key="alternate"))
+    basis = scorer()
+    frozen = freeze_role_loadout_comparisons(dao, StaticDao(), 1003, basis)
+    score = basis.score_inventory_item(item())
+    drive = dict(uid="new", area=2, quality="Gold", sub_stats={"攻击力": 12}, score=score)
+    plans = {"r": {"assigned_set_drives": [drive]}}
+    preview = refresh_legacy_slot_comparisons({"r": frozen}, plans)
+    targets = {"r": (1003, 10)}
+    with patch.object(basis.engine, "prepare_scores", wraps=basis.engine.prepare_scores) as dispatch:
+        saved = selected_legacy_comparison_diffs(preview, deepcopy(plans), targets)
+        assert saved["r"] == select_frozen_comparison(preview["r"], 10)
+        assert not dispatch.called
+        with pytest.raises(RuntimeError):
+            selected_legacy_comparison_diffs(preview, plans, {"r": (1003, 99)})
+        drive["score"] += 1
+        changed = selected_legacy_comparison_diffs(preview, plans, targets)
+        assert dispatch.call_count == 1 and len(dispatch.call_args.args[0]) == 1
+        assert changed["r"]["added"][0]["comparison_score_unavailable"]
+        assert preview["r"][1].diff["added"][0]["score"] == score
+        drive["uid"] = "nte-module-1-10"
+        assert not selected_legacy_comparison_diffs(preview, plans, targets)["r"]["changed"]
+
+
+def test_selected_role_catalog_matches_full_official_and_custom_inputs(tmp_path):
+    from src.services.allocation.execution import legacy_allocation_static_catalog as catalog
+    from src.storage.sqlite.user_data_dao import UserDataDao
+    from tests.allocation.direct_catalog_fixture import ROOT, create_catalog_case
+
+    case = create_catalog_case(tmp_path)
+    with UserDataDao(case["user_database_path"]) as dao:
+        dao.create_custom_character("Fixture")
+    args = dict(config_dir=ROOT / "config", user_database_path=case["user_database_path"],
+                static_database_path=case["static_database_path"])
+    full = catalog.build_legacy_allocation_static_catalog(**args)
+    selected = frozenset((case["selected_role"], "Fixture"))
+    with patch.object(catalog, "load_official_role_detail", wraps=catalog.load_official_role_detail) as load:
+        subset = catalog.build_legacy_allocation_static_catalog(**args, selected_roles=selected)
+        assert load.call_count == 1
+    assert subset.roles_db == {name: full.roles_db[name] for name in selected}
+    assert subset.board_matrices == {name: full.board_matrices[name] for name in selected}
+    assert subset.sets_db == full.sets_db
+    assert subset.fork_ids_by_name == full.fork_ids_by_name

@@ -1,4 +1,5 @@
 # 用明确槽位身份选择倒带推荐的角色方案。
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from PySide6.QtCore import QSize
@@ -15,7 +16,7 @@ class RewindSlotPicker(QDialog):
     def __init__(self, parent, role, selected_reference, *, text_catalog=None):
         super().__init__(parent)
         self.text_catalog = resolve_text_catalog(text_catalog)
-        self.setWindowTitle(resolve_text_catalog(text_catalog).render('ui.toolbox.init.self_3', name=f'{role.name}'))
+        self.setWindowTitle(resolve_text_catalog(text_catalog).render('ui.toolbox.init.self_3', name=(role.name if role.is_custom else game_text(self.text_catalog, "character", role.character_id, role.name))))
         self.setStyleSheet(current_style_sheet())
         self._references = {}
         root = QVBoxLayout(self)

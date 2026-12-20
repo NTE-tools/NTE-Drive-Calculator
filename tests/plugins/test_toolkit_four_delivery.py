@@ -15,7 +15,7 @@ from tests.plugins.test_shared_market_offer import _sha
 
 
 @pytest.fixture
-def toolkit(tmp_path, monkeypatch):
+def toolkit(tmp_path):
     root, p = make_bundle(tmp_path)
     p.update(layout=nb.SPLIT_PLUGIN_LAYOUT, plugin_policy=nb.TOOLKIT_POLICY)
     p["capabilities"].extend(["hud.configure.v1", "performance.overlay.v1", "calc.quick_wheel.v2"])
@@ -34,20 +34,20 @@ def toolkit(tmp_path, monkeypatch):
         p["file_sizes"][name] = len(data)
         return {"size": len(data), "sha256": _sha(path)}
 
+    # 最小 x64 DLL 头和一个空节，不含版本资源，也不执行。
+    image = bytearray(64 + 24 + 112 + 40)
+    image[:2] = b"MZ"
+    image[60] = 64
+    image[64:71] = b"PE\0\0\x64\x86\x01"
+    image[84] = 112
+    image[87:90] = b"\x20\x0b\x02"
     members, binaries = {}, {}
     for role, name in nb.TOOLKIT_PATHS.items():
-        facts = members[name] = add(role, "native/" + name, ("fixture:" + role).encode())
+        facts = members[name] = add(role, "native/" + name, bytes(image) + role.encode())
         binaries[Path(name).name] = dict(
             sha256=facts["sha256"], functions=1, packed=role != "host",
             receipt_sha256="e" * 64, original_sha256="f" * 64,
             profile={"name": "selected-functions-v1", "options": ["StripDebugInfo"] + ([] if role == "host" else ["Pack"])})
-    def resource(path, name):
-        for role, relative in nb.TOOLKIT_PATHS.items():
-            if name == Path(relative).name and path.read_bytes() == ("fixture:" + role).encode():
-                return (6, 1, 3)
-        raise ValueError("invalid test component")
-
-    monkeypatch.setattr("src.integrations.components._toolkit_pe.read_version", resource)
     p["protection"] = dict(tool="VMProtect", policy_sha256="e" * 64, binaries=binaries)
     meta = dict(layout=p["layout"], sourceTreeSha256=p["input_digests"]["capture"],
                 sourceCommit=p["source_commits"]["capture"], configuration="Release",
@@ -132,7 +132,109 @@ def test_frame_overlay_does_not_claim_trace_or_connect_to_query():
     finally:
         session.close()
 
-def test_background_cleanup_preserves_dps_installation(tmp_path, toolkit):
+@pytest.mark.parametrize("background", [False, True])
+def test_cleanup_only_external_sidecars(tmp_path, toolkit, background):
+    from src.integrations.components.native_files import cleanup_manual_native_plugin, cleanup_native_plugin
+
+    root, _ = toolkit
+    game = tmp_path / "metadata-only"
+    game.mkdir()
+    exe = game / "HTGame.exe"
+    exe.touch()
+    files = {name: name.encode() for name in (
+        ".nte-proxy.json", ".nte-proxy.lock", ".nte-shared-market.json", "user-config.json",
+    )}
+    for name, data in files.items():
+        (game / name).write_bytes(data)
+    args = dict(game_executable_path=exe, managed_files={"d3d12.dll": "a" * 64}, game_running=lambda: False)
+    cleanup = cleanup_native_plugin if background else cleanup_manual_native_plugin
+    if not background:
+        args["application_root"] = root
+    marker = game / ".nte-shared-switch"
+    marker.touch()
+    assert cleanup(**args).status == "conflict"
+    assert marker.exists()
+    marker.unlink()
+    assert cleanup(**args).status == "cleaned"
+    assert all((game / name).read_bytes() == data for name, data in files.items())
+
+
+def test_cleanup_preserves_external_catalog_and_lock(tmp_path, toolkit):
+    from src.integrations.components.native_files import cleanup_manual_native_plugin
+
+    root, _ = toolkit
+    game = tmp_path / "sidecars"
+    game.mkdir()
+    _deploy("d3d12", root, game)
+    files = (".nte-shared-market.json", ".nte-proxy.lock", "plugins/user-config.json")
+    for name in files:
+        (game / name).write_bytes(b"keep")
+    result = cleanup_manual_native_plugin(application_root=root, game_executable_path=game / "HTGame.exe",
+                                          managed_files={}, game_running=lambda: False)
+    assert result.status == "cleaned"
+    assert all((game / name).read_bytes() == b"keep" for name in files)
+    assert not any((game / name).exists() for name in nb.TOOLKIT_PATHS.values())
+
+
+@pytest.mark.parametrize("layout", ["legacy", "native-capture-v1"])
+def test_cleanup_removes_verified_shared_dlls_while_preserving_dps_files(tmp_path, monkeypatch, toolkit, layout):
+    from tests.plugins.test_native_plugin_runtime import setup_runtime
+
+    root, _ = toolkit
+    rt_dir = tmp_path / "rt"
+    rt_dir.mkdir()
+    runtime, policy, exe, _ = setup_runtime(rt_dir, monkeypatch, deployed=False)
+    runtime.root = root
+    game = exe.parent
+    _deploy("d3d12", root, game)
+    receipt = game / ".nte-proxy.json"
+    receipt.write_bytes(b"external-receipt")
+    other_plugin = game / "plugins/NTE_PluginOther.dll"
+    other_config = game / "plugins/user-config.json"
+    other_plugin.write_bytes(b"other-dps-plugin")
+    other_config.write_bytes(b"user-cfg")
+    (game / ".nte-shared-market.json").write_bytes(b"old")
+    policy.update_deployment(dict(loading_method="native-capture", deployment_layout=layout,
+                                  game_executable=str(exe)))
+    policy.set_paused(True)
+    policy.set_cleanup_pending(True)
+    runtime.cleanup(allow_unrecorded_legacy_workspace=True)
+    assert not policy.settings.pending_cleanup
+    assert not any((game / name).exists() for name in nb.TOOLKIT_PATHS.values())
+    assert receipt.read_bytes() == b"external-receipt"
+    assert other_plugin.read_bytes() == b"other-dps-plugin"
+    assert other_config.read_bytes() == b"user-cfg"
+    assert (game / ".nte-shared-market.json").read_bytes() == b"old"
+
+
+def test_manual_cleanup_with_dps_receipt_cleans_known_shared_and_guards_unknown(tmp_path, toolkit):
+    from src.integrations.components.native_files import cleanup_manual_native_plugin
+
+    root, _ = toolkit
+    game = tmp_path / "manual-game"
+    game.mkdir()
+    _deploy("d3d12", root, game)
+    receipt = game / ".nte-proxy.json"
+    receipt.write_bytes(b"external")
+    other_plugin = game / "plugins/NTE_PluginOther.dll"
+    other_plugin.write_bytes(b"other-dps-plugin")
+    args = dict(application_root=root, game_executable_path=game / "HTGame.exe",
+                managed_files={}, game_running=lambda: False)
+    result = cleanup_manual_native_plugin(**args)
+    assert result.status == "cleaned"
+    assert not any((game / name).exists() for name in nb.TOOLKIT_PATHS.values())
+    assert receipt.read_bytes() == b"external"
+    assert other_plugin.read_bytes() == b"other-dps-plugin"
+
+    # 存在未知构建时仍拒绝删除并保留现场。
+    (game / "d3d12.dll").write_bytes(b"unknown-host")
+    conflict = cleanup_manual_native_plugin(**args)
+    assert conflict.status == "conflict"
+    assert (game / "d3d12.dll").read_bytes() == b"unknown-host"
+    assert receipt.read_bytes() == b"external"
+
+
+def test_background_cleanup_cleans_recorded_shared_and_preserves_dps_sidecars(tmp_path, toolkit):
     from src.integrations.components.native_files import cleanup_native_plugin
 
     root, _ = toolkit
@@ -140,53 +242,77 @@ def test_background_cleanup_preserves_dps_installation(tmp_path, toolkit):
     game.mkdir()
     _deploy("d3d12", root, game)
     receipt = game / ".nte-proxy.json"
-    host = nb.TOOLKIT_PATHS["host"]
-    receipt.write_text(json.dumps({"schema": 1, "files": [
-        {"path": host, "sha256": list(bytes.fromhex(_sha(game / host)))},
-    ]}), encoding="utf-8")
-    names = {*nb.TOOLKIT_PATHS.values(), receipt.name}
-    before = {name: (game / name).read_bytes() for name in names}
-    result = cleanup_native_plugin(
+    receipt.write_bytes(b"external")
+    other_plugin = game / "plugins/NTE_PluginOther.dll"
+    other_plugin.write_bytes(b"other-dps-plugin")
+    managed = {name: _sha(game / name) for name in nb.TOOLKIT_PATHS.values()}
+    # 摘要不匹配时仍保留现场。
+    mismatch = cleanup_native_plugin(
         game_executable_path=game / "HTGame.exe",
-        managed_files={host: "b" * 64}, game_running=lambda: False,
+        managed_files={**managed, "d3d12.dll": "b" * 64}, game_running=lambda: False,
     )
-    assert result.status == "conflict"
-    assert before == {name: (game / name).read_bytes() for name in names}
+    assert mismatch.status == "conflict"
+    assert all((game / name).exists() for name in nb.TOOLKIT_PATHS.values())
+    # 摘要匹配时移除四共用件，保留 DPS 回执与其他插件。
+    cleaned = cleanup_native_plugin(
+        game_executable_path=game / "HTGame.exe",
+        managed_files=managed, game_running=lambda: False,
+    )
+    assert cleaned.status == "cleaned"
+    assert not any((game / name).exists() for name in nb.TOOLKIT_PATHS.values())
+    assert receipt.read_bytes() == b"external"
+    assert other_plugin.read_bytes() == b"other-dps-plugin"
 
 
-@pytest.mark.parametrize("version,automatic,explicit", [
-    ((6, 1, 1), True, True), ((6, 1, 2), False, True),
-    ((6, 1, 3), False, False), ((6, 1, 10), False, False),
-])
-def test_peer_version_and_receipt(tmp_path, toolkit, monkeypatch, version, automatic, explicit):
-    from src.integrations.components import _toolkit_pe
+@pytest.mark.parametrize("role", list(nb.TOOLKIT_PATHS))
+@pytest.mark.parametrize("case", ["exact", "unknown", "known", "managed"])
+def test_peer_digest_and_receipt(tmp_path, toolkit, role, case):
     from src.integrations.components.shared_catalog_discovery import prepare_shared_proxy_update
 
-    root, _ = toolkit
+    root, payload = toolkit
     game = tmp_path / "peer"
     game.mkdir()
     _deploy("d3d12", root, game)
-    name = nb.TOOLKIT_PATHS["capture_plugin"]
-    (game / name).write_bytes(b"peer")
+    name = nb.TOOLKIT_PATHS[role]
+    member = game / name
     receipt = game / ".nte-proxy.json"
-    receipt.write_bytes(b"external")
-    reader = _toolkit_pe.read_version
-    monkeypatch.setattr(_toolkit_pe, "read_version",
-                        lambda p, n: version if p == game / name else reader(p, n))
+    if case != "known":
+        receipt.write_bytes(b"external")
+    if case != "exact":
+        member.write_bytes(b"peer")
+    if case in ("known", "managed"):
+        payload["upgrade_from"] = {name: [_sha(member)]}
+        write_manifest(root, payload)
+    extra_plugin = game / "plugins/NTE_PluginOther.dll"
+    extra_config = game / "plugins/user-config.json"
+    extra_plugin.write_bytes(b"other-dps-plugin")
+    extra_config.write_bytes(b"user-cfg")
     bundle = nb.inspect_native_plugin_bundle(root)
-    plan = prepare_shared_proxy_update(root, game, bundle)
-    assert plan.changes_files == plan.waits_for_version_confirmation == automatic
-    from src.integrations.components.shared_catalog_discovery import observe_runtime_shared_catalog
+    assert bundle.ready
+    before = member.read_bytes()
+    if case == "unknown":
+        with pytest.raises(ValueError):
+            prepare_shared_proxy_update(root, game, bundle, prefer_packaged_upgrade=True)
+        with pytest.raises(NativeComponentExistingSetUnverified):
+            _deploy("d3d12", root, game)
+    else:
+        plan = prepare_shared_proxy_update(root, game, bundle)
+        expect_upgrade = case in ("known", "managed")
+        assert plan.changes_files == plan.waits_for_version_confirmation == expect_upgrade
+        assert plan.pending_dlls == ({name} if expect_upgrade else set())
+    workspace = inspect_native_loader_workspace(application_root=root, workspace_path=game, bundle_inspection=bundle)
     inspection = inspect_deployed_native_plugin(
         application_root=root, game_executable_path=game / "HTGame.exe", bundle_inspection=bundle,
     )
-    shared = observe_runtime_shared_catalog(inspection, bundle)
-    assert not inspection.files_compatible
-    assert inspection.runtime_files_compatible == (not automatic)
-    assert bool(shared and shared.reusable and shared.calc_files_ready) == (not automatic)
-    assert prepare_shared_proxy_update(root, game, bundle, prefer_packaged_upgrade=True).changes_files == explicit
-    assert receipt.read_bytes() == b"external"
-    assert (game / name).read_bytes() == b"peer"
+    assert workspace.files_compatible == inspection.runtime_files_compatible == (case == "exact")
+    assert member.read_bytes() == before
+    if case in ("known", "managed"):
+        _deploy("d3d12", root, game)
+        assert _sha(member) == bundle.files[bundle.roles[role]]
+    if case != "known":
+        assert receipt.read_bytes() == b"external"
+    assert extra_plugin.read_bytes() == b"other-dps-plugin"
+    assert extra_config.read_bytes() == b"user-cfg"
 
 
 def test_background_cleanup_preserves_unreceipted_replacement(tmp_path, toolkit):
@@ -262,3 +388,32 @@ def test_large_toolkit_checks_every_member_on_each_start(toolkit):
     assert "support/7.txt" in report.issues[0] and "support/39.txt" in report.issues[1]
     with pytest.raises(ValueError):
         nb.resolve_native_session_bundle(root)
+
+
+@pytest.mark.parametrize("case", ["wrong_machine", "truncated"])
+def test_bad_dll_structure(toolkit, case):
+    root, payload = toolkit
+    path = root / payload["roles"]["host"]
+    data = bytearray(path.read_bytes())
+    data[68] = 0
+    if case == "truncated":
+        data[68] = 0x64
+        del data[200:]
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="truncated section|not an x64 DLL"):
+        nb._validate_x64_dll(path)
+
+
+def test_shipped_toolkit_matches_release_inputs():
+    from tools.release.native_component_bundle_build import native_component_build_inputs
+
+    root = Path(__file__).resolve().parents[2]
+    bundle = nb.inspect_native_plugin_bundle(root)
+    assert bundle.ready and nb.TOOLKIT_ROLE in bundle.roles
+    profile = json.loads((root / bundle.roles[nb.TOOLKIT_ROLE]).read_text(encoding="utf-8"))
+    assert profile["buildProperties"]["NteCalcDefaults"] is True
+    for role in nb.TOOLKIT_PATHS:
+        source = bundle.roles[role]
+        assert _sha(root / source) == bundle.files[source]
+        assert (root / source).stat().st_size == bundle.file_sizes[source]
+    assert native_component_build_inputs(root)

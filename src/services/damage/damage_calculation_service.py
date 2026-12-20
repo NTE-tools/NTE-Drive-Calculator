@@ -472,7 +472,7 @@ def calculate_effective_resistance(
 def calculate_resistance_multiplier(effective_resistance: float) -> float:
     if effective_resistance >= 0:
         return 1 - effective_resistance
-    return 1 - effective_resistance / 1.10
+    return 1 - effective_resistance / (1 - effective_resistance)
 
 
 def calculate_independent_multiplier(bonuses: tuple[float, ...]) -> float:

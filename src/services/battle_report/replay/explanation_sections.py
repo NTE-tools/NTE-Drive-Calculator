@@ -417,12 +417,12 @@ def _resistance_formula_lines(
         branch_formula = localized_text(
             text_catalog,
             "battle_report.explanation.resistance.branch_negative",
-            "1 - 有效抗性 / 1.10",
+            "1 - 有效抗性 / (1 - 有效抗性)",
         )
     branch_substitution = (
         f"1 - {effective * 100:g}%"
         if effective >= 0
-        else f"1 - ({effective * 100:g}% / 1.10)"
+        else f"1 - ({effective * 100:g}%) / (1 - ({effective * 100:g}%))"
     )
     return [
         localized_text(

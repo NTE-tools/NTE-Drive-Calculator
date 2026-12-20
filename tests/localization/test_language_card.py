@@ -66,22 +66,23 @@ def retire(app, card):
     app.processEvents()
 
 
-def test_import_confirm_and_choose_chinese_is_explicit_without_hot_switch_or_restart(app, service, monkeypatch):
+def test_import_then_activate_and_switch_back_without_restart(app, service, monkeypatch):
     sample = ROOT / "docs/examples/locales/qps-ploc.json"
     card = LanguageSettingsWidget(service)
     card.show()
     active = service.startup().catalog
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_args: (str(sample), ""))
     try:
-        assert [button.text() for button in card.findChildren(QPushButton)] == ["确认语言", "导入文本补丁"]
+        assert [button.text() for button in card.findChildren(QPushButton)] == ["导入"]
+        assert card.install_button.accessibleName() == "导入文本补丁"
         texts = [label.text() for label in card.findChildren(QLabel)]
         assert service.startup().catalog.render("settings.language.scope") not in texts
         assert service.startup().catalog.render("settings.language.restart") not in texts
         QTest.mouseClick(card.install_button, Qt.LeftButton)
         wait_for(app, lambda: not card.is_running())
         assert service.preferred_locale() == "zh-CN"
-        assert card.combo.currentData() == "qps-ploc"
-        assert "当前语言不变" in card.status.text()
+        assert card.combo.currentData() == "zh-CN"
+        assert "已安装" in card.status.text()
         bad = service.preferences.path.parent / "bad-catalog.json"
         malformed_locale = json.loads(sample.read_text(encoding="utf-8"))
         malformed_locale["locale"] = "qps-Ploc"
@@ -91,15 +92,15 @@ def test_import_confirm_and_choose_chinese_is_explicit_without_hot_switch_or_res
             QTest.mouseClick(card.install_button, Qt.LeftButton)
             wait_for(app, lambda: not card.is_running())
             assert "补丁缺失或格式有误" in card.status.text()
-            assert card.combo.currentData() == "qps-ploc"
+            assert card.combo.currentData() == "zh-CN"
             assert service.preferred_locale() == "zh-CN"
-        QTest.mouseClick(card.confirm_button, Qt.LeftButton)
+        card.combo.setCurrentIndex(card.combo.findData("qps-ploc"))
+        card.combo.activated.emit(card.combo.currentIndex())
         wait_for(app, lambda: not card.is_running())
         assert service.preferences.read()["locale"] == "qps-ploc"
-        assert "下次启动生效" in card.status.text()
-        assert service.startup().catalog is active
+        assert service.startup().catalog.locale == "qps-ploc"
         card.combo.setCurrentIndex(card.combo.findData("zh-CN"))
-        QTest.mouseClick(card.confirm_button, Qt.LeftButton)
+        card.combo.activated.emit(card.combo.currentIndex())
         wait_for(app, lambda: not card.is_running())
         assert service.preferences.read()["locale"] == "zh-CN"
         assert (service.files.patch_dir / "qps-ploc.json").is_file()
@@ -120,28 +121,22 @@ def test_pseudo_language_plain_text_keyboard_and_visible_controls(app, service, 
         _refresh_log_session_status=lambda: None, _theme_preference=theme,
         _set_theme_preference=lambda _theme: False,
     )
-    tools = build_tool_settings_card(window, restarted)
-    card = tools.findChild(LanguageSettingsWidget)
-    assert card is not None and card.parentWidget() is tools
-    assert tools.findChild(QLabel, "cardTitle").text() == "工具设置"
-    tools.resize(640, tools.sizeHint().height())
-    tools.show()
+    tools = build_tool_settings_card(window)
+    assert tools.findChild(LanguageSettingsWidget) is None
+    card = LanguageSettingsWidget(restarted)
+    card.resize(200, card.sizeHint().height())
+    card.show()
     try:
         app.processEvents()
-        assert "extended layout text" in card.title_label.text()
+        assert card.combo.currentData() == "qps-ploc"
         assert all(label.textFormat() == Qt.PlainText for label in card.findChildren(QLabel))
-        assert card.title_label.height() >= card.title_label.heightForWidth(card.title_label.width())
-        card.confirm_button.setFocus()
-        QTest.keyClick(card.confirm_button, Qt.Key_Space)
+        card.combo.setFocus()
+        QTest.keyClick(card.combo, Qt.Key_Home)
         wait_for(app, lambda: not card.is_running())
-        # worker 终态与 Qt 的布局请求分开排队，先应用“已保存”提示占用的高度。
-        app.processEvents()
-        assert restarted.preferences.read()["locale"] == "qps-ploc"
-        for widget in (card.title_label, card.combo, card.confirm_button, card.install_button):
+        assert restarted.preferences.read()["locale"] == "zh-CN"
+        for widget in (card.combo, card.install_button):
             assert widget.isVisible() and widget.isEnabled()
             assert card.contentsRect().contains(widget.geometry())
-            assert widget.height() >= widget.minimumSizeHint().height()
-            assert abs(widget.geometry().center().y() - card.combo.geometry().center().y()) <= 1
     finally:
         retire(app, card)
         tools.close()
@@ -166,9 +161,9 @@ def test_blocked_file_commit_keeps_event_loop_alive_and_defers_close(app, servic
     timer.timeout.connect(lambda: ticks.append(1))
     timer.start()
     try:
-        QTest.mouseClick(card.confirm_button, Qt.LeftButton)
+        card.combo.activated.emit(card.combo.currentIndex())
         wait_for(app, entered.is_set)
-        assert not card.confirm_button.isEnabled()
+        assert not card.combo.isEnabled()
         wait_for(app, lambda: len(ticks) >= 3)
         card.close()
         assert card.isVisible() and card.is_running()
@@ -211,7 +206,7 @@ def test_restart_waits_for_language_commit_without_starting_process(app, service
     monkeypatch.setattr(QApplication, "quit", lambda: calls.append("quit"))
     monkeypatch.setattr(QMessageBox, "information", lambda *_args: calls.append("wait"))
     try:
-        QTest.mouseClick(card.confirm_button, Qt.LeftButton)
+        card.combo.activated.emit(card.combo.currentIndex())
         wait_for(app, entered.is_set)
         assert owner._set_theme_preference("dark") is False
         assert not service.preferences.path.exists()
@@ -226,7 +221,7 @@ def test_restart_waits_for_language_commit_without_starting_process(app, service
         entered.clear(); release.clear()
         def confirm_with_commit():
             calls.append("confirm")
-            QTest.mouseClick(card.confirm_button, Qt.LeftButton)
+            card.combo.activated.emit(card.combo.currentIndex())
             return True
         owner._prompt_restart_for_theme_change = confirm_with_commit
         assert owner._set_theme_preference("dark") is False
@@ -243,4 +238,173 @@ def test_restart_waits_for_language_commit_without_starting_process(app, service
         release.set()
         retire(app, card)
         owner.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def test_live_switch_refreshes_open_widgets_preserving_id_draft_and_signals(app, service, tmp_path):
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QTableWidget, QTabWidget
+    from src.ui.common.display_projection import set_display_catalog
+    from src.ui.common.live_language import LiveCatalog, refresh_language
+
+    window = QWidget()
+    window.text_catalog = LiveCatalog(service.startup().catalog)
+    window.app_context = SimpleNamespace(paths=SimpleNamespace(static_database_path=tmp_path / "missing"))
+    window._nav_buttons = {}
+    set_display_catalog(window.text_catalog.current)
+    card = LanguageSettingsWidget(service, window)
+    card.changed.connect(lambda c: refresh_language(window, c))
+    key = "navigation.page.home"
+    initial = service.files.base.render(key)
+    label = QLabel(window.text_catalog.render(key), window)
+    literal = QPushButton(initial, window)
+    combo = QComboBox(window)
+    combo.addItem(initial, initial)
+    draft = QLineEdit(window)
+    draft.setText(initial)
+    draft.setPlaceholderText(initial)
+    tabs = QTabWidget(window)
+    tabs.addTab(QWidget(), initial)
+    table = QTableWidget(1, 1, window)
+    table.setHorizontalHeaderLabels([initial])
+    changes = []
+    combo.currentTextChanged.connect(changes.append)
+    try:
+        for locale in ("en-US", "ko-KR", "zh-Hant", "zh-CN"):
+            card.combo.setCurrentIndex(card.combo.findData(locale))
+            card.combo.activated.emit(card.combo.currentIndex())
+            wait_for(app, lambda: not card.is_running())
+            expected = service.files.load(locale).render(key)
+            assert label.text() == literal.text() == expected
+            assert combo.currentText() == tabs.tabText(0) == table.horizontalHeaderItem(0).text() == expected
+            assert draft.placeholderText() == expected
+            assert draft.text() == combo.currentData() == initial
+            assert not changes
+            assert window.text_catalog.render(key) == expected
+    finally:
+        retire(app, card)
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        set_display_catalog(None)
+
+
+def test_sidebar_live_switch_and_active_override_on_real_navigation(app, service, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMainWindow
+    from src.ui.common.display_projection import set_display_catalog
+    from src.ui.common.live_language import LiveCatalog
+    from src.ui.common.text_catalog import TextActionButton
+    from src.ui.main_window import main_window_navigation_mixin as nav
+
+    class Shell(nav.MainWindowNavigationMixin, QMainWindow):
+        def noop(self, *_):
+            pass
+
+        _tb_press = _tb_move = _tb_release = _tb_dbl = _toggle_max = request_window_close = noop
+        _on_account_combo_changed = _manage_accounts = _clear_log = _refresh_account_combo = noop
+
+    window = Shell()
+    window._language_settings = service
+    window.text_catalog = LiveCatalog(service.startup().catalog)
+    window.app_context = SimpleNamespace(paths=SimpleNamespace(static_database_path=tmp_path / "missing"))
+    window.calc_update_controller = SimpleNamespace(open_sponsor_plan_dialog=window.noop)
+    window.onboarding_guide = SimpleNamespace(show=window.noop)
+    monkeypatch.setattr(nav, "NAV_ITEMS", (nav.NAV_ITEMS[0],))
+    key = "navigation.page.home"
+    monkeypatch.setattr(window, nav.NAV_ITEMS[0].page_builder, lambda: TextActionButton(window.text_catalog.render(key)),
+                        raising=False)
+    set_display_catalog(window.text_catalog.current)
+    try:
+        window._build_ui()
+        window.resize(1150, 760)
+        window.show()
+        app.processEvents()
+        page = window.stack.currentWidget()
+        card = window.findChild(LanguageSettingsWidget)
+        assert card.isVisible() and card.combo.width() > 0
+        card.combo.setCurrentIndex(card.combo.findData("en-US"))
+        card.combo.activated.emit(card.combo.currentIndex())
+        wait_for(app, lambda: not card.is_running())
+        assert window.topbar_title.text() == service.files.bundled("en-US").render(key)
+        payload = json.loads((ROOT / "assets/locales/en-US.json").read_bytes())
+        payload["ui"]["messages"] = {key: "Custom home"}
+        patch = tmp_path / "override.json"
+        patch.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
+        def choose_json(*args):
+            assert args[-1].endswith("(*.json)") and "*.zip" not in args[-1]
+            return str(patch), ""
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", choose_json)
+        QTest.mouseClick(card.install_button, Qt.LeftButton)
+        wait_for(app, lambda: not card.is_running())
+        assert window.topbar_title.text() == window._nav_buttons["home"].text().strip() == "Custom home"
+        assert window.stack.currentWidget() is page and page.accessibleName() == "Custom home"
+        assert card.combo.count() == 4
+        assert service.startup().catalog.render(key) == "Custom home"
+        assert service.files.bundled("en-US").render(key) != "Custom home"
+    finally:
+        for child in window.findChildren(LanguageSettingsWidget):
+            wait_for(app, lambda: not child.is_running())
+        window.close()
+        window.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        set_display_catalog(None)
+
+
+def test_role_tab_affinity_and_inline_import_four_languages(app, service, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLineEdit, QVBoxLayout
+    from src.features.official_role import role_shell
+    from src.features.official_role.editing import growth_fields
+    from src.ui.common.live_language import LiveCatalog, refresh_language
+    from src.ui.common.display_projection import set_display_catalog
+
+    files = LocaleFiles(ROOT / "assets/locales", tmp_path / "locales")
+    window = QWidget()
+    window.text_catalog = LiveCatalog(files.base)
+    window._language_excluded = frozenset()
+    window._nav_buttons = {}
+    window.my_role_form_widget = window
+    window.my_role_form_layout = QVBoxLayout(window)
+    window.official_role_search = QLineEdit(window)
+    monkeypatch.setattr(role_shell, "_populate_role_tab", lambda *_: None)
+    monkeypatch.setattr(role_shell, "bind_persistent_tab_order", lambda *a, **k: None)
+    card = LanguageSettingsWidget(service)
+    card.resize(200, card.sizeHint().height())
+    card.show()
+    set_display_catalog(files.base)
+    try:
+        role_shell._apply_role_index(window, [{"character_id": 1010, "name_zh": "娜娜莉"},
+                                               {"character_id": 99999, "name_zh": "Other"}])
+        tabs = window.official_role_tabs
+        tabs.tabBar().moveTab(0, 1)
+        profile = {"character_level": 80, "breakthrough_stage": 6, "likeability_level_10_enabled": True}
+        detail = {"character": {"character_id": 1010, "name_zh": "娜娜莉"}, "profile": profile,
+                  "attributes": {"Crit": {"display_name_zh": "暴击率", "show_percent": True}},
+                  "likeability_bonus": {"properties": [{"property_id": "Crit", "value": .04}]},
+                  "growth_rows": [{"level": 80, "breakthrough_stage": 6}]}
+        editor = {"detail": detail}
+        group = growth_fields._build_base_group(window, 1010, detail, editor)
+        window.my_role_form_layout.addWidget(group)
+        for locale, name, stat in [("en-US", "Nanally", "CRIT Rate"), ("ko-KR", "나나리", "치명 확률"),
+                                   ("zh-Hant", "娜娜莉", "暴擊率"), ("zh-CN", "娜娜莉", "暴击率")]:
+            catalog = files.load(locale)
+            refresh_language(window, catalog)
+            assert tabs.tabText(1) == name and tabs.tabBar().tabData(1) == 1010
+            box = editor["likeability_level_10"]
+            assert stat + " +4%" in box.text() and box.isChecked()
+            assert profile["likeability_level_10_enabled"] and detail["likeability_bonus"]["properties"][0]["value"] == .04
+            card._catalog = catalog
+            card._import_caption()
+            card.combo.setCurrentIndex(card.combo.findData(locale))
+            app.processEvents()
+            button = card.install_button
+            assert card.combo.geometry().right() < button.x()
+            assert abs(card.combo.geometry().center().y() - button.geometry().center().y()) <= 1
+            assert button.fontMetrics().horizontalAdvance(button.text()) + 8 <= button.width()
+            assert card.combo.width() >= card.combo.fontMetrics().horizontalAdvance(card.combo.currentText()) + 24
+        window.official_role_search.setText("娜娜莉")
+        assert tabs.isTabVisible(1) and not tabs.isTabVisible(0)
+    finally:
+        set_display_catalog(None)
+        retire(app, card)
+        window.close()
+        window.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

@@ -38,6 +38,33 @@ class EquipmentPluginDeploymentTests(unittest.TestCase):
         self.assertEqual(result.status, "cleaned")
         self.assertFalse((self.game / "dwmapi.dll").exists())
 
+    def test_hd_game_discovery_and_launcher_stay_in_selected_install(self) -> None:
+        from src.integrations.components.mod_loader import game_launcher_candidates, ModLoaderRuntimeError
+
+        install = self.root / "Neverness To Everness"
+        tail = Path("Client/WindowsNoEditor/HT/Binaries/Win64/HTGame.exe")
+        hd = install / "hd" / tail
+        hd.parent.mkdir(parents=True)
+        hd.write_bytes(b"game")
+        launcher = install / "NTELauncher.exe"
+        launcher.write_bytes(b"launcher")
+        for root in (self.root, install, install / "hd", hd):
+            with self.subTest(root=root):
+                self.assertEqual(find_game_executables([root]), [hd.resolve()])
+        self.assertEqual(game_launcher_candidates(hd), (launcher.resolve(),))
+
+        legacy = install / tail
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"game")
+        self.assertEqual(find_game_executables([install, self.root]), [hd.resolve(), legacy.resolve()])
+        self.assertEqual(find_game_executables([install], limit=1), [hd.resolve()])
+        other = self.root / "other" / "hd" / tail
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b"game")
+        (self.root / "other" / "NTELauncher.exe").write_bytes(b"launcher")
+        with self.assertRaises(ModLoaderRuntimeError):
+            game_launcher_candidates(other)
+
     def test_detects_the_standard_nte_install_path(self) -> None:
         expected = (
             self.root / "Games" / "Neverness To Everness" / "Client"

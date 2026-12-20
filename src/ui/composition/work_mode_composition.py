@@ -1,5 +1,5 @@
 # 在组合根注入唯一模式策略、原生会话和后台观察所有者。
-from src.integrations.game_runtime.native_capture_process import native_capture_game_pid
+from src.integrations.game_runtime.native_capture_process import dps_running, native_capture_game_pid
 from src.integrations.native_core.nte_core import NteCoreClient
 from src.integrations.components.native_plugin_bundle import resolve_native_session_bundle
 from src.services.native_session.session import NativeGameSession
@@ -79,6 +79,7 @@ def initialize_mode_runtime(window):
         game_running=game_running,
     )
     window.plugin_service = PluginService(
+        probe_dps=dps_running,
         store=PluginSettingsStore(window.app_context.paths.config_dir / "plugins.json"),
         policy=window.work_mode_service, session=window.native_game_session,
     )

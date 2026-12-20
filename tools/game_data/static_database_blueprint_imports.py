@@ -274,7 +274,10 @@ def _character_maps(connection: Any) -> tuple[dict[str, int], dict[int, int]]:
     for character_id, actor_path in connection.execute(
         "SELECT character_id, actor_path FROM character WHERE actor_path IS NOT NULL"
     ):
-        package = _normalize_object_path(str(actor_path))
+        # Unreal 包路径不区分大小写；仅按完整路径绑定，不用角色编号猜测技能归属。
+        package = _normalize_object_path(str(actor_path)).casefold()
+        if package in by_asset and by_asset[package] != int(character_id):
+            raise StaticDatabaseError("角色蓝图包路径对应多个角色")
         by_asset[package] = int(character_id)
         match = _PLAYER_CHARACTER_RE.search(package)
         if match is not None:
@@ -504,7 +507,8 @@ class BlueprintImportMixin:
             asset_name = path.stem
             asset_type = str(primary.get("Type") or "Unknown")
             asset_kind = _asset_kind(asset_path, asset_name, asset_type)
-            character_id = by_actor.get(asset_path)
+            actor_id = by_actor.get(asset_path.casefold())
+            character_id = actor_id
             if character_id is None and (code := _character_code(asset_path)) is not None:
                 character_id = by_code.get(code)
             next_source_file_id += 1
@@ -530,10 +534,10 @@ class BlueprintImportMixin:
                     next_source_file_id,
                 ),
             )
-            if character_id is not None and asset_path in by_actor:
+            if actor_id is not None:
                 self.connection.executemany(
                     "INSERT INTO character_combat_ability_binding VALUES (?,?,?,?,?,?)",
-                    _binding_rows(exports, character_id),
+                    _binding_rows(exports, actor_id),
                 )
             reference_rows = []
             tag_rows = []

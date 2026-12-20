@@ -1,4 +1,5 @@
 # 持有队伍页和当前编辑弹窗；账号切换撤销旧草稿，失败保留可重试编辑内容。
+from concurrent.futures import CancelledError
 from src.domain.localization.catalog import localized_text
 from src.ui.common.text_catalog import resolve_text_catalog, set_button_text
 import sqlite3
@@ -12,6 +13,7 @@ from src.features.teams.graduation.axis_graduation_dialog import TeamAxisGraduat
 from src.features.teams.page import TeamPage
 from src.services.teams.management import TeamSessionExpired
 from src.domain.teams.report_matching import MatchStatus
+from src.features.teams.report_matching.report_match_controller import ReportMatchController
 from src.features.teams.report_matching.report_match_dialog import TeamReportMatchDialog
 from src.features.teams.overview_controller import TeamOverviewController
 
@@ -36,6 +38,12 @@ class TeamController(QObject):
         self._match_dialog = None
         self._graduation_dialog = None
         self._roles = {}
+        self._loaded_roles = ()
+        self._loaded_roles_owner = None
+        self._has_loaded = False
+        self._loader = ReportMatchController(self)
+        self._loader.result.connect(self._on_async_loaded)
+        self._loader.error.connect(self._on_async_error)
         self.page.create_requested.connect(self.create)
         self.page.edit_requested.connect(self.edit)
         self.page.delete_requested.connect(self.delete)
@@ -47,37 +55,96 @@ class TeamController(QObject):
             if self._overview is not None:
                 self._overview.source_changed.connect(self.axis_graduation.invalidate_current)
 
-    def refresh(self):
-        try:
-            service = self._service_provider()
+    @staticmethod
+    def _service_identity(service):
+        return (getattr(service, "account_id", None), getattr(service, "database_path", None))
+
+    def _load_with_service(self, service, *, cancelled=lambda: False):
+        if hasattr(service, "load_page_data"):
+            teams, roles, role_error = service.load_page_data(cancelled=cancelled)
+        else:
             teams = service.list_teams()
             try:
-                roles = service.roles()
-                warning = ""
+                roles, role_error = service.roles(), ""
             except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
-                roles, warning = (), localized_text(getattr(self, 'text_catalog', None), 'auto.features.teams.controller.refresh.f2f5c8705', '角色资料暂不可用：{error}。已保存队伍仍保留。', error=f'{error}')
+                roles, role_error = (), str(error)
             service.checkpoint()
-            self._teams = {team.team_id: team for team in teams}
-            self._roles = {role.character_id: role.name for role in roles}
-            self.page.show_teams(teams, roles)
-            if self.axis_graduation is not None and self.axis_graduation.team is not None:
-                current_team = self._teams.get(self.axis_graduation.team.team_id)
-                if current_team is None:
-                    self.axis_graduation.reset_account()
-                elif current_team != self.axis_graduation.team:
-                    self.axis_graduation.set_team(current_team)
-                elif self.axis_graduation.can_check_validity and not self.axis_graduation.is_running():
-                    # 返回队伍页只撤销“仍是当前”的展示断言；不为刷新页面启动分析或重新搜索。
-                    self.axis_graduation.mark_unverified()
-            if self.axis_graduation is not None and self.axis_graduation.team in teams:
-                display = self.axis_graduation.display or (self.axis_graduation.history.display if self.axis_graduation.history else None)
-                if display is not None:
-                    self.page.show_axis_graduation(self.axis_graduation.team, display)
-            if self._overview is not None:
-                self._overview.refresh(teams)
-            if warning:
-                self.page.status.setText(warning)
-            return not warning
+        return service, teams, roles, role_error
+
+    def _apply_loaded(self, service, teams, roles, role_error):
+        service.checkpoint()
+        warning = (
+            localized_text(
+                getattr(self, 'text_catalog', None),
+                'auto.features.teams.controller.refresh.f2f5c8705',
+                '角色资料暂不可用：{error}。已保存队伍仍保留。',
+                error=f'{role_error}',
+            )
+            if role_error
+            else ""
+        )
+        self._teams = {team.team_id: team for team in teams}
+        self._roles = {role.character_id: role.name for role in roles}
+        self._has_loaded = True
+        if roles and not role_error:
+            self._loaded_roles = tuple(roles)
+            self._loaded_roles_owner = self._service_identity(service)
+        self.page.show_teams(teams, roles)
+        if self.axis_graduation is not None and self.axis_graduation.team is not None:
+            current_team = self._teams.get(self.axis_graduation.team.team_id)
+            if current_team is None:
+                self.axis_graduation.reset_account()
+            elif current_team != self.axis_graduation.team:
+                self.axis_graduation.set_team(current_team)
+            elif self.axis_graduation.can_check_validity and not self.axis_graduation.is_running():
+                # 返回队伍页只撤销“仍是当前”的展示断言；不为刷新页面启动分析或重新搜索。
+                self.axis_graduation.mark_unverified()
+        if self.axis_graduation is not None and self.axis_graduation.team in teams:
+            display = self.axis_graduation.display or (self.axis_graduation.history.display if self.axis_graduation.history else None)
+            if display is not None:
+                self.page.show_axis_graduation(self.axis_graduation.team, display)
+        if self._overview is not None:
+            self._overview.refresh(teams)
+        if warning:
+            self.page.status.setText(warning)
+        return not warning
+
+    def _on_async_loaded(self, payload):
+        service, teams, roles, role_error = payload
+        try:
+            self._apply_loaded(service, teams, roles, role_error)
+        except (TeamSessionExpired, CancelledError):
+            return
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+            self._on_async_error(str(error))
+
+    def _on_async_error(self, message):
+        self.page._filter()
+        self.page.status.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.teams.refresh.status', error=f'{message}'))
+
+    def refresh_async(self):
+        """切入队伍页时在后台读取队伍与角色目录，避免阻塞 UI 主线程。"""
+        try:
+            service = self._service_provider()
+        except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
+            self._on_async_error(str(error))
+            return
+        if not self._has_loaded and not self._teams:
+            self.page.empty.hide()
+
+        def task(cancelled, _publish):
+            try:
+                return self._load_with_service(service, cancelled=cancelled)
+            except TeamSessionExpired as exc:
+                raise CancelledError(str(exc)) from exc
+
+        self._loader.submit(task)
+
+    def refresh(self):
+        self._loader.cancel()
+        try:
+            service, teams, roles, role_error = self._load_with_service(self._service_provider())
+            return self._apply_loaded(service, teams, roles, role_error)
         except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
             self.page.status.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.teams.refresh.status', error=f'{error}'))
             return False
@@ -101,7 +168,12 @@ class TeamController(QObject):
             return
         service = self._service_provider()
         try:
-            roles = service.roles()
+            service.checkpoint()
+            if (self._loaded_roles and getattr(service, "_role_loader", None) is None
+                    and self._loaded_roles_owner == self._service_identity(service)):
+                roles = self._loaded_roles
+            else:
+                roles = service.roles()
             dialog = TeamEditor(roles=roles, team=team, parent=self.page, catalog=self._catalog)
         except (ValueError, RuntimeError, OSError, sqlite3.Error) as error:
             self.page.status.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.teams.edit.status', error=f'{error}'))
@@ -164,6 +236,10 @@ class TeamController(QObject):
         if self._dialog is not None:
             self._dialog.reject()
         self._teams.clear()
+        self._roles.clear()
+        self._loaded_roles = ()
+        self._loaded_roles_owner = None
+        self._has_loaded = False
         self.page.clear_account()
 
     def _graduation_display(self, display):
@@ -227,6 +303,7 @@ class TeamController(QObject):
         dialog.open()
 
     def deactivate(self):
+        self._loader.cancel()
         if self._graduation_dialog is not None:
             self._graduation_dialog.reject()
         if self.axis_graduation is not None and self.axis_graduation.is_running():
@@ -237,6 +314,7 @@ class TeamController(QObject):
             self._match_dialog.reject()
 
     def is_running(self):
-        return (self.axis_graduation is not None and self.axis_graduation.is_running()
+        return (self._loader.is_running()
+                or self.axis_graduation is not None and self.axis_graduation.is_running()
                 or self._match_dialog is not None and self._match_dialog.is_running()
                 or self._overview is not None and self._overview.is_running())

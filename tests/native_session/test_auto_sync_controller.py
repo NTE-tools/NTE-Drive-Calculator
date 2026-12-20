@@ -112,8 +112,8 @@ def test_native_connection_loss_recovers_after_delay_and_stops_after_three_failu
     c._recovery.clock = lambda: clock[0]
     policy.select_mode('medium', risk_confirmed=True)
     c.refresh()
-    probe = WorkModeProbe(game_running=True, core_available=True,
-                          native_inventory=NativeFeatureProbe(handshake=True))
+    probe = WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                          native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True))
     c.observe_probe(probe)
     assert len(starts) == 1
     for count, delay in enumerate((2, 5, 15), 1):
@@ -146,8 +146,8 @@ def test_native_stop_or_unknown_reason_does_not_trigger_recovery(owner, reason):
     c, window, policy, starts, _jobs, _watchers, _app = owner
     policy.select_mode('medium', risk_confirmed=True)
     c.refresh()
-    c.observe_probe(WorkModeProbe(game_running=True, core_available=True,
-                                 native_inventory=NativeFeatureProbe(handshake=True)))
+    c.observe_probe(WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                                 native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True)))
     service = window._inventory_sync_service
     service.is_running = False
     service.state.phase = 'stopped'
@@ -164,8 +164,8 @@ def test_disable_during_recovery_does_not_restart(owner):
     c._recovery.clock = lambda: clock[0]
     policy.select_mode('medium', risk_confirmed=True)
     c.refresh()
-    c.observe_probe(WorkModeProbe(game_running=True, core_available=True,
-                                 native_inventory=NativeFeatureProbe(handshake=True)))
+    c.observe_probe(WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                                 native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True)))
     service = window._inventory_sync_service
     service.is_running = False
     service.state.phase = 'stopped'
@@ -400,8 +400,8 @@ def test_medium_waits_for_native_readiness_and_battle_end(owner):
     c.observe_probe(WorkModeProbe(game_running=True, core_available=True, npcap_available=False))
     assert not starts
     window.battle_report_controller.is_running = lambda: True
-    c.observe_probe(WorkModeProbe(game_running=True, core_available=True,
-                                 native_inventory=NativeFeatureProbe(handshake=True)))
+    c.observe_probe(WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                                 native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True)))
     assert not starts
     window.battle_report_controller.is_running = lambda: False
     c.refresh()
@@ -441,8 +441,8 @@ def test_native_retry_without_game_tracks_waiting_and_component_readiness(owner,
     c.observe_probe(WorkModeProbe(game_running=True, core_available=True))
     assert not starts
     assert '等待同步组件就绪' in view.detail.text()
-    c.observe_probe(WorkModeProbe(game_running=True, core_available=True,
-                                 native_inventory=NativeFeatureProbe(handshake=True)))
+    c.observe_probe(WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                                 native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True)))
     assert len(starts) == 1
     assert '等待启动游戏' not in view.detail.text()
     assert '等待同步组件就绪' not in view.detail.text()
@@ -465,7 +465,7 @@ def test_native_retry_requires_exit_before_deployment_then_waits_for_game(owner,
         c.observe_probe(WorkModeProbe(
             game_running=running, core_available=True,
             native_load=NativeFeatureProbe(files=False),
-            native_inventory=NativeFeatureProbe(handshake=True),
+            native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True),
         ))
         assert c.preparation_state == expected
         assert not starts
@@ -485,7 +485,7 @@ def test_native_retry_requires_exit_before_deployment_then_waits_for_game(owner,
     assert not starts
     c.observe_probe(WorkModeProbe(
         game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
-        native_inventory=NativeFeatureProbe(handshake=True),
+        native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True),
     ))
     assert len(starts) == 1
 
@@ -511,8 +511,8 @@ def test_close_retry_while_waiting_does_not_block_login_auto_sync(owner, mode):
     c._dialog.close()
     app.processEvents()
     assert not c._retry_cancelled and policy.settings.auto_sync_enabled
-    c.observe_probe(WorkModeProbe(game_running=True, core_available=True,
-                                 native_inventory=NativeFeatureProbe(handshake=True)))
+    c.observe_probe(WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                                 native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True)))
     assert len(starts) == 1
 
 
@@ -561,8 +561,8 @@ def test_native_game_exit_stops_inventory_and_reconnects_after_ready(owner):
     c, window, policy, starts, jobs, _watchers, _app = owner
     policy.select_mode("medium", risk_confirmed=True)
     c.refresh()
-    ready = WorkModeProbe(game_running=True, core_available=True,
-                          native_inventory=NativeFeatureProbe(handshake=True))
+    ready = WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                          native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True))
     c.observe_probe(ready)
     old = window._inventory_sync_service
     c.observe_probe(WorkModeProbe(game_running=False))
@@ -714,7 +714,7 @@ def test_native_home_waiting_preserves_data_reason_without_login_instructions(ow
     c.refresh()
     c.observe_probe(WorkModeProbe(
         game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
-        native_inventory=NativeFeatureProbe(handshake=True),
+        native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True),
     ))
     window.home_auto_sync_toggle = QCheckBox(window)
     window.home_restart_sync_button = QPushButton(window)
@@ -742,8 +742,8 @@ def test_dps_yields_only_automatic_native_and_resumes_without_changing_preferenc
     c._handoff = session.yield_to_dps
     policy.select_mode("medium", risk_confirmed=True)
     c.refresh()
-    probe = WorkModeProbe(game_running=True, core_available=True,
-                          native_inventory=NativeFeatureProbe(handshake=True))
+    probe = WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                          native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True))
     c.observe_probe(probe)
     session.inspect()
     clients[0].hello_result["capabilities"].append("native_inventory_dto_v1")
@@ -778,8 +778,8 @@ def test_dps_release_respects_disabled_auto_sync(owner):
     waiting = [False]
     c._handoff = lambda _submit: waiting[0]
     c.refresh()
-    probe = WorkModeProbe(game_running=True, core_available=True,
-                          native_inventory=NativeFeatureProbe(handshake=True))
+    probe = WorkModeProbe(game_running=True, core_available=True, native_load=NativeFeatureProbe(files=True),
+                          native_inventory=NativeFeatureProbe(pipe=True, handshake=True, supported=True))
     c.observe_probe(probe)
     assert len(starts) == 1
     waiting[0] = True

@@ -7,6 +7,9 @@ from PySide6.QtWidgets import (
     QLabel, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from src.ui.common.enum_text import ui_enum_text
+from src.ui.common.gear_text import gear_text
+from src.ui.common.game_display import joined, role_title
 from src.app.window_geometry import fit_dialog_to_available_screen
 from src.features.teams.dialog_support import ExplicitActionDialog, LocalizedDisclosure
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog, set_button_text
@@ -35,6 +38,7 @@ class GraduationTargetDialog(ExplicitActionDialog):
         self.growth, self.skills, self.likes, self.layouts = {}, {}, {}, {}
         for member in configuration.members:
             cid = member.default.character_id
+            role = role_title(self.text_catalog, member.name, cid)
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -45,7 +49,7 @@ class GraduationTargetDialog(ExplicitActionDialog):
             growth.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             growth.setMinimumContentsLength(8)
             growth.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            growth.setAccessibleName(self.text('teams.target.growth_accessible', role=member.name))
+            growth.setAccessibleName(self.text('teams.target.growth_accessible', role=role))
             for level, stage in member.growth:
                 growth.addItem(self.text('teams.target.growth_value', level=level, stage=stage), (level, stage))
             # Qt会将tuple用户数据转为QVariantList；按冻结档位值找默认行，不依赖跨类型findData比较。
@@ -67,18 +71,22 @@ class GraduationTargetDialog(ExplicitActionDialog):
                 combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
                 combo.setMinimumContentsLength(8)
                 combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-                combo.setAccessibleName(self.text('teams.target.skill_accessible', role=member.name, skill=skill))
+                caption = gear_text(self.text_catalog, skill, "gameplay_ability_catalog")
+                combo.setAccessibleName(self.text('teams.target.skill_accessible', role=role, skill=caption))
                 combo.setPlaceholderText(self.text('teams.target.skill_placeholder'))
                 self.skills[cid, skill] = combo
-                form.addRow(skill, combo)
+                form.addRow(QLabel(caption), combo)
             layout = QComboBox()
-            layout.setAccessibleName(self.text('teams.target.layout_accessible', role=member.name))
+            layout.setAccessibleName(self.text('teams.target.layout_accessible', role=role))
             layout.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             layout.setMinimumContentsLength(12)
             for template in configuration.templates:
                 if template.character_id != cid:
                     continue
-                layout.addItem(template.label + (" · " + template.reason if template.reason else self.text('teams.target.complete')), template.slot_id)
+                # 槽位名由用户维护，仅翻译状态后缀，始终用 slot_id 取值。
+                status = (joined("", (" · ", ui_enum_text(self.text_catalog, template.reason)))
+                          if template.reason else self.text('teams.target.complete'))
+                layout.addItem(joined("", (template.label, status)), template.slot_id)
                 if template.layout is None:
                     layout.model().item(layout.count()-1).setEnabled(False)
             layout.setCurrentIndex(layout.findData(member.preferred_slot_id))
@@ -93,7 +101,7 @@ class GraduationTargetDialog(ExplicitActionDialog):
                     label.setTextFormat(Qt.PlainText)
                     label.setWordWrap(True)
             scroll.setWidget(content)
-            tabs.addTab(scroll, member.name)
+            tabs.addTab(scroll, role)
             self._skills_for_growth(member, initial=True)
             growth.currentIndexChanged.connect(lambda _n, actor=member: self._skills_for_growth(actor))
         world_body = QWidget()

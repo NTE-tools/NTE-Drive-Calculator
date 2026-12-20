@@ -602,3 +602,7 @@ For a manual adapter, replace the auto selector with:
 For privacy-sensitive integrations that only need business DTOs, explicitly
 send `"raw_capture":"disabled"`. This disables PCAP file creation without
 changing combat or inventory parsing.
+
+## native.user.visibility (native_user_visibility_v1)
+
+Native session only. Send {} to query or both booleans anti_fade and hide_uid to set. Check applied, tracked, fade_state and uid_state alongside the returned switches. Acknowledgement alone is not confirmation. No writes during DPS handoff.

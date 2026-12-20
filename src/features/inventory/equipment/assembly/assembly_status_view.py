@@ -2,6 +2,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from src.ui.common.game_display import role_title
 from src.app.theme import themed_style
 from src.integrations.runtime.bundled_resources import bundled_game_ui_asset_root
 from src.integrations.game_assets.catalog import GameUiAssetCatalog
@@ -24,9 +25,10 @@ class _DetailsButton(QPushButton):
 class AssemblyStatusView(QWidget):
     details_expanded = Signal(bool)
 
-    def __init__(self, parent, text):
+    def __init__(self, parent, text, *, catalog=None):
         super().__init__(parent)
         self.text = text
+        self.text_catalog = catalog
         self._rows = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -151,7 +153,8 @@ class AssemblyStatusView(QWidget):
             body.setContentsMargins(0, 10, 0, 10)
             avatar = plain_label("", row)
             avatar.setFixedSize(44, 44)
-            avatar.setAccessibleName(self.text("selector.portrait", role=target.role_name))
+            caption = role_title(self.text_catalog, target.role_name, target.character_id)
+            avatar.setAccessibleName(self.text("selector.portrait", role=caption))
             path = assets.character_icon(target.character_id) if target.character_id is not None else None
             portrait = (
                 asset_pixmap(path, 40, device_pixel_ratio=self.devicePixelRatioF())
@@ -164,7 +167,7 @@ class AssemblyStatusView(QWidget):
             body.addWidget(avatar)
             labels = QVBoxLayout()
             name = plain_label(
-                self.text("assembly.status.role_slot", role=target.role_name, slot=target.slot_name), row
+                self.text("assembly.status.role_slot", role=caption, slot=target.slot_name), row
             )
             name.setWordWrap(True)
             labels.addWidget(name)

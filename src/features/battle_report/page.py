@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from src.app.theme import themed_style
 from src.app.dialogs import show_help
 from src.domain.battle_report.analysis.snapshot import BattleAnalysisSnapshot
+from src.domain.battle_report.capture.capacity import capacity_alerts
 from src.domain.battle_report.capture.state import BattleCaptureState
 from src.domain.battle_report.capture.summary import BattleSummary
 from src.domain.battle_report.capture.state import BattleCaptureComparisonState
@@ -39,7 +40,7 @@ from src.services.battle_report.buffs.counterfactual import (
 from src.services.battle_report.damage.passive_counterfactual import (
     PASSIVE_COUNTERFACTUAL_MODEL_VERSION,
 )
-from src.services.battle_report.analysis.metrics import project_report_metrics
+from src.services.battle_report.analysis.metrics import direction_breakdown, project_report_metrics
 
 from src.ui.common.dashboard_widgets import metric_card, set_status_badge
 
@@ -58,6 +59,49 @@ def _section(title: str) -> tuple[QFrame, QVBoxLayout]:
 
 def _format_number(value: float) -> str:
     return f"{value:,.0f}"
+
+
+def _render_direction_note(page, summary, analysis=None):
+    note = getattr(page, "direction_note", None)
+    if note is None:
+        return
+    part = direction_breakdown(summary, analysis) if summary is not None else None
+    if part is None:
+        note.clear()
+        note.hide()
+        return
+    catalog = page.text_catalog
+    values = dict(pending="—" if part.pending is None else _format_number(part.pending),
+                  count=f"{part.pending_hits:,}" if part.pending_hits else "—")
+    if part.reconciled:
+        message = catalog.render("battle.direction.summary", outgoing=_format_number(part.outgoing),
+                                 hits=f"{summary.quality.outgoing_hits:,}", **values)
+    elif part.whole:
+        message = catalog.render("battle.direction.unverified", **values)
+    else:
+        message = catalog.render("battle.direction.range", **values)
+    note.setText(message)
+    note.show()
+
+
+def _capacity_message(catalog, capacity):
+    if not capacity:
+        return ""
+    def amount(size):
+        # 第一批有效事件通常不足 0.1 MiB。只有明确的零字节才显示为 0.0。
+        mib = size / (1024 * 1024)
+        return "<0.1" if 0 < mib < 0.1 else f"{mib:,.1f}"
+
+    message = catalog.render("battle.capacity.usage", used=amount(capacity["used_bytes"]),
+                             limit=amount(capacity["limit_bytes"]))
+    if capacity["warning"]:
+        fields, lost = capacity_alerts(capacity)
+        pressure = [catalog.render("battle.capacity." + name) for name in fields]
+        if pressure:
+            message += "　" + catalog.render("battle.capacity.pressure", items="、".join(pressure))
+        if lost:
+            message += "　" + catalog.render("battle.capacity.lost")
+    return message
 
 
 class BattleReportPage(QWidget):
@@ -194,6 +238,10 @@ class BattleReportPage(QWidget):
         self.comparison_toggle.setToolTip(plain_tooltip(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.build_report.comparison_toggle_2')))
         control_layout.addWidget(self.comparison_toggle)
         root.addWidget(control_card)
+        self.capacity_note = plain_label("")
+        self.capacity_note.setWordWrap(True)
+        self.capacity_note.hide()
+        root.addWidget(self.capacity_note)
         self.comparison_panel = BattleCaptureComparisonPanel(content, text_catalog=getattr(self, 'text_catalog', None))
         root.addWidget(self.comparison_panel)
 
@@ -212,6 +260,10 @@ class BattleReportPage(QWidget):
             self.metric_subtitles[key] = _sub
             metrics.addWidget(card, 0, column)
         root.addLayout(metrics)
+        self.direction_note = plain_label("")
+        self.direction_note.setWordWrap(True)
+        self.direction_note.hide()
+        root.addWidget(self.direction_note)
 
         self.long_analysis_view = BattleLongAnalysisView(
             game_ui_asset_root=game_ui_asset_root,
@@ -307,7 +359,7 @@ class BattleReportPage(QWidget):
         self._marginal_baseline_by_scope.clear()
 
     def _marginal_role_changed(self, detail_scope: object) -> None:
-        scope = str(detail_scope) if detail_scope in {"first", "second"} else None
+        scope = str(detail_scope) if detail_scope in {"first", "middle", "second"} else None
         if self._marginal_result_scope is not None and scope != self._marginal_result_scope:
             use_candidate = self._marginal_result_is_candidate
             self.invalidate_marginal_result()
@@ -368,6 +420,7 @@ class BattleReportPage(QWidget):
     def update_state(self, state: BattleCaptureState) -> None:
         if state.battle_record_id != self._summary_record_id:
             self._source_analysis = None
+            _render_direction_note(self, None)
             self._summary_record_id = state.battle_record_id
         if state.phase == "history":
             self.set_capture_comparison(None)
@@ -385,6 +438,9 @@ class BattleReportPage(QWidget):
             state.message if not state.error else f"{state.message}：{state.error}"
         )
         self._capture_running = state.running
+        capacity = getattr(state, "capacity", None) if state.running and state.phase == "running" else None
+        self.capacity_note.setText(_capacity_message(self.text_catalog, capacity))
+        self.capacity_note.setVisible(bool(capacity))
         self._capture_busy = state.running or state.phase in {"starting", "stopping"}
         self.comparison_toggle.setEnabled(
             not self._capture_busy and not self._comparison_running
@@ -441,6 +497,7 @@ class BattleReportPage(QWidget):
         self.long_analysis_view.set_detail_scope(
             mode,
             first_available=bool(summary and summary.abyss.first_half is not None),
+            middle_available=bool(summary and summary.abyss.middle_half is not None),
             second_available=bool(summary and summary.abyss.second_half is not None),
         )
 
@@ -448,6 +505,8 @@ class BattleReportPage(QWidget):
         return self.long_analysis_view.detail_scope()
 
     def clear_summary(self) -> None:
+        _render_direction_note(self, None)
+        self.capacity_note.hide()
         self.set_capture_comparison(None)
         self.marginal_page.clear_candidate()
         self._source_analysis = None
@@ -471,6 +530,7 @@ class BattleReportPage(QWidget):
         self._marginal_baseline_by_scope.clear()
         if self._latest_summary is not None:
             metrics = project_report_metrics(self._latest_summary, analysis)
+            _render_direction_note(self, self._latest_summary, analysis)
             for key, value in (("damage", metrics.damage), ("dps", metrics.dps),
                                ("taken", metrics.damage_taken)):
                 if key in self.metric_labels:
@@ -508,7 +568,7 @@ class BattleReportPage(QWidget):
         """Update the selected-role half without replacing report scope."""
 
         scope = (
-            str(detail_scope) if detail_scope in {"first", "second"} else None
+            str(detail_scope) if detail_scope in {"first", "middle", "second"} else None
         )
         self._marginal_result_scope = scope
         self._marginal_result_is_candidate = bool(is_candidate)
@@ -595,13 +655,14 @@ class BattleReportPage(QWidget):
         if summary != self._latest_summary:
             self._source_analysis = None
         self._latest_summary = summary
+        _render_direction_note(self, summary, self._source_analysis)
         # Retention/status notifications carry the same frozen summary. They must
         # not replace this record's completed analysis with its raw clock again.
         if self._source_analysis is None:
             self.metric_labels["dps"].setText(_format_number(summary.total_dps))
             self.metric_labels["damage"].setText(_format_number(summary.total_damage))
             self.metric_labels["duration"].setText(f"{summary.duration_seconds:.1f}s")
-            clock = summary_clock_label(summary.dps_time_mode)
+            clock = summary_clock_label(summary.dps_time_mode, text_catalog=getattr(self, "text_catalog", None))
             self.metric_subtitles["dps"].setText(clock)
             self.metric_subtitles["duration"].setText(clock)
             self.metric_labels["taken"].setText(_format_number(summary.total_damage_taken))
@@ -612,6 +673,7 @@ class BattleReportPage(QWidget):
         )
 
     def _select_detail_scope(self, mode: str) -> None:
+        _render_direction_note(self, None)
         self._detail_scope = mode
         for label in self.metric_labels.values():
             label.setText("—")

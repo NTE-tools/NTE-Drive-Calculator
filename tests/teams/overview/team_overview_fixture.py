@@ -35,6 +35,7 @@ def overview_case(directory, ids=(1072, 1003, 1004, 1008)):
         with UserDataDao(path, account_id="overview") as dao:
             snapshot = dao.import_inventory_snapshot({"method": "event.inventory.snapshot", "params": {
                 "complete": True, "generation": 1, "sequence": 1, "observed_at_unix_ms": 1787000000000,
+                "native_snapshot": {"provider": "fixture"},
                 "item_count": len(native), "items": native}})
             team = dao.save_team(TeamDraft("四人队", ids))
             projections = GameLoadoutProjectionService(dao, unit.dao).project_current()

@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.gear_text import gear_text
+from src.features.static_catalog.display_text import catalog_caption
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
@@ -285,17 +289,17 @@ class CharacterDetailView(QWidget):
         self._growth = growth
         self._release = release
         character = detail.character
-        self.name.setText(character.name_zh)
+        self.name.setText(game_text(self.text_catalog, "character", character_id, character.name_zh))
         self.identity.setText(f"ID  {character.character_id}")
         image_note = self._asset_catalog.character_image_note(character_id)
         if image_note:
-            self.identity.setText(self.identity.text() + resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.identity'))
+            self.identity.setText(joined('', (self.identity.text(), self.text_catalog.render('ui.static_catalog.set_data.identity'))))
         self.identity.setToolTip(image_note)
         self.art.setToolTip(image_note)
-        self.element_badge.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.element_badge', element_label=f'{character.element_label}'))
-        acquisition_label = _acquisition_name(release)
+        self.element_badge.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.element_badge', element_label=catalog_caption(self.text_catalog, character.element_label, "term")))
+        acquisition_label = catalog_caption(self.text_catalog, _acquisition_name(release), "term")
         if character.classification == "scheduled_character":
-            acquisition_label += " · 待上线"
+            acquisition_label = joined("", (acquisition_label, ui_enum_text(self.text_catalog, " · 待上线")))
         self.availability_badge.setText(acquisition_label)
         self.quality_badge.setText(
             resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.quality_badge', quality=f'{release.quality}')
@@ -303,12 +307,9 @@ class CharacterDetailView(QWidget):
             else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.set_data.quality_badge_2')
         )
         if release is not None and release.release_date:
-            prefix = (
-                "预计上线 "
-                if character.classification == "scheduled_character"
-                else "上线 "
-            )
-            self.release_line.setText(prefix + release.release_date)
+            key = ("catalog.release.expected" if character.classification == "scheduled_character"
+                   else "catalog.release.actual")
+            self.release_line.setText(self.text_catalog.render(key, date=str(release.release_date)))
         else:
             self.release_line.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.init.release_line'))
         self.art.clear()
@@ -428,7 +429,7 @@ class CharacterDetailView(QWidget):
                     ).display_name
                 )
                 hero.layout().addWidget(self._info_row(
-                    display_name,
+                    gear_text(self.text_catalog, display_name),
                     f"{_number(value)}{suffix}",
                 ))
             self.affinity_layout.addWidget(hero)

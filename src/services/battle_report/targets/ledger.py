@@ -106,7 +106,7 @@ class BattleTargetLedgerService:
                 observed_hp_loss=observed_hp_loss,
                 unexplained_hp_delta=observed_hp_loss - effective_damage,
             ))
-        half_order = {"upper": 0, "lower": 1}
+        half_order = {"upper": 0, "middle": 1, "lower": 2}
         return tuple(sorted(
             result,
             key=lambda row: (

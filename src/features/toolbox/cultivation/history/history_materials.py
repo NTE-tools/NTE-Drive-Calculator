@@ -1,6 +1,7 @@
 # 用最多五列的虚拟化图片卡展示历史材料，保留冻结数量与键盘可访问性。
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import resolve_text_catalog
 from collections import OrderedDict
 from collections.abc import Callable
@@ -44,7 +45,7 @@ class HistoryMaterialModel(QAbstractListModel):
         item = self._rows[index.row()]
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole,
                     Qt.ItemDataRole.AccessibleTextRole):
-            return item["name"] + "；" + "；".join(
+            return game_text(getattr(self.parent(), "text_catalog", None), "progression_item", item["item_id"], item["name"]) + "；" + "；".join(
                 f"{title} {item[field]:,}" for title, field in _AMOUNTS
             )
         if role == Qt.ItemDataRole.UserRole:
@@ -91,12 +92,13 @@ class _MaterialDelegate(QStyledItemDelegate):
         icon_rect = QRect(rect.left() + 10, rect.top() + 10, 48, 48)
         painter.setBrush(QColor(theme_color("#161b22")))
         painter.drawRoundedRect(icon_rect, 6, 6)
+        name = game_text(self.parent().text_catalog, "progression_item", item["item_id"], item["name"])
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if icon is not None and not icon.isNull():
             icon.paint(painter, icon_rect.adjusted(2, 2, -2, -2))
         else:
             painter.setPen(QColor(theme_color("#8b949e")))
-            painter.drawText(icon_rect, Qt.AlignmentFlag.AlignCenter, (item["name"].strip() or "材")[:1])
+            painter.drawText(icon_rect, Qt.AlignmentFlag.AlignCenter, (name.strip() or "材")[:1])
         font = QFont(option.font)
         font.setBold(True)
         painter.setFont(font)
@@ -104,7 +106,7 @@ class _MaterialDelegate(QStyledItemDelegate):
         name_rect = QRect(icon_rect.right() + 10, icon_rect.top(), rect.width() - 78, 48)
         # Full names and amounts remain accessible in the model and tooltip.
         painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                         QFontMetrics(font).elidedText(item["name"], Qt.TextElideMode.ElideRight, name_rect.width()))
+                         QFontMetrics(font).elidedText(name, Qt.TextElideMode.ElideRight, name_rect.width()))
         line_height = max(22, option.fontMetrics.lineSpacing() + 2)
         for number, (title, field) in enumerate(_AMOUNTS):
             font.setBold(number == 2)

@@ -95,6 +95,7 @@ duration；取消、过期丢弃、待确认和降级使用独立事件，不伪
 - `native_sync.timing_summary`：可选 DLL `snapshot_diagnostics` 的分段累计计时，最多每 30 秒记录变化；仅接受 version=1、固定阶段名和有界非负整数。保留次数、总/最大微秒、超过 8333/20000 微秒次数，以及慢调用总数和缓冲区竞争丢弃数。阈值是诊断分桶，不是实测帧预算；嵌套阶段不能求和，缺失阶段不补零。
 - `native_sync.hud_interaction` / `native_sync.hud_interaction_event`：可选 `hud_interaction` version=1 的 HUD 开关、角色读取、技能查询、HUD 绘制活动计数、捕获到的异常码及有界事件。沿现有状态读取观测，最多每秒接收一次；状态变化立即记录，累计摘要最多每 30 秒一次，不增加游戏轮询。最近事件最多 32 条，以序号和单调时间去重；拒绝未知阶段、未知事件、越界数字与额外字段。觉醒通知、HUD 开关和任意角色 E/Q 选择状态变化后 10 秒内，各阶段最多每秒采样一对开始/结束。技能选择只记录 E/Q、候选数和固定原因，不记录角色实例、技能类、对象地址或 UID。`active_mask` 的 control/character/skill_query/hud 位为 1/2/4/8，重叠可能来自嵌套调用，不能解释为线程竞争。环形覆盖、竞争丢弃和进程崩溃前尚未送达的记录均可能缺失；它不是崩溃转储，也不能由一条 begin 缺少 end 认定该函数崩溃。旧组件缺字段时不补零。
 - `native_sync.slow_pulse`：同一低频观测最多接收最近 8 次加生命周期最慢一次的去重慢调用，保留固定域、all_items、回调序号、单调起点、临时采集 job/step 及分段耗时。回调序号与单调起点共同去重，允许 DLL 重启后序号从头开始；不记录 provider、对象、UID、路径或响应正文。缓冲区不可读或超界时不输出样本。它是有界留样，不是完整逐帧记录；`native_sync.refresh_finished` 可选 `diagnostic_job/diagnostic_step` 用于关联同一 DLL 会话内的刷新任务，旧组件缺字段时省略。
+- `native_session.visibility` 仅在隐藏处理状态或 UID 续办次数变化时记录 `phase` 与 `attempt`。区分尚未派发、UID 待处理、等待场景、已启用、已关闭和回执未知。不记录续办标识、UID 或原始回执。
 - `native_session.idle_closed`：自动同步与插件关闭、且无战报、库存租约或进行中读取时释放共享连接。
 - `native_core.invalid_json`：响应字符数、完整换行标记、解析失败位置、Core 哈希及可获得的退出码；不记录响应片段或原始解析异常。
 - `native_core.output`：仅消费 Core 固定诊断前缀与白名单字段，记录输出总字节、已写字节、耗时及 slow/timeout/failed；其他 stderr 不直接转入常驻日志。

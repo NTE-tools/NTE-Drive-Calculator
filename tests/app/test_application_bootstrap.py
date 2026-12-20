@@ -12,6 +12,7 @@ import pytest
 
 def test_frozen_nonocr_launch_does_not_register_or_import_backend(tmp_path, monkeypatch):
     import builtins
+    import ctypes
     import main
     from types import ModuleType
 
@@ -37,7 +38,14 @@ def test_frozen_nonocr_launch_does_not_register_or_import_backend(tmp_path, monk
     app = ModuleType("src.ui.app")
     app.run_gui = Mock()
     monkeypatch.setitem(sys.modules, "src.ui.app", app)
+    # 冷启动时 Qt 自身需要注册 DLL 目录；本例只验证入口，不调用真实选目录窗口。
+    selection = ModuleType("src.ui.startup.startup_data_selection")
+    selection.choose_first_external_root = Mock(return_value=True)
+    monkeypatch.setitem(sys.modules, selection.__name__, selection)
+    if hasattr(ctypes, "windll"):
+        monkeypatch.setattr(ctypes.windll.user32, "MessageBoxW", Mock(return_value=1))
     main.main()
+    selection.choose_first_external_root.assert_called_once_with()
     app.run_gui.assert_called_once_with()
     register.assert_not_called()
     assert os.environ["OPENVINO_LIB_PATHS"] == "existing-backend-path"

@@ -228,9 +228,11 @@ def _start_automatic_equipment_assembly(
             return
         _return_to_equipment_after_assembly(window)
         surface.show_result(title, message, warning=warning)
-        refresh = getattr(window, "_refresh_equip", None)
-        if callable(refresh):
-            refresh()
+        # 正式导航已负责刷新（目录未就绪时由导航延后），仅无导航宿主直接读取。
+        if not callable(getattr(window, "_go", None)):
+            refresh = getattr(window, "_refresh_equip", None)
+            if callable(refresh):
+                refresh()
 
     def on_result(report):
         channel.drain()

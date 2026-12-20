@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import joined
+from src.ui.common.game_text import game_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
 from src.domain.localization.catalog import localized_text
 from collections.abc import Callable
@@ -172,7 +174,7 @@ class CultivationBatchTargetCard(QFrame):
         header.addWidget(avatar)
         copy = QVBoxLayout()
         copy.setSpacing(2)
-        name = plain_label(self.seed.character_name, self)
+        name = plain_label(game_text(self.text_catalog, "character", self.seed.character_id, self.seed.character_name), self)
         name.setStyleSheet(themed_style("color:#f0f6fc;font-size:15px;font-weight:900"))
         copy.addWidget(name)
         self.summary = plain_label(self)
@@ -182,7 +184,7 @@ class CultivationBatchTargetCard(QFrame):
         self.edit = QToolButton(self)
         self.edit.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('warehouse.management.rules.edit'))
         self.edit.setCheckable(True)
-        self.edit.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.build.edit', character_name=f'{self.seed.character_name}'))
+        self.edit.setAccessibleName(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.build.edit', character_name=game_text(self.text_catalog, "character", self.seed.character_id, self.seed.character_name)))
         self.remove = TextActionButton(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('warehouse.management.rules.delete'), self)
         action_size = self.remove.sizeHint()
         self.edit.setFixedSize(action_size)
@@ -224,7 +226,7 @@ class CultivationBatchTargetCard(QFrame):
         label = plain_label(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.section.label'), panel)
         label.setStyleSheet(themed_style("color:#8b949e;font-size:11px"))
         header.addWidget(label)
-        toggle = participation_toggle(panel, title)
+        toggle = participation_toggle(panel, title, text_catalog=self.text_catalog)
         header.addWidget(toggle)
         layout.addLayout(header)
         return panel, layout, toggle
@@ -319,8 +321,8 @@ class CultivationBatchTargetCard(QFrame):
             category = plain_label(skill.category, row)
             style_skill_badge(category)
             line.addWidget(category)
-            name = plain_label(skill.name, row)
-            name.setToolTip(skill.name)
+            name = plain_label(game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name), row)
+            name.setToolTip(game_text(self.text_catalog, "gameplay_ability_catalog", skill.skill_id, skill.name))
             name.setWordWrap(True)
             name.setMinimumWidth(0)
             name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -402,7 +404,7 @@ class CultivationBatchTargetCard(QFrame):
 
     def _set_fork_visual(self) -> None:
         seed = self._fork_seed
-        self.fork_name.setText(seed.fork_name if seed is not None else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build_cultivation_tab.current_level_cost'))
+        self.fork_name.setText(game_text(self.text_catalog, "fork_item", seed.fork_id, seed.fork_name) if seed is not None else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.static_catalog.build_cultivation_tab.current_level_cost'))
         self.fork_note.setText(
             resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.set_fork_visual.fork_note') if seed is not None else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.toolbox.set_fork_visual.fork_note_2')
         )
@@ -526,9 +528,9 @@ class CultivationBatchTargetCard(QFrame):
                 catalog,
                 "cultivation.batch_target.summary.fork",
                 "弧盘 {name}",
-                name=self._fork_seed.fork_name,
+                name=game_text(catalog, "fork_item", self._fork_seed.fork_id, self._fork_seed.fork_name),
             ))
-        self.summary.setText(" · ".join(parts))
+        self.summary.setText(joined(" · ", parts))
 
     def _set_expanded(self, expanded: bool) -> None:
         self.edit.setText(resolve_text_catalog(getattr(self, 'text_catalog', None)).render('assembly.status.details_collapse') if expanded else resolve_text_catalog(getattr(self, 'text_catalog', None)).render('warehouse.management.rules.edit'))

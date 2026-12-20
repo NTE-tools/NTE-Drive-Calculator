@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.enum_text import ui_enum_text
+from src.ui.common.game_display import joined
 from src.ui.common.text_catalog import plain_label, resolve_text_catalog
 from dataclasses import dataclass
 from pathlib import Path
@@ -212,7 +214,7 @@ class StaticCatalogMenu(QWidget):
         available = {domain.key for domain in domains if domain.key != "coverage"}
         self._content.addWidget(self._hero())
         for group_key, title, subtitle in MENU_GROUPS:
-            heading = plain_label(f"{title}  ·  {subtitle}", self)
+            heading = plain_label(joined("  ·  ", ui_enum_text(self.text_catalog, (title, subtitle))), self)
             heading.setWordWrap(True)
             heading.setStyleSheet(themed_style(
                 "color:#c9d1d9;font-size:12px;font-weight:800;margin-top:1px"

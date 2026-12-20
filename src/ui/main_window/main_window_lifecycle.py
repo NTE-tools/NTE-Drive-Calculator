@@ -29,6 +29,8 @@ class MainWindowLifecycleMixin:
         self.team_controller.deactivate()
         self.workshop_refresh_controller.close()
         self.calc_update_controller.begin_close()
+        if getattr(self, "notice_controller", None) is not None:
+            self.notice_controller.stop()
         from src.app.page_tasks import close_page_tasks
         self._ui_latency_timer.stop()
         self.dashboard_controller.close()
@@ -111,4 +113,10 @@ class MainWindowLifecycleMixin:
             tray.close()
         if wheel is not None:
             wheel.close()
+        state = getattr(self, "_window_state", None)
+        if state is not None:
+            state.close()
+        resize_controller = getattr(self, "_frameless_resize", None)
+        if resize_controller is not None:
+            resize_controller.detach()
         super().closeEvent(e)

@@ -44,7 +44,7 @@ INTERNAL_MARKER = "ui-text: internal"
 @cache
 def catalog_texts() -> frozenset[str]:
     data = json.loads((PROJECT_ROOT / "assets/locales/zh-CN.json").read_text(encoding="utf-8"))
-    return frozenset(str(value).strip() for value in data["messages"].values())
+    return frozenset(str(value).strip() for value in data["ui"]["messages"].values())
 
 
 @cache
@@ -92,6 +92,8 @@ def _exempt_context(node: ast.AST) -> bool:
             return True
         if isinstance(parent, ast.Call):
             name, receiver = _call_name(parent)
+            if name == "horizontalAdvance" or (receiver == "re" and name in {"compile", "match", "search", "fullmatch"}):
+                return True
             if name in CATALOG_CALLS:
                 return True
             if name in LOG_METHODS and ("log" in receiver.lower() or receiver in {"", "logging"}):

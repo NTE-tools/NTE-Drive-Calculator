@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+import sqlite3
 
 from src.domain.teams.overview import TeamSourceConfig
 from src.integrations.static_catalog.static_catalog_release import static_catalog_read_unit
@@ -26,12 +27,23 @@ class TeamOverviewService:
         self.checkpoint(cancelled)
         if not self.database_path.is_file():
             raise ValueError("当前账号库不存在")
-        with UserDataDao(self.database_path) as dao:
-            with dao.write_transaction() if write else dao.read_consistent_state():
+        if write:
+            with UserDataDao(self.database_path) as dao:
+                with dao.write_transaction():
+                    if dao.profile()["account_id"] != self.account_id:
+                        raise CancelledError("队伍简报账号身份不一致")
+                    yield dao
+                    self.checkpoint(cancelled)
+            return
+        try:
+            with UserDataDao.read_only(self.database_path, cancel_check=cancelled) as dao:
                 if dao.profile()["account_id"] != self.account_id:
                     raise CancelledError("队伍简报账号身份不一致")
                 yield dao
                 self.checkpoint(cancelled)
+        except sqlite3.OperationalError:
+            self.checkpoint(cancelled)
+            raise
 
     def source_choices(self, team, *, cancelled=lambda: False):
         with self._database(cancelled=cancelled) as dao:

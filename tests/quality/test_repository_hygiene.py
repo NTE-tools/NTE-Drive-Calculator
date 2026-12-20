@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import subprocess
 import unittest
 from pathlib import Path
@@ -14,6 +16,8 @@ TRACKED_FILE_SIZE_BUDGETS = {
     "data/game_static.sqlite3": 96 * 1024 * 1024,
     # 正式角色图鉴只承载已晋升的规范化资料及其来源清单。
     "data/role_catalog/game_static.sqlite3": 36 * 1024 * 1024,
+    # 仅正式 Combat 允许超过默认预算；仍须与随包清单摘要一致。
+    "third_party/native-capture/capture/plugins/NTE_PluginCombat.dll": 11 * 1024 * 1024,
     # 独立分析组件可随版本管理；这里仅检查体积，身份由 component.json 哈希核对。
     "third_party/analysis-core/bin/nte-analysis-core.exe": 24 * 1024 * 1024,
 }
@@ -45,6 +49,9 @@ class RepositoryHygieneTests(unittest.TestCase):
         }
 
         self.assertEqual({}, oversized)
+        manifest = json.loads((ROOT / "third_party/native-capture/component-bundle.json").read_bytes())
+        combat = manifest["roles"]["capture_plugin"]
+        self.assertEqual(manifest["files"][combat], hashlib.sha256((ROOT / combat).read_bytes()).hexdigest())
 
     def test_runtime_and_build_outputs_are_ignored(self):
         if not (ROOT / ".git").exists():

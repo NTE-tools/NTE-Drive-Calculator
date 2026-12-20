@@ -45,7 +45,9 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def inspect_game_component_bundle(application_root: str | Path) -> GameComponentBundleInspection:
+def inspect_game_component_bundle(
+    application_root: str | Path, *, include_loader: bool = False,
+) -> GameComponentBundleInspection:
     """Inspect the sole supported native bundle, without a legacy package fallback."""
     from src.integrations.components.native_plugin_bundle import inspect_native_plugin_bundle
-    return inspect_native_plugin_bundle(application_root)
+    return inspect_native_plugin_bundle(application_root, include_loader=include_loader)

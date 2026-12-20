@@ -1,4 +1,4 @@
-# 编排本机语言偏好、完整补丁安装与下次启动生效，不参与账号或计算状态。
+# 编排本机语言偏好、完整补丁安装与即时切换，不参与账号或计算状态。
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from threading import RLock
 
 from src.domain.localization.catalog import BASE_LOCALE, CatalogError, TextCatalog, valid_locale
 from src.integrations.preferences.json_store import LocalPreferencesStore, PreferencesError
-from src.integrations.preferences.locale_files import LocaleFiles
+from src.integrations.preferences.locale_files import LocaleFiles, canonical_locale
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,7 @@ class LanguageSettingsService:
         self._lock = RLock()
 
     def startup(self) -> LanguageSelection:
-        """只在运行期首次取得完整目录；保存选择不热改当前页面或账号。"""
+        """启动加载一次；后续切换只替换已校验的活动快照。"""
         with self._lock:
             if self._active is None:
                 warning = ""
@@ -39,10 +39,15 @@ class LanguageSettingsService:
                 locale = value if valid_locale(value) else BASE_LOCALE
                 if locale != value:
                     warning = "invalid_locale"
+                locale = canonical_locale(locale)
                 try:
                     catalog = self.files.load(locale)
                 except CatalogError as exc:
                     catalog, warning = self.files.base, exc.code
+                    try:
+                        catalog = self.files.bundled(locale) or catalog
+                    except CatalogError:
+                        pass
                 try:
                     self._choices = self.files.available()
                 except CatalogError as exc:
@@ -63,8 +68,14 @@ class LanguageSettingsService:
 
     def select(self, locale: str) -> TextCatalog:
         with self._lock:
-            catalog = self.files.load(locale)
+            try:
+                catalog = self.files.load(locale)
+            except CatalogError:
+                catalog = self.files.bundled(locale)
+                if catalog is None:
+                    raise
             self.preferences.update({"locale": catalog.locale})
+            self._active = LanguageSelection(catalog, catalog.locale)
             self._preferred = catalog.locale
             return catalog
 
@@ -72,5 +83,9 @@ class LanguageSettingsService:
         # 安装与选择是两个明确动作；安装失败不动偏好或当前目录。
         with self._lock:
             catalog = self.files.install(source)
-            self._choices = tuple(row for row in self.choices() if row.locale != catalog.locale) + (catalog,)
+            choices = {item.locale: item for item in self.choices()}
+            choices[catalog.locale] = catalog
+            self._choices = tuple(choices.values())
+            if self.startup().catalog.locale == catalog.locale:
+                self._active = LanguageSelection(catalog, catalog.locale)
             return catalog

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 
 from PySide6.QtCore import QCoreApplication, QEvent
@@ -98,6 +99,15 @@ class BattleReportHitLogUiTests(unittest.TestCase):
         self.assertTrue(view.log_dialog.isVisible())
         self.assertEqual("22 / -8.33%", view.log_table.item(0, 7).text())
         self.assertEqual("未暴击（推断，高）", view.log_table.item(0, 8).text())
+        view._analysis.hit_replays = (replace(replay, conditional_damage=24.0, conditional_basis="同组观测"),)
+        view._render_log()
+        item = view.log_table.item(0, 7)
+        self.assertTrue(item.text().startswith("22 / -8.33%\n条件复算 24"))
+        self.assertIn("同组观测", item.toolTip())
+        self.assertGreaterEqual(view.log_table.rowHeight(0), view.log_table.fontMetrics().lineSpacing() * 2)
+        view._analysis.hit_replays = (replay,)
+        view._render_log()
+        self.assertNotIn("条件复算", view.log_table.item(0, 7).text())
 
 
 if __name__ == "__main__":

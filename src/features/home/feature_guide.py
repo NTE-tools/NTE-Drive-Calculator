@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from src.app.theme import themed_style
 from src.app.window_geometry import fit_dialog_to_available_screen
+from src.ui.common.game_display import joined
 from src.ui.common.enum_text import ui_enum_text
 
 
@@ -113,7 +114,7 @@ class FeatureGuideDialog(QDialog):
         self.setObjectName("featureGuideDialog")
         # 引导表保留中文原文作身份；展示时经冻结目录投影为译文。
         tr = lambda text: ui_enum_text(self.text_catalog, text)  # noqa: E731
-        self.setWindowTitle(tr(guide.title) + resolve_text_catalog(text_catalog).render('ui.home.init.self_3'))
+        self.setWindowTitle(joined('', (tr(guide.title), self.text_catalog.render('ui.home.init.self_3'))))
         self.setWindowModality(Qt.WindowModal)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 16)
@@ -123,7 +124,7 @@ class FeatureGuideDialog(QDialog):
         heading.setObjectName("featureGuideDialogTitle")
         heading.setStyleSheet(themed_style("font-size:18px;font-weight:700;color:#f0f6fc"))
         layout.addWidget(heading)
-        entry = plain_label(resolve_text_catalog(text_catalog).render('ui.home.init.entry') + tr(guide.entry), self)
+        entry = plain_label(joined('', (self.text_catalog.render('ui.home.init.entry'), tr(guide.entry))), self)
         entry.setObjectName("featureGuideEntry")
         entry.setWordWrap(True)
         layout.addWidget(entry)
@@ -137,11 +138,11 @@ class FeatureGuideDialog(QDialog):
         content_layout.setSpacing(10)
         for section in guide.sections:
             if section.title:
-                title = plain_label(tr(section.title) + "：", content)
+                title = plain_label(joined("", (tr(section.title), "：")), content)
                 title.setStyleSheet(themed_style("font-weight:700;color:#58a6ff"))
                 content_layout.addWidget(title)
             for index, line in enumerate(section.lines, 1):
-                label = plain_label(f"{index}. {tr(line)}" if section.numbered else tr(line), content)
+                label = plain_label(joined("", (f"{index}. ", tr(line))) if section.numbered else tr(line), content)
                 label.setWordWrap(True)
                 label.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
                 content_layout.addWidget(label)
@@ -200,11 +201,13 @@ def add_feature_guides(layout: QVBoxLayout, parent: QWidget, navigate: Callable[
     """只打开功能说明；不通过帮助按钮启动同步、装配或其他业务。"""
     row = QHBoxLayout()
     row.setSpacing(10)
-    for guide in FEATURE_GUIDES:
+    keys = ("calc", "gear", "lock", "appraise", "rewind", "margin")
+    for key, guide in zip(keys, FEATURE_GUIDES, strict=True):
         title = ui_enum_text(text_catalog, guide.title)
-        button = QPushButton(title, parent)
+        button = QPushButton(resolve_text_catalog(text_catalog).render("home.short." + key), parent)
+        button.setToolTip(title)
         button.setObjectName("featureGuideButton")
-        button.setAccessibleName(title + resolve_text_catalog(text_catalog).render('ui.home.add_feature_guides.button'))
+        button.setAccessibleName(joined('', (title, resolve_text_catalog(text_catalog).render('ui.home.add_feature_guides.button'))))
         button.setFixedWidth(88)
         button.clicked.connect(
             lambda _checked=False, item=guide: FeatureGuideDialog(parent, item, navigate, text_catalog=text_catalog).exec()

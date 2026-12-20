@@ -1,4 +1,5 @@
 # 以紧凑头像行展示成员所选槽位与冻结缺项，窄窗口重排不重建选择身份。
+from src.ui.common.game_display import role_title
 from src.ui.common.tooltip_policy import bind_elided_combo_tooltip
 from collections import Counter
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
@@ -26,7 +27,8 @@ class TeamLoadoutRow(QWidget):
         person.setSpacing(10)
         avatar = QLabel(self.person)
         avatar.setFixedSize(40, 40)
-        avatar.setAccessibleName(self.text("selector.portrait", role=self.name))
+        caption = role_title(catalog, self.name, character_id, custom=not role or role.custom)
+        avatar.setAccessibleName(self.text("selector.portrait", role=caption))
         dpr = self.devicePixelRatioF()
         if role and role.icon_note and not role.custom:
             portrait = temporary_role_portrait(role.icon_path, 40, dpr)
@@ -36,7 +38,7 @@ class TeamLoadoutRow(QWidget):
         if role and role.icon_note:
             avatar.setToolTip(plain_tooltip(role.icon_note))
         person.addWidget(avatar)
-        name = ElidedTextLabel(self.name)
+        name = ElidedTextLabel(caption)
         name.setStyleSheet("font-weight:600;")
         person.addWidget(name, 1)
         self.plan = QWidget(self)
@@ -48,7 +50,7 @@ class TeamLoadoutRow(QWidget):
         self.choice.setMinimumContentsLength(8)
         self.choice.setMinimumWidth(0)
         self.choice.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.choice.setAccessibleName(self.text("teams.loadout.slot_accessible", role=self.name))
+        self.choice.setAccessibleName(self.text("teams.loadout.slot_accessible", role=caption))
         bind_elided_combo_tooltip(self.choice)
         self.game_label = plain_label(self.text("teams.loadout.source_game"))
         self.game_label.setWordWrap(False)

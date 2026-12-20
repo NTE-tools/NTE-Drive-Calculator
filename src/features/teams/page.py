@@ -4,6 +4,7 @@ from PySide6.QtWidgets import (
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from src.app.theme import current_theme_name
 from src.domain.names.name_search import match_pinyin
 from src.domain.allocation.damage_display import team_gain_ratio
 from src.features.teams.team_card import TeamCard
@@ -43,6 +44,7 @@ class TeamPage(QWidget):
         self._cards = []
         self._overview_labels = {}
         self._card_keys = {}
+        self._card_signatures = {}
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
@@ -125,25 +127,63 @@ class TeamPage(QWidget):
     def show_teams(self, teams, roles):
         self._teams = tuple(teams)
         self._roles = {role.character_id: role for role in roles}
-        for widget, _ in self._cards:
-            self.cards_layout.removeWidget(widget)
-            widget.hide()
-            widget.deleteLater()
-        self._cards.clear()
-        self._card_keys.clear()
-        self._overview_labels.clear()
-        actions = dict(edit=self.edit_requested, delete=self.delete_requested, graduation=self.graduation_requested,
-                       calculate=self.calculation_requested,
-                       loadouts=self.loadouts_requested,
-                       enhancement_details=self.enhancement_details_requested)
-        for team in self._teams:
-            card = TeamCard(team, self._roles, actions=actions, parent=self.content, catalog=self.text_catalog)
-            self._overview_labels[team.team_id] = card.labels
-            self._cards.append((card, card.names))
-            self._card_keys[card] = team.team_id
-            self.cards_layout.insertWidget(self.cards_layout.count() - 1, card)
-        self.status.setText(self.text("teams.page.count", count=len(self._teams)))
-        self._filter()
+        theme = current_theme_name()
+        desired_signatures = {
+            team.team_id: (team, tuple(self._roles.get(key) for key in team.character_ids), theme)
+            for team in self._teams
+        }
+        current_order = tuple(self._card_keys[card] for card, _ in self._cards)
+        target_order = tuple(team.team_id for team in self._teams)
+        if current_order == target_order and all(
+            self._card_signatures.get(team_id) == desired_signatures[team_id] for team_id in target_order
+        ):
+            # 队伍、成员资料与主题均未变化时直接复用已有卡片，只复位未确认的毕业率展示。
+            for labels in self._overview_labels.values():
+                labels["axis_graduation"].setText(self.text("teams.card.graduation_unread"))
+                labels["axis_graduation"].setToolTip(plain_tooltip(self.text("teams.card.graduation_hint")))
+            self.status.setText(self.text("teams.page.count", count=len(self._teams)))
+            self._filter()
+            return
+
+        reusable = {}
+        self.content.setUpdatesEnabled(False)
+        try:
+            for widget, names in self._cards:
+                team_id = self._card_keys[widget]
+                self.cards_layout.removeWidget(widget)
+                if team_id in desired_signatures and self._card_signatures.get(team_id) == desired_signatures[team_id]:
+                    widget.labels["axis_graduation"].setText(self.text("teams.card.graduation_unread"))
+                    widget.labels["axis_graduation"].setToolTip(plain_tooltip(self.text("teams.card.graduation_hint")))
+                    reusable[team_id] = (widget, names)
+                else:
+                    widget.hide()
+                    widget.deleteLater()
+            self._cards.clear()
+            self._card_keys.clear()
+            self._overview_labels.clear()
+            self._card_signatures.clear()
+            actions = dict(edit=self.edit_requested, delete=self.delete_requested, graduation=self.graduation_requested,
+                           calculate=self.calculation_requested,
+                           loadouts=self.loadouts_requested,
+                           enhancement_details=self.enhancement_details_requested)
+            wide = self.width() >= 900
+            for team in self._teams:
+                cached = reusable.pop(team.team_id, None)
+                if cached is not None:
+                    card, names = cached
+                else:
+                    card = TeamCard(team, self._roles, actions=actions, parent=self.content,
+                                    catalog=self.text_catalog, wide=wide)
+                    names = card.names
+                self._overview_labels[team.team_id] = card.labels
+                self._cards.append((card, names))
+                self._card_keys[card] = team.team_id
+                self._card_signatures[team.team_id] = desired_signatures[team.team_id]
+                self.cards_layout.insertWidget(self.cards_layout.count() - 1, card)
+            self.status.setText(self.text("teams.page.count", count=len(self._teams)))
+            self._filter()
+        finally:
+            self.content.setUpdatesEnabled(True)
 
     def role_presentations(self):
         return dict(self._roles)
@@ -210,7 +250,9 @@ class TeamPage(QWidget):
         query = self.search.text().strip()
         count = 0
         for card, names in self._cards:
-            visible = not query or any(match_pinyin(name, query) for name in names)
+            visible = not query or any(match_pinyin(name, query) for name in names) or any(
+                match_pinyin(button.text(), query) for button in card.members.buttons[:len(names)-1]
+            )
             card.setVisible(visible)
             count += int(visible)
         self.empty.setVisible(count == 0)

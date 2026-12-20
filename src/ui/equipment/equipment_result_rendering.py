@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_display import role_title, joined, field_caption
+from src.ui.common.gear_text import gear_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import TextActionButton, plain_label, resolve_text_catalog
@@ -101,12 +103,18 @@ def _render_results(self, plan):
     mode_labels = {"role_priority": "角色优先", "update_mode": "锁定更新", "direct_priority": "直伤优先", "axis_priority": "战报轴伤优先"}
     mode_name = mode_labels.get(getattr(self, "_pending_strat", ""), "")
     plan_diffs = getattr(self, "allocation_plan_diff", {}) or {}
+    catalog = resolve_text_catalog(getattr(self, "text_catalog", None))
+
+    def name(role):
+        config = getattr(self, "roles_db", {}).get(role, {})
+        return role_title(catalog, role, config.get("character_id"), custom=config.get("is_custom", False))
+
     if locked_roles:
-        locked_label = plain_label(
-            resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.equipment.render_results.locked_label')
-            + "、".join(locked_roles)
-            + resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.equipment.render_results.locked_label_2')
-        )
+        locked_label = plain_label(joined("", (
+            catalog.render("ui.equipment.render_results.locked_label"),
+            joined("、", (name(role) for role in locked_roles)),
+            catalog.render("ui.equipment.render_results.locked_label_2"),
+        )))
         locked_label.setWordWrap(True)
         locked_label.setStyleSheet(
             themed_style(
@@ -117,10 +125,14 @@ def _render_results(self, plan):
         self.result_content_layout.addWidget(locked_label)
     if not plan:
         return
+    # 图标只在本次同步渲染内复用；切换目录或下次刷新仍重新解析。
+    drive_pixmap = lru_cache(maxsize=128)(_representative_drive_pixmap)
     for role, p in plan.items():
         if not p or not p.get(PLAN_VALID):
             reason = allocation_failure_text(p)
-            failure = plain_label(f"❌ {role}：{reason}")
+            failure = plain_label(catalog.render(
+                "allocation.failure.line", role=name(role), reason=field_caption(catalog, reason),
+            ))
             failure.setWordWrap(True)
             failure.setStyleSheet(themed_style("color:#f85149;padding:8px 2px"))
             self.result_content_layout.addWidget(failure)
@@ -146,7 +158,8 @@ def _render_results(self, plan):
         role_hdr.setSpacing(8)
         # Role name with different color from stat blocks - use teal/cyan tone
         header_height = 34
-        rnl = plain_label(role)
+        rnl = plain_label(role if self.roles_db.get(role, {}).get("is_custom") else gear_text(
+            getattr(self, "text_catalog", None), role, "character"))
         rnl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         rnl.setFixedHeight(header_height)
         rnl.setStyleSheet(
@@ -264,14 +277,11 @@ def _render_results(self, plan):
                 )
             )
         else:
-            missing_core = plain_label(
-                resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.equipment.render_results.missing_core')
-                + str(
-                    p.get("missing_core_reason")
-                    or "当前固定快照没有满足角色约束且可唯一分配的卡带"
-                )
-                + resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.equipment.render_results.missing_core_2')
-            )
+            missing_core = plain_label(joined("", (
+                catalog.render("ui.equipment.render_results.missing_core"),
+                field_caption(catalog, str(p.get("missing_core_reason") or "当前固定快照没有满足角色约束且可唯一分配的卡带")),
+                catalog.render("ui.equipment.render_results.missing_core_2"),
+            )))
             missing_core.setWordWrap(True)
             missing_core.setStyleSheet(
                 themed_style(
@@ -303,6 +313,7 @@ def _render_results(self, plan):
                         is_changed=drive_changed,
                         is_discarded=bool(getattr(d, "discarded", False)),
                         is_duplicate_drive=bool(getattr(d, "is_duplicate_drive", False)),
+                        drive_pixmap=drive_pixmap,
                         card_variant="result",
                     )
                 )

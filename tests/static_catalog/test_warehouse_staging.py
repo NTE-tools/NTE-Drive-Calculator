@@ -244,3 +244,117 @@ def test_real_flows_ignore_incompatible_system_temp_without_touching_account_or_
     assert not list(imdisk.iterdir()) and not list(candidate.iterdir())
     with UserDataDao.read_only(database) as dao:
         assert tuple(dao._db().iterdump()) == before
+
+
+@pytest.mark.parametrize("member", ["manifest.json", "game_static.sqlite3"])
+def test_source_retry_releases_pair_before_wait_and_copies_once(tmp_path, release, monkeypatch, member):
+    source, _ = release
+    owner = module.WarehouseStaging.for_application(tmp_path, None)
+    check = Mock()
+    waits = []
+    with source.with_name(member).open("r+b") as writer:
+        def release_conflict(delay, checkpoint):
+            checkpoint()
+            waits.append(delay)
+            writer.close()
+            # 等待前须已释放另一份源文件，且尚未向副本写入。
+            with source.open("r+b"), source.with_name("manifest.json").open("r+b"):
+                assert not list((tmp_path / "cache").glob("warehouse-staging/task-*/data/*"))
+
+        monkeypatch.setattr(module, "_wait_for_source", release_conflict)
+        with owner.freeze(*release, cancel_check=lambda: False, check_context=check) as workspace:
+            assert StaticCatalogReleaseReader().freeze(workspace.static).dataset_id == "same-fixture"
+    assert waits == [0.05]
+    check.assert_called_once_with()
+    assert not workspace.root.exists()
+
+
+def test_cancel_during_source_wait_aborts_before_retry(tmp_path, release, monkeypatch):
+    owner = module.WarehouseStaging.for_application(tmp_path, None)
+    cancelled = False
+
+    def stop(_seconds):
+        nonlocal cancelled
+        cancelled = True
+
+    monkeypatch.setattr(module, "sleep", stop)
+    with release[0].open("r+b"), pytest.raises(CancelledError):
+        with owner.freeze(*release, cancel_check=lambda: cancelled):
+            pytest.fail("cancelled workspace delivered")
+    assert not list((tmp_path / "cache/warehouse-staging").iterdir())
+
+
+def test_source_retry_stops_on_stale_context(tmp_path, release, monkeypatch):
+    owner = module.WarehouseStaging.for_application(tmp_path, None)
+    monkeypatch.setattr(module, "_wait_for_source", Mock())
+    check = Mock(side_effect=CancelledError)
+    with release[0].open("r+b"), pytest.raises(CancelledError):
+        with owner.freeze(*release, cancel_check=lambda: False, check_context=check):
+            pytest.fail("stale context accepted")
+    check.assert_called_once_with()
+
+
+def test_cleanup_failure_still_blocks_delivery(tmp_path, release):
+    owner = module.WarehouseStaging.for_application(tmp_path, None)
+    with pytest.raises(module.WarehouseStagingError) as caught:
+        with owner.freeze(*release, cancel_check=lambda: False) as workspace:
+            sentinel = workspace.root / "unowned"
+            sentinel.write_bytes(b"keep")
+    assert caught.value.code == "workspace_cleanup"
+    assert sentinel.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("action", ["selected", "smart_variant", "variants", "cancel", "error"])
+def test_non_temp_cache_releases_role_readers(tmp_path, actual_inputs, monkeypatch, action):
+    from copy import deepcopy
+    from src.storage.sqlite import static_game_data_dao as storage
+
+    snap, inputs = actual_inputs
+    owner = module.WarehouseStaging.for_application(tmp_path, None)
+    cache = tmp_path / "cache/warehouse-staging"
+    # pytest 临时路径默认禁用共享连接；模拟真实固定盘缓存，避免掩盖任务句柄滞留。
+    original = storage._is_temp_path
+    monkeypatch.setattr(storage, "_is_temp_path", lambda p: False if cache in p.parents else original(p))
+    service = ManagementSettingsService(inputs["database"], scope=MatchingScope.WAREHOUSE)
+    config, matching = service.load()
+    variant = {"version": 1, "extra_suits": {"1046": ["Suit6"]}}
+    draft = deepcopy(config)
+    draft["skip_scoring"] = False
+    draft["lock"].update(enabled=True, role_scope="selected", selected_character_ids=[1003])
+    if action == "smart_variant":
+        from src.domain.equipment.warehouse.intelligent_rules import merge_generated
+        from src.services.inventory.recommendation.warehouse_rule_generation import generate_warehouse_rules
+
+        # 跳过前序评分，让智能试算独立解析变体，防止前序评分掩盖第二次读取。
+        generated = generate_warehouse_rules(inputs["static_database"], [], grade_choice="SSS")
+        draft["skip_scoring"] = True
+        draft["preserve_rules"] = merge_generated([], generated["rules"])
+        draft["recommendation"] = generated["options"]
+    service.save(draft, variant, expected_config=config, expected_matching=matching)
+    inputs["config"], inputs["matching"] = service.load()
+    if action in ("selected", "smart_variant"):
+        result, guard = build_preview(**inputs, asset_root=ROOT / "data/role_catalog/game_ui", staging=owner)
+        guard.require_current()
+        assert result["snapshot_id"] == snap and len(result["rows"]) == 1
+        if action == "smart_variant":
+            assert result["role_count"] > 0 and not result["missing_character_ids"]
+    else:
+        # 已保存 1046 与当前 1051 是同一逻辑角色；走真实后台评分而非直接调用 DAO。
+        request = SimpleNamespace(database_path=inputs["database"], scoring_database_path=inputs["static_database"],
+                                  config_dir=inputs["config_dir"])
+        if action == "variants":
+            assert read_warehouse_quality(request, snap, lambda: False, staging=owner)["snapshot_id"] == snap
+        else:
+            from src.services.inventory.recommendation import warehouse_quality_assessment as assessment
+            resolve = assessment.build_equipment_match_context
+            error = CancelledError() if action == "cancel" else ValueError("consumer")
+
+            def stop_after_matching(*args, **kwargs):
+                resolve(*args, **kwargs)
+                raise error
+
+            monkeypatch.setattr(assessment, "build_equipment_match_context", stop_after_matching)
+            with pytest.raises(type(error)) as caught:
+                read_warehouse_quality(request, snap, lambda: False, staging=owner)
+            assert caught.value is error
+    assert not list(cache.iterdir())

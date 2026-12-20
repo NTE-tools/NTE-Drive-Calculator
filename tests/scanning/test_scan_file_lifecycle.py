@@ -125,10 +125,9 @@ def test_cleanup_lease_and_recovery_preservation(tmp_path):
     backup = shots / (".previous-" + stage.capture_id) / "raw_drive_0001.png"
     backup.parent.mkdir()
     backup.write_bytes(b"retained recovery")
-    unknown = shots / "other-owner" / "manual.png"
-    unknown.parent.mkdir()
-    unknown.write_bytes(b"unrelated nested image")
-    plan = build_screenshot_cleanup_plan(shots, tmp_path)
+    plan = build_screenshot_cleanup_plan(
+        shots, tmp_path, protected_dirs=(stage_dir, backup.parent),
+    )
     with capture_output_lease(shots):
         result = execute_screenshot_cleanup(plan)
         assert result.deleted == 0 and result.failed_files == [extra]
@@ -139,7 +138,52 @@ def test_cleanup_lease_and_recovery_preservation(tmp_path):
     assert baseline.read_bytes() == b"baseline"
     assert stage_image.read_bytes() == b"pending capture"
     assert backup.read_bytes() == b"retained recovery"
-    assert unknown.read_bytes() == b"unrelated nested image"
+
+
+def test_cleanup_cleans_all_subdirectories_and_prunes_managed_dirs_keeping_only_root_0001(tmp_path):
+    shots = tmp_path / "shots"
+    shots.mkdir()
+    baseline = shots / "raw_drive_0001.png"
+    baseline.write_bytes(b"baseline")
+    archived_same_name = shots / "archive" / "raw_drive_0001.png"
+    archived_same_name.parent.mkdir()
+    archived_same_name.write_bytes(b"archived 0001")
+    assembly_img = shots / "record" / "assembly_20260101_000000" / "001_step.png"
+    assembly_img.parent.mkdir(parents=True)
+    assembly_img.write_bytes(b"assembly")
+    temp_img = shots / "temp" / "raw_drive_0003.png"
+    temp_img.parent.mkdir()
+    temp_img.write_bytes(b"temp")
+    stale_stage = Path(create_capture_directory(shots))
+    stale_stage_img = stale_stage / "raw_drive_0001.png"
+    stale_stage_img.write_bytes(b"stale capture")
+    stale_backup_dir = shots / (".previous-" + stale_stage.name.removeprefix(".capture-"))
+    stale_backup_dir.mkdir()
+    stale_backup_img = stale_backup_dir / "raw_drive_0002.png"
+    stale_backup_img.write_bytes(b"stale backup")
+    nested_other_img = shots / "other-owner" / "nested" / "manual.png"
+    nested_other_img.parent.mkdir(parents=True)
+    nested_other_img.write_bytes(b"nested image")
+    non_image_note = shots / "other-owner" / "keep.txt"
+    non_image_note.write_text("keep", encoding="utf-8")
+
+    usage_before = managed_screenshot_usage(shots, tmp_path)
+    plan = build_screenshot_cleanup_plan(shots, tmp_path)
+    result = execute_screenshot_cleanup(plan)
+    usage_after = managed_screenshot_usage(shots, tmp_path)
+
+    assert usage_before.count == 7
+    assert plan.total_count == 6 and plan.scan_delete_count == 6 and not plan.baseline_missing
+    assert result.deleted == 6 and not result.failed_files
+    assert baseline.read_bytes() == b"baseline"
+    assert usage_after.count == 1 and usage_after.files == [baseline]
+    assert not archived_same_name.parent.exists()
+    assert not (shots / "record").exists()
+    assert not temp_img.parent.exists()
+    assert not stale_stage.exists()
+    assert not stale_backup_dir.exists()
+    assert not nested_other_img.exists()
+    assert non_image_note.read_text(encoding="utf-8") == "keep"
 
 
 @pytest.mark.parametrize("change", ["member", "failed_directory", "screenshot_root", "clipboard"])
@@ -243,5 +287,45 @@ def test_cleanup_confirmation_preserves_frozen_account(tmp_path, monkeypatch, tr
     assert (second.screenshot_dir / "raw_drive_0002.png").read_bytes() == b"extra"
     assert refreshed == ([(first, 0)] if transition == "unchanged" else [])
     assert (first.screenshot_dir / "raw_drive_0001.png").read_bytes() == b"baseline"
+
+
+def test_clear_ss_protects_active_recovery_while_cleaning_stale_dirs(tmp_path, monkeypatch):
+    from threading import Event
+    from src.app.context import AccountContext, AppContext
+    from src.ui.main_window import main_window_data_mixin as entry
+
+    root = tmp_path / "acc"
+    shots = root / "shots"
+    shots.mkdir(parents=True)
+    baseline = shots / "raw_drive_0001.png"
+    baseline.write_bytes(b"baseline")
+    active_stage_dir = Path(create_capture_directory(shots))
+    active_img = active_stage_dir / "raw_drive_0001.png"
+    active_img.write_bytes(b"active")
+    active_stage = freeze_capture_stage(shots, active_stage_dir, 1)
+    stale_stage_dir = Path(create_capture_directory(shots))
+    (stale_stage_dir / "raw_drive_0001.png").write_bytes(b"stale")
+    archived = shots / "archive" / "raw_drive_0002.png"
+    archived.parent.mkdir()
+    archived.write_bytes(b"archived")
+
+    account = AccountContext("acc", "acc", root, root / "u.sqlite3", root / "config", shots, root / "logs")
+    context = AppContext(SimpleNamespace(), account, settings_factory=lambda *_a, **_kw: None)
+    host = SimpleNamespace(
+        app_context=context,
+        scanning_controller=SimpleNamespace(
+            _capture_recovery=SimpleNamespace(stage=active_stage, token=Event()),
+            _vision_commit=None,
+            _gamepad_worker=None,
+        ),
+        _refresh_ss=lambda: None,
+    )
+    monkeypatch.setattr(entry.QMessageBox, "question", lambda *_a, **_kw: entry.QMessageBox.Yes)
+    entry.MainWindowDataMixin._clear_ss(host)
+
+    assert baseline.read_bytes() == b"baseline"
+    assert active_img.read_bytes() == b"active"
+    assert not stale_stage_dir.exists()
+    assert not archived.parent.exists()
 
 

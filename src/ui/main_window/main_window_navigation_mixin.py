@@ -2,24 +2,27 @@
 """MainWindow shell and primary navigation helpers."""
 from __future__ import annotations
 from src.ui.common.text_catalog import plain_label, plain_tooltip, resolve_text_catalog
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QPushButton,
-    QSizeGrip,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
-from src.app.theme import theme_color
+from src.app.theme import theme_color, themed_style
+from src.ui.main_window.sponsor_plan_button import SponsorPlanButton
+from src.ui.main_window.title_bar_controls import TitleBarControlButton
 from src.features.teams.page import TeamDevelopmentNotice
 from src.features.official_role.page import (
     build_official_role_page,
     refresh_official_role_page,
     deactivate_official_role_page,
 )
-from src.features.inventory.equipment.display.display_view import build_equipment_mode_switch
+from src.features.inventory.equipment.display.display_view import build_equipment_mode_switch, equipment_read_pending
 from src.ui.main_window.navigation import NAV_ITEMS, nav_index_map, nav_item_by_key
 
 class MainWindowNavigationMixin:
@@ -42,15 +45,19 @@ class MainWindowNavigationMixin:
         tl.setSpacing(0)
         tl.addWidget(plain_label("  NTE Drive Calc"))
         tl.addStretch()
-        for text, oid, slot in [
-            ("—", "", self.showMinimized),
-            ("□", "", self._toggle_max),
-            ("✕", "btnClose", self.request_window_close),
+        self.sponsor_plan_button = SponsorPlanButton(tb, text_catalog=getattr(self, 'text_catalog', None))
+        self.sponsor_plan_button.clicked.connect(self.calc_update_controller.open_sponsor_plan_dialog)
+        tl.addWidget(self.sponsor_plan_button)
+        tl.addSpacing(8)
+        for kind, slot in [
+            ("minimize", self.showMinimized),
+            ("maximize", self._toggle_max),
+            ("close", self.request_window_close),
         ]:
-            b = QPushButton(text)
-            b.setObjectName(oid)
-            b.setFixedSize(36, 28)
+            b = TitleBarControlButton(kind, tb)
             b.clicked.connect(slot)
+            if kind == "maximize":
+                self._max_window_button = b
             tl.addWidget(b)
         root.addWidget(tb)
 
@@ -81,6 +88,12 @@ class MainWindowNavigationMixin:
         self.work_mode_button.clicked.connect(lambda: self._go("settings"))
         sl.addWidget(self.work_mode_button)
         sl.addStretch()
+        if getattr(self, "_language_settings", None) is not None:
+            from src.features.settings.language.widget import LanguageSettingsWidget
+            from src.ui.common.live_language import refresh_language
+            language = LanguageSettingsWidget(self._language_settings, sidebar)
+            language.changed.connect(lambda catalog: refresh_language(self, catalog))
+            sl.addWidget(language)
         body.addWidget(sidebar)
 
         right = QWidget()
@@ -93,6 +106,24 @@ class MainWindowNavigationMixin:
         tbh.setContentsMargins(20, 10, 20, 10)
         self.topbar_title = plain_label(_ui_text("navigation.page." + NAV_ITEMS[0].key))
         tbh.addWidget(self.topbar_title)
+        self.topbar_battle_toolkit = QWidget(tbar)
+        links = QHBoxLayout(self.topbar_battle_toolkit)
+        links.setContentsMargins(6, 0, 0, 0)
+        links.setSpacing(4)
+        hint = plain_label(_ui_text("ui.battle_report.build_report.toolkit_hint"))
+        hint.setStyleSheet(themed_style("color:#8b949e;font-size:12px;font-weight:400"))
+        links.addWidget(hint)
+        toolkit = QPushButton(_ui_text("ui.battle_report.build_report.toolkit_name"))
+        toolkit.setFlat(True)
+        toolkit.setCursor(Qt.PointingHandCursor)
+        toolkit.setStyleSheet(themed_style(
+            "QPushButton {color:#58a6ff;font-size:12px;background:transparent;border:none;padding:2px;}"
+            "QPushButton:hover, QPushButton:focus {text-decoration:underline;}"
+        ))
+        toolkit.clicked.connect(lambda: QDesktopServices.openUrl(QUrl("https://dps.o-na-ni.com/")))
+        links.addWidget(toolkit)
+        self.topbar_battle_toolkit.hide()
+        tbh.addWidget(self.topbar_battle_toolkit)
         self.topbar_team_notice = TeamDevelopmentNotice(tbar, catalog=getattr(self, 'text_catalog', None))
         self.topbar_team_notice.hide()
         tbh.addWidget(self.topbar_team_notice)
@@ -135,6 +166,7 @@ class MainWindowNavigationMixin:
         tbh.addWidget(self.topbar_equipment_modes)
         tbh.addStretch()
         self.account_combo = QComboBox()
+        self.account_combo._ui_verbatim = True
         self.account_combo.setFixedWidth(150)
         self.account_combo.currentIndexChanged.connect(self._on_account_combo_changed)
         tbh.addWidget(self.account_combo)
@@ -195,7 +227,6 @@ class MainWindowNavigationMixin:
         rr.addWidget(self.log_frame)
         body.addWidget(right, 1)
         root.addLayout(body)
-        QSizeGrip(self).setStyleSheet("background:transparent")
         self._nav_buttons[NAV_ITEMS[0].key].setChecked(True)
         self._refresh_account_combo()
 
@@ -203,7 +234,15 @@ class MainWindowNavigationMixin:
         # 非侧栏入口仍保留导航状态，但其隐藏按钮必须随主窗口一起释放。
         b = QPushButton(text, self)
         b.setCheckable(True)
-        b.clicked.connect(lambda: self._go(page))
+
+        def navigate():
+            if (page == "equipment" and self._nav_key_for_index(self.stack.currentIndex()) == page
+                    and equipment_read_pending(self)):
+                b.setChecked(True)
+                return
+            self._go(page)
+
+        b.clicked.connect(navigate)
         return b
 
     def _nav_key_for_index(self, index):
@@ -230,6 +269,7 @@ class MainWindowNavigationMixin:
         self.stack.setCurrentIndex(indexes.get(item.key, 0))
         self.topbar_title.setText(resolve_text_catalog(getattr(self, "text_catalog", None)).render("navigation.page." + item.key))
         self.topbar_team_notice.setVisible(item.key == 'teams')
+        self.topbar_battle_toolkit.setVisible(item.key == "battle_report")
         warehouse_status = getattr(self, 'topbar_warehouse_status', None)
         if warehouse_status is not None:
             warehouse_status.setVisible(item.key == 'warehouse')
@@ -261,7 +301,7 @@ class MainWindowNavigationMixin:
         elif item.key == "my_role":
             refresh_official_role_page(self)
         elif item.key == "teams":
-            self.team_controller.refresh()
+            self.team_controller.refresh_async()
         elif item.key == "static_catalog":
             self.static_catalog_page.refresh()
         else:

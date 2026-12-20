@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
+from src.ui.common.game_display import display_cell, role_title
+from src.features.battle_report.display_text import actor, scene, skill
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
@@ -37,9 +41,9 @@ def _time(value_us: int) -> str:
 
 def _hit_character_label(hit: BattleAnalysisHit, *, text_catalog=None) -> str:
     return (
-        hit.character_name
+        actor(text_catalog, hit)
         if hit.direction == "outgoing"
-        else localized_text(text_catalog, 'auto.features.battle_report.hits.log.hit_character_label.f35be80b6', '承伤：{character_name}', character_name=f'{hit.character_name}')
+        else localized_text(text_catalog, 'auto.features.battle_report.hits.log.hit_character_label.f35be80b6', '承伤：{character_name}', character_name=actor(text_catalog, hit))
     )
 
 
@@ -57,23 +61,26 @@ class BattleAnalysisLogMixin:
         needle = self.log_filter.text().strip().casefold()
         if not needle:
             return analysis.hits
-        return tuple(
-            hit
-            for hit in analysis.hits
-            if needle
-            in " ".join((
-                hit.character_name,
-                hit.skill_name,
-                hit.damage_name,
-                hit.target_name,
-                hit.classification,
-                render_battle_event_type(
-                    hit.classification,
-                    hit.attack_type,
-                    hit.damage_attribute,
-                ),
+        catalog = getattr(self, "text_catalog", None)
+        # 同一轮筛选中同一角色、技能和目标常重复数千次；缓存仅存活到本次查询结束。
+        @lru_cache(maxsize=1024)
+        def matches(character_id, name, ability_id, skill_name, damage, target, kind, attack, attribute):
+            event_type = render_battle_event_type(kind, attack, attribute)
+            if needle in " ".join((name, skill_name, damage, target, kind, event_type)).casefold():
+                return True
+            if getattr(catalog, "locale", "zh-CN") == "zh-CN":
+                return False
+            return needle in " ".join((
+                role_title(catalog, name, character_id),
+                skill(catalog, skill_name, ability_id),
+                scene(catalog, damage, "mechanics"),
+                scene(catalog, target, "monster"),
             )).casefold()
-        )
+
+        return tuple(hit for hit in analysis.hits if matches(
+            hit.character_id, hit.character_name, hit.ability_id, hit.skill_name,
+            hit.damage_name, hit.target_name, hit.classification, hit.attack_type, hit.damage_attribute,
+        ))
 
     def _render_log(self) -> None:
         hits = self._filtered_hits()
@@ -148,22 +155,29 @@ class BattleAnalysisLogMixin:
                 hit.field_evidence, text_catalog=getattr(self, 'text_catalog', None))
             if hit.field_evidence is not None and hit.field_evidence.critical_state != "unknown":
                 crit_text = field_critical_label(hit.field_evidence)
+            height = self.log_table.verticalHeader().defaultSectionSize()
+            if replay is not None and getattr(replay, "conditional_damage", None) is not None:
+                height = max(height, self.log_table.fontMetrics().lineSpacing() * 2 + 8)
+                review = localized_text(getattr(self, "text_catalog", None), "battle.conditional.damage", "条件复算 {damage}", damage=_number(replay.conditional_damage))
+                replay_text += f"\n{review}"
+                replay_tooltip += f"\n{review}。{replay.conditional_basis}"
+            self.log_table.setRowHeight(row, height)
             replay_tooltip = field_tooltip + "\n\n" + replay_tooltip
             values = (
                 _time(self._display_time_us(hit.relative_time_us)),
                 str(hit.sequence),
                 _hit_character_label(hit, text_catalog=getattr(self, 'text_catalog', None)),
-                damage_source_name,
+                scene(self.text_catalog, damage_source_name, "mechanics"),
                 render_battle_event_type(
                     hit.classification,
                     hit.attack_type,
                     hit.damage_attribute,
                 ),
-                hit.target_name,
+                scene(self.text_catalog, hit.target_name, "monster"),
                 _number(hit.damage),
                 replay_text,
-                crit_text,
-                "查看",
+                ui_enum_text(self.text_catalog, crit_text),
+                ui_enum_text(self.text_catalog, "查看"),
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
@@ -180,6 +194,7 @@ class BattleAnalysisLogMixin:
                     font.setUnderline(True)
                     item.setFont(font)
                 self.log_table.setItem(row, column, item)
+                display_cell(self.log_table, row, column, value)
         self.log_page_label.setText(
             resolve_text_catalog(getattr(self, 'text_catalog', None)).render('ui.battle_report.render_log.log_page_label', value=f'{self._log_page + 1}', page_count=f'{page_count}', value_2=f'{len(hits):,}')
         )

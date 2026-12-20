@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from src.ui.common.game_text import game_text
 from src.domain.localization.catalog import localized_text
 from src.ui.common.enum_text import ui_enum_text
 from src.ui.common.text_catalog import plain_tooltip, resolve_text_catalog
@@ -46,7 +47,10 @@ class RewindExecutionUiMixin:
         ordered = sorted(changes, key=lambda row: (row.kind != 'inventory', row.character_id or 0, row.kind))
         return '\n'.join(text('rewind.execution.source_changed.inventory') if row.character_id is None else
                          text('rewind.execution.source_changed.' + row.kind,
-                              name=names.get(row.character_id, str(row.character_id))) for row in ordered)
+                              name=names.get(row.character_id, str(row.character_id))
+                         if row.character_id in getattr(self, "_custom_display_ids", ()) else
+                         game_text(self.text_catalog, "character", row.character_id,
+                                   names.get(row.character_id, str(row.character_id)))) for row in ordered)
 
     def _confirm_rewind_source_change(self, changes):
         text = self.text_catalog.render

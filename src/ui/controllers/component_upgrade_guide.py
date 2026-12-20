@@ -56,10 +56,26 @@ class ComponentUpgradeGuideMixin:
             return
         self.show_upgrade_guide()
 
+    def _upgrade_guidance_applicable(self) -> bool:
+        return self.policy.settings.mode.value not in {"offline", "low"}
+
     def request_upgrade_assessment(self, *, startup: bool = False) -> None:
         if self._closed:
             return
         settings = self.policy.settings
+        if not self._upgrade_guidance_applicable():
+            self._upgrade_evidence = None
+            self._upgrade_cleanup_resume = False
+            self._upgrade_cleanup_assessed = False
+            if self._upgrade_flow_active:
+                try:
+                    self._set_upgrade_progress(False)
+                except OSError:
+                    self._upgrade_flow_active = False
+            if self._upgrade_dialog is not None:
+                self._upgrade_dialog.close()
+            self._refresh_upgrade_banner()
+            return
         generation = self.window.app_context.generation
         deployment = self.policy.deployment_record
 
@@ -69,6 +85,7 @@ class ComponentUpgradeGuideMixin:
                     application_root=self.window.app_context.paths.root,
                     game_path=settings.game_executable, deployment=deployment,
                     loader=self.runtime.loader,
+                    text_catalog=getattr(self, "text_catalog", None),
                 )
             except (OSError, ValueError, EquipmentPluginDeploymentError) as error:
                 evidence = UpgradeEvidence(
@@ -82,6 +99,8 @@ class ComponentUpgradeGuideMixin:
         self._observer.submit(perform, key="upgrade-guide")
 
     def _upgrade_stage(self) -> str | None:
+        if not self._upgrade_guidance_applicable():
+            return None
         evidence = self._upgrade_evidence
         if evidence is None:
             return None
@@ -89,15 +108,14 @@ class ComponentUpgradeGuideMixin:
             return "path"
         if evidence.kind in {"legacy", "update"} or self.policy.settings.pending_cleanup and self._upgrade_flow_active:
             return "cleanup"
-        if evidence.kind == "signed_version_update":
+        if evidence.kind == "dps_managed":
+            return "dps_managed"
+        if evidence.kind in {"signed_version_update", "relocated"}:
             return "deploy"  # 复用既有部署入口，不走清理步骤。
         if not self._upgrade_flow_active:
             return None
-        settings = self.policy.settings
-        if settings.paused:
+        if self.policy.settings.paused:
             return "mode"
-        if settings.mode.value in {"offline", "low"}:
-            return "done"
         return None if evidence.kind == "ready" else "deploy"
 
     def _refresh_upgrade_banner(self) -> None:
@@ -111,6 +129,9 @@ class ComponentUpgradeGuideMixin:
         summary = {
             "path": "旧组件升级：先确认游戏位置。",
             "cleanup": "旧组件升级：请先关闭游戏并清理旧部署。",
+            "dps_managed": resolve_text_catalog(getattr(self, "text_catalog", None)).render(
+                "components.upgrade_guide.banner.dps_managed",
+            ),
             "mode": "旧组件已清理：请重新确认工作模式。",
             "deploy": "工作模式已确认：请部署当前版本组件。",
             "done": "旧组件已清理；当前模式无需原生部署。",
@@ -130,7 +151,6 @@ class ComponentUpgradeGuideMixin:
         evidence = self._upgrade_evidence
         dialog = ComponentUpgradeDialog(
             self.window, stage=stage,
-            detail=evidence.reason + "\n" + evidence.detail,
             method=evidence.method, on_action=self._upgrade_action,
             text_catalog=getattr(self, 'text_catalog', None),
         )
@@ -167,5 +187,5 @@ class ComponentUpgradeGuideMixin:
                 # 索引变化只刷新强调状态；activated 才进入用户确认模式入口。
                 combo.setCurrentIndex(-1)
             self.open_settings("mode")
-        elif stage == "deploy":
+        elif stage in {"deploy", "dps_managed"}:
             self.open_settings("loading_method")

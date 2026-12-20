@@ -661,35 +661,6 @@ def _breakthrough_requirements(
     )
 
 
-def _fork_breakthrough_requirements(
-    detail: ForkCatalogDetail,
-    *,
-    current_level: int,
-    current_stage: int,
-    target_level: int,
-    target_stage: int,
-) -> tuple[tuple[CharacterMaterialRequirement, ...], tuple[int, ...]]:
-    totals: dict[str, int] = defaultdict(int)
-    included: list[int] = []
-    previous_cap: int | None = None
-    current = (current_level, current_stage)
-    target = (target_level, target_stage)
-    for stage in sorted(detail.breakthroughs, key=lambda item: item.stage):
-        if stage.stage == 0:
-            previous_cap = stage.max_fork_level
-            continue
-        if previous_cap is not None and current < (previous_cap, stage.stage) <= target:
-            included.append(stage.stage)
-            for cost in (*stage.item_costs, *stage.gold_costs):
-                if cost.amount is not None and cost.amount > 0:
-                    totals[_canonical_fork_item_id(cost.item_id)] += cost.amount
-        previous_cap = stage.max_fork_level
-    return (
-        tuple(CharacterMaterialRequirement(item_id, quantity) for item_id, quantity in totals.items()),
-        tuple(included),
-    )
-
-
 def _validate_state(
     level: int,
     stage: int,
@@ -756,10 +727,6 @@ def _skill_category(
     return localized_text(
         text_catalog, "progression.planner.skill_category.unknown", "技能",
     )
-
-
-def _canonical_fork_item_id(item_id: str) -> str:
-    return "Gold" if str(item_id) == "gold" else str(item_id)
 
 
 def _deduplicate_roles(roles: Iterable[CultivationRole]) -> tuple[CultivationRole, ...]:
